@@ -148,12 +148,17 @@ class PixStatusRetry
      */
     protected function actionStatus(int $actionId): ?string
     {
-        if (!class_exists('ActionScheduler') || !method_exists('ActionScheduler', 'store')) {
+        return $this->readScheduledActionStatus('ActionScheduler', $actionId);
+    }
+
+    private function readScheduledActionStatus(string $schedulerClass, int $actionId): ?string
+    {
+        if (!class_exists($schedulerClass) || !method_exists($schedulerClass, 'store')) {
             return null;
         }
 
         try {
-            return (string) \ActionScheduler::store()->get_status((string) $actionId);
+            return (string) $schedulerClass::store()->get_status((string) $actionId);
         } catch (\Throwable $unknownAction) {
             return 'missing';
         }

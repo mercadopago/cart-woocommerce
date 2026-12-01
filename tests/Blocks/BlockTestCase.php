@@ -249,11 +249,11 @@ abstract class BlockTestCase extends TestCase
         return $data['params'];
     }
 
-    protected function assertScriptContract(string $expectedHandle, string $expectedFile, string $expectedAsset): void
+    protected function assertScriptContract(string $expectedHandle, string $expectedFile, string $expectedAsset, ?array $expectedDependencies = null): void
     {
         $this->assertSame([$expectedHandle], $this->block->get_payment_method_script_handles());
         $this->assertSame('https://fixture.test/plugin/build/' . $expectedFile, $this->registeredScripts[$expectedHandle]['url']);
-        $this->assertSame([
+        $this->assertSame($expectedDependencies ?? [
             'react', 'wc-blocks-checkout', 'wc-blocks-registry', 'wc-settings', 'wp-element', 'wp-html-entities',
         ], $this->registeredScripts[$expectedHandle]['dependencies']);
         $asset = require Paths::buildPath($expectedAsset);

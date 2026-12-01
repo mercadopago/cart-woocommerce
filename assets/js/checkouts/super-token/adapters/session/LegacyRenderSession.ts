@@ -46,6 +46,7 @@ const dispatcherMissingContexts = new Set<string>();
 export interface LegacyRenderController {
   createPaymentMethodElement(paymentMethod: PaymentMethod): HTMLElement;
   onSelectSuperTokenPaymentMethod(row: HTMLElement, paymentMethod: PaymentMethod): Promise<void>;
+  confirmSelectedPaymentMethod?(row: HTMLElement, paymentMethod: PaymentMethod): boolean;
   mpSuperTokenMetrics: LegacyRenderMetrics;
   mpSdkInstance: RawMpSdkInstance;
   getSuperToken(): string;
@@ -63,6 +64,8 @@ export class LegacyRenderSession implements RenderRowSession {
    *  refactored selection seam, so this reuses that path. Fire-and-forget, matching the legacy
    *  click handler (payment-methods.js:2019). */
   onSelectPaymentMethod(row: HTMLElement, paymentMethod: PaymentMethod): void {
+    // Only click/keyboard callbacks reach this boundary; preload and restore stay silent.
+    if (this.legacy.confirmSelectedPaymentMethod?.(row, paymentMethod)) return;
     void this.legacy.onSelectSuperTokenPaymentMethod(row, paymentMethod);
   }
 

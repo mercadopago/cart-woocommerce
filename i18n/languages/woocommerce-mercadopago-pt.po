@@ -4961,3 +4961,24 @@ msgstr "Seu pagamento segue em processamento"
 #: src/Translations/StoreTranslations.php
 msgid "Confirmation may take up to 15 minutes. Check the status in the store's orders."
 msgstr "A confirmação pode levar até 15 minutos. Acompanhe o status nos pedidos da loja."
+
+#: src/Translations/StoreTranslations.php
+msgctxt "checkout pro fast payments"
+msgid "Other payment methods"
+msgstr "Outros meios de pagamento"
+
+#: src/Translations/StoreTranslations.php
+msgctxt "checkout pro fast payments"
+msgid "We'll take you to Mercado Pago to pay."
+msgstr "Vamos levar você ao Mercado Pago para pagar."
+
+#: src/Translations/StoreTranslations.php
+msgctxt "checkout pro fast payments"
+msgid "Loading your payment methods"
+msgstr "Carregando seus meios de pagamento"
+
+#. translators: %1$d: WooCommerce refund number, %2$s: refund amount.
+#: src/Hooks/Order.php
+#, php-format
+msgid "Mercado Pago: refund #%1$d confirmed for %2$s."
+msgstr "Mercado Pago: estorno nº %1$d confirmado no valor de %2$s."

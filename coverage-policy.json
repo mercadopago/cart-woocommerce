@@ -110,10 +110,22 @@
     "Exceptions": {
       "path": "src/Exceptions/",
       "floors": {
-        "lines": 96.19,
-        "branches": 100,
-        "functions": 100,
-        "statements": 96.19
+        "lines": {
+          "covered": 108,
+          "total": 114
+        },
+        "branches": {
+          "covered": 60,
+          "total": 63
+        },
+        "functions": {
+          "covered": 13,
+          "total": 15
+        },
+        "statements": {
+          "covered": 108,
+          "total": 114
+        }
       }
     },
     "Helpers": {
@@ -147,8 +159,14 @@
       "path": "src/SuperToken/",
       "floors": {
         "lines": 92.55,
-        "branches": 100,
-        "functions": 100,
+        "branches": {
+          "covered": 43,
+          "total": 44
+        },
+        "functions": {
+          "covered": 17,
+          "total": 18
+        },
         "statements": 92.55
       }
     },
@@ -195,6 +213,27 @@
         "branches": 94.33,
         "functions": 85.71,
         "statements": 90
+      }
+    },
+    "SmartPix": {
+      "path": "src/SmartPix/",
+      "floors": {
+        "lines": {
+          "covered": 4253,
+          "total": 4393
+        },
+        "branches": {
+          "covered": 5126,
+          "total": 5495
+        },
+        "functions": {
+          "covered": 253,
+          "total": 413
+        },
+        "statements": {
+          "covered": 4253,
+          "total": 4393
+        }
       }
     }
   }

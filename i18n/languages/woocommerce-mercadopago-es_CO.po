@@ -4826,3 +4826,18 @@ msgstr "Vincula tu cuenta para empezar a recibir pagos en tu tienda."
 #: ../../src/Translations/AdminTranslations.php
 msgid "Link my account"
 msgstr "Vincular cuenta"
+
+#: src/Translations/StoreTranslations.php
+msgctxt "checkout pro fast payments"
+msgid "Other payment methods"
+msgstr "Otros medios de pago"
+
+#: src/Translations/StoreTranslations.php
+msgctxt "checkout pro fast payments"
+msgid "We'll take you to Mercado Pago to pay."
+msgstr "Te vamos a llevar a Mercado Pago para pagar."
+
+#: src/Translations/StoreTranslations.php
+msgctxt "checkout pro fast payments"
+msgid "Loading your payment methods"
+msgstr "Cargando tus medios de pago"

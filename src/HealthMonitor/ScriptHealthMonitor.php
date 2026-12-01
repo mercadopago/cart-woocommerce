@@ -63,6 +63,15 @@ class ScriptHealthMonitor
         }
     }
 
+    /** A deliberate removal by the plugin is not a third-party dequeue. */
+    public function untrackEnqueued(string $handle): void
+    {
+        $this->trackedHandles = array_values(array_filter(
+            $this->trackedHandles,
+            static fn (string $tracked): bool => $tracked !== $handle
+        ));
+    }
+
     /**
      * Check whether any tracked handles were removed after the plugin enqueued them.
      *

@@ -383,12 +383,17 @@ class Notices
         add_action(
             'admin_notices',
             function () use ($message, $type, $dismiss) {
-                $minilogo = $this->url->getImageAsset('minilogo');
-                $isDismissible = $dismiss ? 'is-dismissible' : '';
-
-                include dirname(__FILE__) . '/../../templates/admin/notices/generic-notice.php';
+                $this->renderAdminNotice($message, $type, $dismiss);
             }
         );
+    }
+
+    private function renderAdminNotice(string $message, string $type, bool $dismiss): void
+    {
+        $minilogo = $this->url->getImageAsset('minilogo');
+        $isDismissible = $dismiss ? 'is-dismissible' : '';
+
+        include dirname(__FILE__) . '/../../templates/admin/notices/generic-notice.php';
     }
 
     /**

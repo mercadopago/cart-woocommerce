@@ -9,6 +9,7 @@ const buildSession = (overrides = {}) => ({
   deselectAllPaymentMethods: jest.fn(),
   selectPaymentMethod: jest.fn(),
   fillCardTokenFields: jest.fn(),
+  syncInstallmentsFromSelection: jest.fn(),
   setCheckoutTypeToSuperToken: jest.fn(),
   showPaymentMethodDetails: jest.fn(),
   handleInstallmentsWithoutFeePillVisibility: jest.fn(),
@@ -35,7 +36,22 @@ describe('SelectSavedPaymentMethod', () => {
 
     expect(metrics.registerSelectPaymentMethod).not.toHaveBeenCalled();
     expect(session.storeActivePaymentMethod).not.toHaveBeenCalled();
+    expect(session.syncInstallmentsFromSelection).not.toHaveBeenCalled();
     expect(session.notifySelectionSettled).not.toHaveBeenCalled();
+  });
+
+  it('Given a new selection, When the card token fields are filled, Then the installments of the selected row are mirrored right after them', async () => {
+    const calls = [];
+    const session = buildSession({
+      fillCardTokenFields: jest.fn(() => calls.push('fillCardTokenFields')),
+      syncInstallmentsFromSelection: jest.fn(() => calls.push('syncInstallmentsFromSelection')),
+      setCheckoutTypeToSuperToken: jest.fn(() => calls.push('setCheckoutTypeToSuperToken')),
+    });
+
+    await new SelectSavedPaymentMethod().execute({ session, metrics: buildMetrics(), paymentMethod, paymentMethodElement });
+
+    expect(session.syncInstallmentsFromSelection).toHaveBeenCalledWith(paymentMethod, paymentMethodElement);
+    expect(calls).toEqual(['fillCardTokenFields', 'syncInstallmentsFromSelection', 'setCheckoutTypeToSuperToken']);
   });
 
   it('Given a new selection, When executed, Then it registers the metric, stores the method as active, and selects it in the UI', async () => {

@@ -18,6 +18,7 @@ use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use Mockery\MockInterface;
 use PHPUnit\Framework\TestCase;
 use ReflectionMethod;
+use ReflectionProperty;
 use WP_Mock;
 use WP_Theme;
 use WP_User;
@@ -879,6 +880,8 @@ class AbstractTransactionTest extends TestCase
                 'alert_type'       => 'error',
                 'payment_status'   => null,
                 'device'           => 'unknown',
+                'checkout_row'     => 'chocustom',
+                'ab_variant'       => 'not_available',
             ]);
 
         $method = new ReflectionMethod(AbstractTransaction::class, 'sendPaymentCreateResultMetric');
@@ -1072,5 +1075,80 @@ class AbstractTransactionTest extends TestCase
         $blocks = $this->transaction->getCheckoutSessionData();
         // POST value wins over session value via array_merge.
         $this->assertSame('blocks-flow', $blocks['_mp_flow_id']);
+    }
+
+    /**
+     * @dataProvider superTokenTelemetryContexts
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testPaymentResultKeepsCurrentAttemptTelemetry(
+        array $checkout,
+        string $row,
+        string $variant,
+        bool $failure,
+        ?string $flowId,
+        ?string $expectedSdkId
+    ): void
+    {
+        $this->transaction->transaction = ['metadata' => ['checkout_type' => 'super_token']];
+        if ($flowId !== null) {
+            $this->transaction->transaction['metadata']['flow_id'] = $flowId;
+        }
+        $input = new ReflectionProperty(AbstractTransaction::class, 'checkout');
+        $input->setAccessible(true);
+        $input->setValue($this->transaction, $checkout);
+        $this->transaction->mercadopago->sellerConfig
+            ->shouldReceive('getSiteId')->andReturn('MLB');
+        $this->transaction->mercadopago->sellerConfig
+            ->shouldReceive('getCustIdFromAT')->andReturn('seller');
+        $this->transaction->mercadopago->storeConfig
+            ->shouldReceive('isTestMode')->andReturn(false);
+
+        $datadog = Mockery::mock('alias:' . Datadog::class);
+        $datadog->shouldReceive('getInstance')->andReturnSelf();
+        $datadog->shouldReceive('sendEvent')->once()->withArgs(
+            function ($name, $value, $message, $paymentMethod, $details) use ($row, $variant, $failure, $expectedSdkId): bool {
+                return $name === 'mp_payment_create_result'
+                    && $value === ($failure ? '5xx' : '2xx')
+                    && $message === ($failure ? 'creation failed' : 'success')
+                    && $paymentMethod === 'super_token'
+                    && $details['checkout_row'] === $row
+                    && $details['ab_variant'] === $variant
+                    && $details['sdk_instance_id'] === $expectedSdkId
+                    && $details['alert_type'] === ($failure ? 'error' : 'success');
+            }
+        );
+
+        $method = new ReflectionMethod(AbstractTransaction::class, 'sendPaymentCreateResultMetric');
+        $method->setAccessible(true);
+        $method->invoke($this->transaction, '/payments', $failure ? new Exception('creation failed') : null, ['status' => 'approved']);
+    }
+
+    public function superTokenTelemetryContexts(): array
+    {
+        $missingSdkByContext = [
+            'chopro' => ['cho_pro_A' => 'not_available', 'cho_pro_B' => 'not_available', 'not_available' => 'not_available'],
+            'chocustom' => ['cho_pro_A' => 'not_available', 'cho_pro_B' => 'not_available', 'not_available' => null],
+        ];
+        $cases = [];
+        foreach (['chopro', 'chocustom'] as $row) {
+            foreach (['cho_pro_A', 'cho_pro_B', 'not_available'] as $variant) {
+                foreach ([false, true] as $failure) {
+                    $checkout = ['fast_payments_ab_variant' => $variant];
+                    if ($row === 'chopro') {
+                        $checkout['fast_payments_origin'] = 'cho_pro';
+                    }
+                    foreach ([null, '', 'sdk-existing'] as $flowId) {
+                        $expectedSdkId = $flowId === 'sdk-existing' ? 'sdk-existing' : $missingSdkByContext[$row][$variant];
+                        $cases[] = [$checkout, $row, $variant, $failure, $flowId, $expectedSdkId];
+                    }
+                }
+            }
+        }
+        $cases[] = [[], 'chocustom', 'not_available', false, null, null];
+        $cases[] = [['fast_payments_origin' => ['cho_pro'], 'fast_payments_ab_variant' => ['cho_pro_B']], 'chocustom', 'not_available', true, null, null];
+        $cases[] = [['fast_payments_ab_variant' => 'unexpected'], 'chocustom', 'not_available', false, null, null];
+        return $cases;
     }
 }

@@ -31,7 +31,12 @@ class Startup
             return true;
         }
 
-        add_action('admin_notices', fn() => $file && include __DIR__ . '/../templates/admin/notices/miss-autoload.php');
+        add_action('admin_notices', fn() => self::renderMissingAutoloadNotice($file));
         return false;
+    }
+
+    protected static function renderMissingAutoloadNotice(string $file): void
+    {
+        include __DIR__ . '/../templates/admin/notices/miss-autoload.php';
     }
 }

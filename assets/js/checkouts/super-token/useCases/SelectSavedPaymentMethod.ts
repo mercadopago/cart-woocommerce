@@ -18,6 +18,8 @@ export interface SelectionSession {
   deselectAllPaymentMethods(): void;
   selectPaymentMethod(paymentMethodElement: HTMLElement): void;
   fillCardTokenFields(paymentMethod: PaymentMethod): void;
+  /** Mirrors the installments the selected row shows into the posted field. */
+  syncInstallmentsFromSelection(paymentMethod: PaymentMethod, paymentMethodElement: HTMLElement): void;
   setCheckoutTypeToSuperToken(): void;
   showPaymentMethodDetails(paymentMethodElement: HTMLElement): void;
   handleInstallmentsWithoutFeePillVisibility(): void;
@@ -60,6 +62,8 @@ export class SelectSavedPaymentMethod {
     session.deselectAllPaymentMethods();
     session.selectPaymentMethod(paymentMethodElement);
     session.fillCardTokenFields(paymentMethod);
+    // Each row keeps its own select, so the posted field would otherwise keep the previous row's choice.
+    session.syncInstallmentsFromSelection(paymentMethod, paymentMethodElement);
     session.setCheckoutTypeToSuperToken();
     session.showPaymentMethodDetails(paymentMethodElement);
     session.handleInstallmentsWithoutFeePillVisibility();

@@ -16,10 +16,10 @@
  * composition edge.
  */
 
+import { resolveCheckoutValidationResponse } from './checkoutValidationPolicy.js';
 import { toTelemetryErrorMessage } from '@super-token/core/checkoutSession/ErrorClassification';
 
 const METRIC_DETAIL = 'validate_checkout_then_continue';
-const MAX_ANCESTOR_DEPTH = 20;
 const SUPER_TOKEN_CHECKOUT_TYPE = 'super_token';
 
 const CHECKOUT_TYPE_LABEL = {
@@ -73,94 +73,6 @@ export interface CheckoutValidationMetrics {
   errorOnSubmit?(reason: string, fields: string, shouldNormalize: boolean): void;
 }
 
-interface ValidationResponse {
-  success?: boolean;
-  data?: {
-    valid?: boolean;
-    errors?: unknown;
-    error?: string;
-  };
-}
-
-function getFieldNodesByName(fieldName: string): Element[] {
-  try {
-    // WooCommerce field names follow billing_*/shipping_*/terms conventions and never
-    // contain quotes or CSS-special characters, so the fallback is safe without escaping.
-    const selector =
-      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
-        ? `[name=${CSS.escape(fieldName)}]`
-        : `[name="${fieldName}"]`;
-    return Array.from(document.querySelectorAll(selector));
-  } catch {
-    return [];
-  }
-}
-
-function isFieldVisible(field: Element): boolean {
-  const isWcRegisteredField = field.closest('.form-row')?.id?.endsWith('_field') ?? false;
-  let element: Element | null = field;
-  let depth = 0;
-
-  while (element && element !== document.body && depth < MAX_ANCESTOR_DEPTH) {
-    const style = getComputedStyle(element);
-    if (style.display === 'none') return false;
-    if (style.opacity === '0') return false;
-    if (isWcRegisteredField && style.visibility === 'hidden') return false;
-    element = element.parentElement;
-    depth++;
-  }
-
-  return true;
-}
-
-function isFieldFilled(field: Element): boolean {
-  const input = field as HTMLInputElement;
-  if (input.type === 'checkbox' || input.type === 'radio') {
-    return !!input.checked;
-  }
-  return !!input.value?.trim();
-}
-
-// Block only when the buyer can see the field and correct it right here.
-// Absent or hidden fields are rescued — we cannot verify their state, and the buyer
-// cannot interact with them on this screen. The real WooCommerce submit is the backstop.
-// Specific fields that should block despite being absent can be added later, driven by
-// MP_CHECKOUT_AJAX_VALIDATION_FALSE_POSITIVE metric data from production.
-function shouldBlockFlaggedField(fieldName: string | null | undefined): boolean {
-  if (!fieldName) {
-    return false;
-  }
-
-  const nodes = getFieldNodesByName(fieldName);
-  if (!nodes.length) {
-    return false;
-  }
-
-  const visibleNodes = nodes.filter(isFieldVisible);
-  if (!visibleNodes.length) {
-    return false;
-  }
-
-  return !visibleNodes.some(isFieldFilled);
-}
-
-function crossCheckErrorsAgainstDom(errors: unknown): { realErrors: ValidationError[]; rescuedFields: string[] } {
-  const flaggedErrors: ValidationError[] = Array.isArray(errors) ? errors : [];
-  const realErrors: ValidationError[] = [];
-  const rescuedFields: string[] = [];
-
-  flaggedErrors.forEach((error) => {
-    if (shouldBlockFlaggedField(error?.field)) {
-      realErrors.push(error);
-      return;
-    }
-
-    rescuedFields.push(error?.field || 'unknown');
-  });
-
-  return { realErrors, rescuedFields };
-}
-
 function joinErrorFields(errors: ValidationError[]): string {
   return (
     errors
@@ -199,7 +111,6 @@ export function resolveCheckoutValidation(
   };
 
   const { checkoutType, metricValue } = readCheckoutType();
-  const res = response as ValidationResponse | null | undefined;
 
   try {
     // Only the Super Token flow uses this layer; any other checkout type validates elsewhere.
@@ -208,39 +119,19 @@ export function resolveCheckoutValidation(
       return { action: VALIDATION_ACTION.PROCEED };
     }
 
-    if (res?.success && res?.data?.valid === true) {
+    const { rescuedFields, ...verdict } = resolveCheckoutValidationResponse(response, document, toTelemetryErrorMessage);
+    if (rescuedFields?.length) {
+      emitMetric(VALIDATION_METRIC.FALSE_POSITIVE, rescuedFields.join('/'));
+    }
+    if (verdict.action === VALIDATION_ACTION.BLOCK) {
+      emitEmptyFieldsOnSubmitMetric(joinErrorFields(verdict.errors ?? []));
+    } else if (verdict.action === VALIDATION_ACTION.FAIL_OPEN && verdict.detail) {
+      emitMetric(verdict.reason === FAIL_OPEN_REASON.UNEXPECTED_ERROR
+        ? VALIDATION_METRIC.UNEXPECTED_ERROR : VALIDATION_METRIC.UNEXPECTED_RESPONSE, verdict.detail);
+    } else if (verdict.action === VALIDATION_ACTION.PROCEED && !rescuedFields) {
       emitMetric(VALIDATION_METRIC.PASSED, 'valid');
-      return { action: VALIDATION_ACTION.PROCEED };
     }
-
-    if (res?.success && res?.data?.valid === false) {
-      const errors = res.data.errors;
-      if (!Array.isArray(errors) || !errors.length) {
-        return { action: VALIDATION_ACTION.FAIL_OPEN, reason: FAIL_OPEN_REASON.EMPTY_ERRORS };
-      }
-
-      const { realErrors, rescuedFields } = crossCheckErrorsAgainstDom(errors);
-
-      if (rescuedFields.length) {
-        emitMetric(VALIDATION_METRIC.FALSE_POSITIVE, rescuedFields.join('/'));
-      }
-
-      if (!realErrors.length) {
-        return { action: VALIDATION_ACTION.PROCEED };
-      }
-
-      emitEmptyFieldsOnSubmitMetric(joinErrorFields(realErrors));
-      return { action: VALIDATION_ACTION.BLOCK, errors: realErrors };
-    }
-
-    const responseError = toTelemetryErrorMessage(res?.data?.error, FAIL_OPEN_REASON.UNEXPECTED_RESPONSE);
-    emitMetric(VALIDATION_METRIC.UNEXPECTED_RESPONSE, responseError);
-
-    return {
-      action: VALIDATION_ACTION.FAIL_OPEN,
-      reason: FAIL_OPEN_REASON.UNEXPECTED_RESPONSE,
-      detail: responseError,
-    };
+    return verdict;
   } catch (error) {
     const errorMessage = toTelemetryErrorMessage(error, FAIL_OPEN_REASON.UNEXPECTED_ERROR);
     emitMetric(VALIDATION_METRIC.UNEXPECTED_ERROR, errorMessage);

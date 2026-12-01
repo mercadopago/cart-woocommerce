@@ -24,8 +24,6 @@ class Url
      * Get plugin file url
      *
      * @param string $path
-     * @param string $extension
-     * @param bool $ignoreSuffix
      *
      * @return string
      */
@@ -71,7 +69,6 @@ class Url
      * Get plugin css asset file url
      *
      * @param string $fileName
-     * @param bool $useExternal
      *
      * @return string
      */
@@ -85,7 +82,6 @@ class Url
      * Get plugin js asset file url
      *
      * @param string $fileName
-     * @param bool $useExternal
      *
      * @return string
      */

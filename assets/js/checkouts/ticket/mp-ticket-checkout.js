@@ -432,12 +432,34 @@ class CheckoutTicketPageController {
     // If payment fail, retry on next checkout page
     document.querySelectorAll('form#order_review').forEach(form => {
       this.bindOrderPaySubmitGate(form);
+      if (this.siteId === 'MLB') {
+        this.syncOrderPayAddressRequirements(form);
+        this.bindNativeEvent(form, 'change', 'handleOrderPayPaymentMethodChange');
+        this.bindJQueryEvent(document.body, 'payment_method_selected', 'refresh');
+      }
     });
 
     // Restore our normalized value for display, including equivalent replacement inputs.
     // Never overwrite a document changed or cleared since submit. PSW-4175 tracks the
     // structural fix: a hidden field like the card checkout.
     this.bindJQueryEvent(document.body, 'checkout_error', 'restoreDocumentMaskOnFailure');
+  }
+
+  handleOrderPayPaymentMethodChange(event) {
+    if (event.target.matches?.('input[type="radio"][name="payment_method"]')) {
+      this.syncOrderPayAddressRequirements(event.currentTarget);
+    }
+  }
+
+  syncOrderPayAddressRequirements(form) {
+    const ticketSelected = [...CheckoutTicketPageController.getPaymentMethodElements()]
+      .some(radio => radio.form === form && radio.checked);
+    const { zipCode, state, city, neighborhood, streetName, number } = this.addressElements;
+    [zipCode, state, city, neighborhood, streetName, number].forEach(field => {
+      if (field?.form === form) {
+        field.required = ticketSelected;
+      }
+    });
   }
 
   shouldSubmitTicketForm() {

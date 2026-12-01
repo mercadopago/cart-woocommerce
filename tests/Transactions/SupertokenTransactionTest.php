@@ -10,8 +10,10 @@ use MercadoPago\Woocommerce\Api\Core\PaymentsClient;
 use MercadoPago\Woocommerce\Api\Http\HttpClientInterface;
 use MercadoPago\Woocommerce\Api\Http\HttpResponse;
 use MercadoPago\Woocommerce\Helpers\Numbers;
+use MercadoPago\Woocommerce\Gateways\CustomGateway;
 use MercadoPago\Woocommerce\Libraries\Logs\Transports\File;
 use MercadoPago\Woocommerce\Tests\Traits\TransactionMock;
+use MercadoPago\Woocommerce\Tests\Traits\TransactionPayloadFixture;
 use Mockery;
 use Mockery\MockInterface;
 use PHPUnit\Framework\TestCase;
@@ -27,8 +29,75 @@ use WP_Mock;
 class SupertokenTransactionTest extends TestCase
 {
     use TransactionMock;
+    use TransactionPayloadFixture;
 
     private string $transactionClass = SupertokenTransaction::class;
+
+    /**
+     * @dataProvider constructorPayloadProvider
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testConstructorPayload(string $paymentType, bool $hasInstallments): void
+    {
+        $fixture = $this->prepareTransactionPayloadFixture(CustomGateway::class);
+        $transaction = new SupertokenTransaction($fixture['gateway'], $fixture['order'], [
+            'payment_method_id' => 'master', 'payment_type_id' => $paymentType,
+            'installments' => '3', 'authorized_pseudotoken' => 'pseudotoken-synthetic',
+        ]);
+
+        $payload = $transaction->transaction;
+        $this->assertTransactionPayloadItems($payload);
+        $this->assertTransactionPayloadMetadata($payload, 'custom', 'super_token');
+        $this->assertSame('', $payload['metadata']['test_mode']);
+        $this->assertSame('https://notify.example.test/hooks?wc-api=WC_WooMercadoPago_Custom_Gateway&source_news=webhooks', $payload['notification_url']);
+        $this->assertSame('master', $payload['payment_method_id']);
+        if ($hasInstallments) {
+            $this->assertSame(3, $payload['installments']);
+        } else {
+            $this->assertArrayNotHasKey('installments', $payload);
+        }
+        foreach (['authorized_pseudotoken', 'token', 'payment_type_id', 'date_of_expiration'] as $key) {
+            $this->assertArrayNotHasKey($key, $payload);
+        }
+    }
+
+    public function constructorPayloadProvider(): array
+    {
+        return [
+            'credit card installments' => ['credit_card', true],
+            'digital currency installments' => ['digital_currency', true],
+            'debit omits supplied installments' => ['debit_card', false],
+        ];
+    }
+
+    /**
+     * @dataProvider constructorMissingIdProvider
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testConstructorRejectsMissingId(string $missingField): void
+    {
+        $fixture = $this->prepareTransactionPayloadFixture(CustomGateway::class);
+        $checkout = [
+            'payment_method_id' => 'master', 'payment_type_id' => 'credit_card',
+            'installments' => '3', 'authorized_pseudotoken' => 'pseudotoken-synthetic',
+        ];
+        $checkout[$missingField] = '';
+
+        $this->expectException(Exception::class);
+        $this->expectExceptionMessageMatches('/\APayment method id and payment type id are required\z/');
+
+        new SupertokenTransaction($fixture['gateway'], $fixture['order'], $checkout);
+    }
+
+    public function constructorMissingIdProvider(): array
+    {
+        return [
+            'empty method id' => ['payment_method_id'],
+            'empty type id' => ['payment_type_id'],
+        ];
+    }
 
     protected function setUp(): void
     {
@@ -40,6 +109,7 @@ class SupertokenTransactionTest extends TestCase
 
     protected function tearDown(): void
     {
+        $this->restoreTransactionPayloadFixture();
         WP_Mock::tearDown();
     }
 

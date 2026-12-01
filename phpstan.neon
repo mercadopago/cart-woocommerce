@@ -2,9 +2,23 @@ parameters:
   level: 5 # Adjust based on strictness
   paths:
     - src # Adjust based on your plugin structure
+    - tests/Traits/SingletonTest.php
   ignoreErrors:
     - '#Function .* not found#'
-    - '#Class .* not found#'
   scanFiles:
+    - phpstan/constants.php
+    - phpstan/stubs/woocommerce-subscriptions.stub
     - vendor/php-stubs/wordpress-stubs/wordpress-stubs.php
     - vendor/php-stubs/woocommerce-stubs/woocommerce-stubs.php
+    - vendor/php-stubs/woocommerce-stubs/woocommerce-packages-stubs.php
+  stubFiles:
+    - phpstan/stubs/wordpress.stub
+    - phpstan/stubs/woocommerce.stub
+    - phpstan/stubs/woocommerce-subscriptions.stub
+  dynamicConstantNames:
+    - PHP_VERSION
+    - MP_VERSION
+    - WP_DEBUG
+    - WP_CONTENT_DIR
+    - MP_SUPER_TOKEN_USE_BUNDLE
+    - MP_SDK_ENV

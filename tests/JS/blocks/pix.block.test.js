@@ -32,6 +32,15 @@ const mockSettings = {
 };
 const mockRegisterPaymentMethod = jest.fn();
 const mockExtensionCartUpdate = jest.fn();
+const mockValidation = { hasValidationErrors: jest.fn(() => false), getValidationError: jest.fn() };
+const mockShowValidationErrors = jest.fn();
+const mockCustomerData = jest.fn(() => ({ billingAddress: {}, shippingAddress: {} }));
+
+jest.mock('@woocommerce/block-data', () => ({ VALIDATION_STORE_KEY: 'validation', CART_STORE_KEY: 'cart' }), { virtual: true });
+jest.mock('@wordpress/data', () => ({
+  select: (key) => key === 'validation' ? mockValidation : { getCustomerData: mockCustomerData },
+  dispatch: () => ({ showAllValidationErrors: mockShowValidationErrors }),
+}), { virtual: true });
 
 jest.mock('@wordpress/element', () => require('react'), { virtual: true });
 jest.mock('@wordpress/html-entities', () => ({ decodeEntities: (value) => value }), { virtual: true });
@@ -62,6 +71,10 @@ afterAll(() => {
 
 beforeEach(() => {
   mockExtensionCartUpdate.mockClear();
+  mockValidation.hasValidationErrors.mockReturnValue(false);
+  mockValidation.getValidationError.mockReset();
+  mockShowValidationErrors.mockClear();
+  mockCustomerData.mockReturnValue({ billingAddress: {}, shippingAddress: {} });
   window.sendMetric = jest.fn();
   window.mpHiddenInputDataFromBlocksCheckout = { conventional_pix: '1' };
 });
@@ -117,6 +130,10 @@ function renderPix(overrides = {}) {
     setCartTotal: (value) => act(() => root.render(React.cloneElement(paymentMethod.content, {
       ...props,
       billing: { ...props.billing, cartTotal: { value } },
+    }))),
+    setCheckoutIdle: (isIdle) => act(() => root.render(React.cloneElement(paymentMethod.content, {
+      ...props,
+      checkoutStatus: { isIdle },
     }))),
     unmount: () => act(() => root.unmount()),
   };
@@ -242,6 +259,25 @@ describe('Pix Blocks Smart Pix lifecycle', () => {
     });
     expect(options.getConventionalPaymentMethodData()).toEqual({ conventional_pix: '1' });
     expect(options.getCartAmount()).toBe('24.68');
+    view.unmount();
+  });
+
+  it('reveals native errors and classifies only confirmed empty address fields using live store data', () => {
+    const create = jest.fn(() => validLifecycle());
+    window.mpSmartPixBlocksLifecycle = { create };
+    const view = renderPix();
+    const validate = create.mock.calls[0][0].getCheckoutValidation;
+    expect(validate()).toEqual({ hasErrors: false, emptyFields: [] });
+    mockValidation.hasValidationErrors.mockReturnValue(true);
+    mockValidation.getValidationError.mockImplementation((id) =>
+      ['billing_email', 'shipping_city', 'billing_phone'].includes(id) ? { message: 'Invalid', hidden: true } : undefined);
+    mockCustomerData.mockReturnValue({
+      billingAddress: { email: '', phone: 'invalid', company: '' }, shippingAddress: { city: ' ' },
+    });
+    expect(validate()).toEqual({ hasErrors: true, emptyFields: ['billing_email', 'shipping_city'] });
+    expect(mockShowValidationErrors).toHaveBeenCalledTimes(1);
+    mockCustomerData.mockReturnValue({ billingAddress: { email: 'filled' }, shippingAddress: { city: 'filled' } });
+    expect(validate()).toEqual({ hasErrors: true, emptyFields: [] });
     view.unmount();
   });
 
@@ -388,6 +424,33 @@ describe('Pix Blocks Smart Pix lifecycle', () => {
     expect(lifecycle.destroy).toHaveBeenCalledTimes(1);
     act(() => document.dispatchEvent(new CustomEvent('mp_smart_pix_bundle_ready')));
     expect(create).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps conventional Pix during submission and mounts the ready bundle when checkout is idle again', () => {
+    const view = renderPix({ checkoutStatus: { isIdle: true } });
+    const conventional = view.onPaymentSetup.mock.calls[0][0];
+    const unsubscribe = view.unsubscribers.payment[0];
+    const lifecycle = validLifecycle();
+    const create = jest.fn(() => lifecycle);
+
+    view.setCheckoutIdle(false);
+    window.mpSmartPixBlocksLifecycle = { create };
+    act(() => document.dispatchEvent(new CustomEvent('mp_smart_pix_bundle_ready')));
+
+    expect(create).not.toHaveBeenCalled();
+    expect(unsubscribe).not.toHaveBeenCalled();
+    expect(conventional()).toEqual({
+      type: 'success',
+      meta: { paymentMethodData: { conventional_pix: '1' } },
+    });
+
+    view.setCheckoutIdle(true);
+
+    expect(create).toHaveBeenCalledTimes(1);
+    expect(lifecycle.mount).toHaveBeenCalledTimes(1);
+    expect(unsubscribe).toHaveBeenCalledTimes(1);
+    expect(view.onPaymentSetup).toHaveBeenCalledTimes(1);
+    view.unmount();
   });
 
   it('given a late invalid bundle, when it announces readiness, then the existing conventional observer is kept without duplicates', () => {

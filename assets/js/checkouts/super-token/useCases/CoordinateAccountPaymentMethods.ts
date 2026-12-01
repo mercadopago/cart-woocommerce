@@ -7,7 +7,7 @@ export interface CoordinateAccountPaymentMethodsContext {
   onTimeout?: () => void;
 }
 
-/** Same safety cap as the Smart Pix eligibility: an SDK step that never settles cannot hold the checkout. */
+/** End-to-end safety cap from enqueue, including queue wait and SDK work. */
 export const ACCOUNT_PAYMENT_METHODS_TIMEOUT_MS = 30000;
 
 interface CachedRequest {
@@ -35,11 +35,12 @@ export class CoordinateAccountPaymentMethods {
       return this.cached.promise.then((methods) => methods?.slice() ?? null);
     }
 
-    // Different checkout identities must not mutate the shared authenticator in
-    // parallel. Queue them while still sharing one promise for equal identities.
-    // An explicit invalidation or the safety cap aborts this generation and
-    // resolves its waiters with null, so a stalled SDK promise can neither keep
-    // them pending nor retain every later checkout identity.
+    // Queue different identities while the preceding request remains active;
+    // equal identities share one promise. The cap starts here, before queue wait.
+    // Invalidation or expiry resolves the waiters and releases the queue even if
+    // an SDK call is still pending. GetAccountPaymentMethods checks the signal
+    // after every await before storing results; the runtime session also checks
+    // its load generation. Late SDK responses must not replace newer state.
     const controller = new AbortController();
     this.activeControllers.add(controller);
     const timeout = setTimeout(() => {

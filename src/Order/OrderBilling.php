@@ -17,7 +17,7 @@ class OrderBilling
      */
     public function getFirstName(WC_Order $order): string
     {
-        return $order->get_billing_first_name() ?? '';
+        return (string) $order->get_billing_first_name();
     }
 
     /**
@@ -27,7 +27,7 @@ class OrderBilling
      */
     public function getLastName(WC_Order $order): string
     {
-        $lastName = $order->get_billing_last_name();
+        $lastName = (string) $order->get_billing_last_name();
 
         if (empty($lastName)) {
             $firstName = $this->getFirstName($order);
@@ -37,7 +37,7 @@ class OrderBilling
             }
         }
 
-        return $lastName ?? '';
+        return $lastName;
     }
 
     /**
@@ -47,7 +47,7 @@ class OrderBilling
      */
     public function getPhone(WC_Order $order): string
     {
-        return $order->get_billing_phone() ?? '';
+        return (string) $order->get_billing_phone();
     }
 
     /**
@@ -57,7 +57,7 @@ class OrderBilling
      */
     public function getEmail(WC_Order $order): string
     {
-        return $order->get_billing_email() ?? '';
+        return (string) $order->get_billing_email();
     }
 
     /**
@@ -67,7 +67,7 @@ class OrderBilling
      */
     public function getZipcode(WC_Order $order): string
     {
-        return $order->get_billing_postcode() ?? '';
+        return (string) $order->get_billing_postcode();
     }
 
     /**
@@ -77,7 +77,7 @@ class OrderBilling
      */
     public function getAddress1(WC_Order $order): string
     {
-        return $order->get_billing_address_1() ?? '';
+        return (string) $order->get_billing_address_1();
     }
 
     /**
@@ -87,7 +87,7 @@ class OrderBilling
      */
     public function getAddress2(WC_Order $order): string
     {
-        return $order->get_billing_address_2() ?? '';
+        return (string) $order->get_billing_address_2();
     }
 
     /**
@@ -97,7 +97,7 @@ class OrderBilling
      */
     public function getCity(WC_Order $order): string
     {
-        return $order->get_billing_city() ?? '';
+        return (string) $order->get_billing_city();
     }
 
     /**
@@ -107,7 +107,7 @@ class OrderBilling
      */
     public function getState(WC_Order $order): string
     {
-        return $order->get_billing_state() ?? '';
+        return (string) $order->get_billing_state();
     }
 
     /**
@@ -117,7 +117,7 @@ class OrderBilling
      */
     public function getCountry(WC_Order $order): string
     {
-        return $order->get_billing_country() ?? '';
+        return (string) $order->get_billing_country();
     }
 
     /**

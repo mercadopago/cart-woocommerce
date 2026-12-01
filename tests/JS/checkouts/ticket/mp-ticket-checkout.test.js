@@ -139,6 +139,32 @@ describe('Ticket checkout controller', () => {
     document.querySelector('.mp-checkout-ticket-container').remove();
     expect(submit()).toBe(true);
   });
+
+  test('Given Order Pay has an empty Ticket address, When the buyer changes gateways, Then only Ticket requires that address', () => {
+    const form = document.querySelector('form.checkout');
+    form.classList.remove('checkout');
+    form.id = 'order_review';
+    const ticket = document.getElementById('payment_method_woo-mercado-pago-ticket');
+    ticket.name = 'payment_method';
+    const card = createElement('input', { type: 'radio', name: 'payment_method', value: 'woo-mercado-pago-basic' });
+    form.prepend(card);
+    const requiredFields = ['zip_code', 'federal_unit', 'city', 'neighborhood', 'street_name', 'street_number'];
+    requiredFields.forEach(name => { field(name).required = true; });
+    field('zip_code').value = '';
+    card.checked = true;
+    controller.refresh();
+    expect(form.checkValidity()).toBe(true);
+    expect(field('complement').required).toBe(false);
+
+    ticket.click();
+    expect(requiredFields.every(name => field(name).required)).toBe(true);
+    expect(form.checkValidity()).toBe(false);
+
+    card.checked = true;
+    events.emit(document.body, 'payment_method_selected');
+    expect(requiredFields.every(name => !field(name).required)).toBe(true);
+    expect(form.checkValidity()).toBe(true);
+  });
   test('Given an empty document, When MLB submit occurs, Then it is blocked with the component helper visible', () => {
     document.querySelector('.mp-document').value = '';
     expect(submit()).toBe(false);

@@ -82,6 +82,15 @@ class PixStatusRetryTest extends TestCase
         $this->assertSame(41, $this->retry->enqueue(28, 'polling', 'pay-123'));
     }
 
+    public function testUnavailableSchedulerStoreLeavesTheActionStatusUnknown(): void
+    {
+        $method = new \ReflectionMethod(PixStatusRetry::class, 'readScheduledActionStatus');
+        $method->setAccessible(true);
+
+        $this->assertNull($method->invoke($this->retry, 'UninstalledActionSchedulerForTest', 41));
+        $this->assertNull($method->invoke($this->retry, \stdClass::class, 41));
+    }
+
     public function testEnqueueSanitizesTheReferenceAndRejectsUnknownSources(): void
     {
         WP_Mock::userFunction('get_transient')->andReturn(false);
@@ -118,6 +127,19 @@ class PixStatusRetryTest extends TestCase
         WP_Mock::userFunction('set_transient')->once()->with('mp_pix_retry_28', 62, 3900);
         WP_Mock::userFunction('delete_transient')->once()->with('mp_pix_retry_signal_28');
         WP_Mock::userFunction('as_enqueue_async_action')->once()->andReturn(62);
+
+        $this->assertSame(62, $this->retry->enqueue(28, 'polling', 'pay-B'));
+    }
+
+    public function testEnqueueOpensANewChainWhenNoSignalCanBeStoredForTheLiveOne(): void
+    {
+        // The live action is found, but without set_transient() the trigger cannot leave a signal for it:
+        // handing it back would drop the trigger, so a new chain is opened without re-reading the guard.
+        WP_Mock::userFunction('get_transient')->once()->with('mp_pix_retry_28')->andReturn(55);
+        WP_Mock::userFunction('as_enqueue_async_action')
+            ->once()
+            ->with('mp_retry_pix_status', [28, 'polling', 'pay-B', 1], 'mercadopago-pix-status')
+            ->andReturn(62);
 
         $this->assertSame(62, $this->retry->enqueue(28, 'polling', 'pay-B'));
     }

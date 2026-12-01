@@ -2290,6 +2290,121 @@ class OrderMetadataTest extends TestCase
         $this->orderMetadata->addAppliedRefundId($this->orderMock, 'refund_2');
     }
 
+    public function testGetApprovedPaymentsKeepsTheFirstRowOfEachIdInInsertionOrderAndDropsInvalidRows(): void
+    {
+        $this->orderMetaMock->shouldReceive('getAllByInsertion')
+            ->with($this->orderMock, '_mp_approved_payment')
+            ->andReturn([
+                ['id' => '222', 'type' => 'pix'],
+                'not-a-payment',
+                ['id' => 111],
+                ['id' => '111', 'type' => 'credit_card'],
+                ['id' => '222', 'type' => 'account_money'],
+            ]);
+
+        $this->assertSame(
+            [['id' => '222', 'type' => 'pix'], ['id' => '111', 'type' => 'credit_card']],
+            $this->orderMetadata->getApprovedPayments($this->orderMock)
+        );
+    }
+
+    public function testRecordApprovedPaymentAddsOneRowAndReturnsTheListReadAfterTheInsert(): void
+    {
+        $rows = [['id' => '111', 'type' => 'credit_card']];
+        $steps = [];
+        $this->orderMock->shouldReceive('read_meta_data')->with(true)->twice()->andReturnUsing(function () use (&$steps) {
+            $steps[] = 'reload';
+        });
+        $this->orderMetaMock->shouldReceive('getAllByInsertion')->andReturnUsing(function () use (&$rows) {
+            return $rows;
+        });
+        $this->orderMetaMock->shouldReceive('addWithoutOrderSave')
+            ->with($this->orderMock, '_mp_approved_payment', ['id' => '222', 'type' => 'pix'])
+            ->once()
+            ->andReturnUsing(function ($order, $key, $value) use (&$rows, &$steps) {
+                $steps[] = 'insert';
+                // A concurrent notification inserted its own row first; it must be seen after this insert.
+                $rows[] = ['id' => '333', 'type' => 'ticket'];
+                $rows[] = $value;
+                return true;
+            });
+        $this->orderMock->shouldNotReceive('save');
+
+        $this->assertSame(
+            [['id' => '111', 'type' => 'credit_card'], ['id' => '333', 'type' => 'ticket'], ['id' => '222', 'type' => 'pix']],
+            $this->orderMetadata->recordApprovedPayment($this->orderMock, '222', 'pix')
+        );
+        $this->assertSame(['reload', 'insert', 'reload'], $steps);
+    }
+
+    public function testRecordApprovedPaymentAddsNoRowForAPaymentAlreadyListed(): void
+    {
+        $this->orderMock->shouldReceive('read_meta_data')->with(true)->once();
+        $this->orderMetaMock->shouldReceive('getAllByInsertion')->andReturn([['id' => '111', 'type' => 'credit_card']]);
+        $this->orderMetaMock->shouldNotReceive('addWithoutOrderSave');
+
+        $this->assertSame(
+            [['id' => '111', 'type' => 'credit_card']],
+            $this->orderMetadata->recordApprovedPayment($this->orderMock, '111', 'credit_card')
+        );
+    }
+
+    public function testRecordApprovedPaymentIsNotRecordedWhenTheStoreCannotWriteTheRowAlone(): void
+    {
+        // HPOS before WooCommerce 8.8: OrderMeta writes nothing rather than a full order save.
+        $this->orderMock->shouldReceive('read_meta_data')->with(true)->once();
+        $this->orderMetaMock->shouldReceive('getAllByInsertion')->andReturn([]);
+        $this->orderMetaMock->shouldReceive('addWithoutOrderSave')->once()->andReturn(false);
+        $this->orderMock->shouldNotReceive('save');
+
+        $this->assertNull($this->orderMetadata->recordApprovedPayment($this->orderMock, '222', 'pix'));
+    }
+
+    public function testRecordApprovedPaymentSwallowsAndLogsAWriteFailure(): void
+    {
+        $this->orderMock->shouldReceive('read_meta_data')->with(true)->once();
+        $this->orderMock->shouldReceive('get_id')->andReturn(77);
+        $this->orderMetaMock->shouldReceive('getAllByInsertion')->andReturn([['id' => '111', 'type' => 'credit_card']]);
+        $this->orderMetaMock->shouldReceive('addWithoutOrderSave')->once()->andThrow(new \Exception('DB write failed'));
+
+        $this->logsMock->file->shouldReceive('error')
+            ->once()
+            ->with(Mockery::pattern('/Failed to persist approved payment 222 for order 77/'), Mockery::any());
+
+        $this->assertNull($this->orderMetadata->recordApprovedPayment($this->orderMock, '222', 'pix'));
+    }
+
+    public function testRecordApprovedPaymentAddsOnlyTheRowWithTheRealOrderMeta(): void
+    {
+        $saved = [$this->metaRow(5, ['id' => '111', 'type' => 'credit_card'])];
+        $this->orderMock->shouldReceive('read_meta_data')->with(true)->twice();
+        $this->orderMock->shouldReceive('get_meta')->with('_mp_approved_payment', false)
+            ->andReturnUsing(function () use (&$saved) {
+                return $saved;
+            });
+        $this->orderMock->shouldReceive('add_meta_data')->once()
+            ->with('_mp_approved_payment', ['id' => '222', 'type' => 'pix'], false);
+        // Only the new meta row: no WC_Order::save(), so no woocommerce_update_order / order.updated webhook.
+        $this->orderMock->shouldReceive('save_meta_data')->once()->andReturnUsing(function () use (&$saved) {
+            $saved[] = $this->metaRow(9, ['id' => '222', 'type' => 'pix']);
+        });
+        $this->orderMock->shouldNotReceive('save');
+        $this->orderMock->shouldNotReceive('update_meta_data');
+        \WP_Mock::expectFilterAdded(
+            'woocommerce_orders_table_datastore_should_save_after_meta_change',
+            \WP_Mock\Functions::type('callable'),
+            PHP_INT_MAX
+        );
+        \WP_Mock::userFunction('remove_filter', ['times' => 1, 'return' => true]);
+
+        $orderMetadata = new OrderMetadata(new OrderMeta(), $this->logsMock, Mockery::mock(RefundReconciliationLock::class));
+
+        $this->assertSame(
+            [['id' => '111', 'type' => 'credit_card'], ['id' => '222', 'type' => 'pix']],
+            $orderMetadata->recordApprovedPayment($this->orderMock, '222', 'pix')
+        );
+    }
+
     /**
      * addAppliedRefundId initializes the list for a legacy order (meta absent).
      */
@@ -2545,5 +2660,16 @@ class OrderMetadataTest extends TestCase
             ->with(Mockery::pattern('/Failed to persist refunded amount for payment 12345/'), Mockery::any());
 
         $this->orderMetadata->addRefundedAmountToPayment($this->orderMock, $paymentId, 5.0);
+    }
+
+    private function metaRow(?int $id, $value): \WC_Meta_Data
+    {
+        $meta = Mockery::mock(\WC_Meta_Data::class);
+        if ($id !== null) {
+            $meta->id = $id;
+        }
+        $meta->value = $value;
+
+        return $meta;
     }
 }

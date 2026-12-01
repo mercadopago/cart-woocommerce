@@ -7,6 +7,7 @@ import { addDiscountAndCommission, handleCartTotalChange, removeDiscountAndCommi
 import { VALIDATION_STORE_KEY } from '@woocommerce/block-data';
 import { select } from '@wordpress/data';
 import { extensionCartUpdate } from '@woocommerce/blocks-checkout';
+import { beginSuperTokenAttempt } from './helpers/super-token-attempt.helper';
 
 import RowImageSelect from './components/RowImageSelect';
 
@@ -33,6 +34,13 @@ const Content = (props) => {
   const [totalValue, setTotalValue] = useState(null);
   const contentRef = useRef(null);
   const pendingCardholderFocus = useRef(null);
+  // The Super Token attempt in progress (super-token-attempt.helper.js); any other one is obsolete.
+  const superTokenAttempt = useRef(null);
+
+  useEffect(() => () => {
+    // A late SDK answer after the block unmounts must not touch the shared runtime.
+    superTokenAttempt.current = null;
+  }, []);
 
   useEffect(() => {
     if (activePaymentMethod !== paymentMethodName) {
@@ -107,7 +115,35 @@ const Content = (props) => {
   }, [props.billing.cartTotal.value, totalValue]);
 
   useEffect(() => {
+    const beginAttempt = (paymentMethods) => beginSuperTokenAttempt({
+      ref: superTokenAttempt,
+      inputs: () => document.querySelector('#mercadopago-utilities'),
+      paymentMethods,
+    });
+    // Authorized without the attempt's own proof (e.g. an expired simplified authentication): fail
+    // instead of sending an earlier proof, and reset the runtime with the selection kept, as the
+    // server rejection used to do through onCheckoutFail, so the next submit authenticates again.
+    const rejectIncompleteSuperToken = () => {
+      window.mpSuperTokenAuthenticator?.setSuperTokenValidation?.(false);
+      window.mpSuperTokenTriggerHandler?.resetSuperTokenOnError?.(true);
+      window.mpCustomCheckoutHandler?.cardForm?.removeLoadSpinner?.();
+      const message = window.wc_mercadopago_custom_checkout_params?.error_messages?.default;
+      return {
+        type: emitResponse.responseTypes.ERROR,
+        messageContext: emitResponse.noticeContexts?.PAYMENTS,
+        ...(typeof message === 'string' && message ? { message } : {}),
+      };
+    };
+
     const unsubscribe = onPaymentSetup(async () => {
+      const checkoutType = document.querySelector('#mp_checkout_type')?.value;
+      let telemetryVariant = 'not_available';
+      try {
+        const variant = window.mpFastPaymentsGetTelemetryContext?.()?.ab_variant;
+        if (variant === 'cho_pro_A' || variant === 'cho_pro_B') telemetryVariant = variant;
+      } catch (error) {
+        // Telemetry is optional for installed runtimes that predate this bridge.
+      }
       pendingCardholderFocus.current = null;
       window.mpSuperTokenPaymentMethods?.hideSuperTokenError();
 
@@ -124,12 +160,14 @@ const Content = (props) => {
             && window.mpSuperTokenMetrics;
 
           if (canUseRefactoredSuperToken) {
+            // This submit's attempt: it clears the previous proof, authorizes only while current and
+            // keeps a late failure from resetting the shared runtime.
+            const attempt = beginAttempt(window.mpSuperTokenPaymentMethods);
             const response = await window.mpSuperTokenFinalizeBlocks({
               paymentMethods: window.mpSuperTokenPaymentMethods,
-              authenticator: window.mpSuperTokenAuthenticator,
+              authenticator: attempt.authenticator(window.mpSuperTokenAuthenticator),
               metrics: window.mpSuperTokenMetrics,
-              triggerHandler: window.mpSuperTokenTriggerHandler,
-              errorHandler: window.mpSuperTokenErrorHandler,
+              ...attempt.errorHandlers(window.mpSuperTokenTriggerHandler, window.mpSuperTokenErrorHandler),
               emitResponse,
               hasValidationErrors: () => select(VALIDATION_STORE_KEY).hasValidationErrors(),
               removeLoader: () => {
@@ -152,9 +190,17 @@ const Content = (props) => {
               return response;
             }
 
+            // With field errors the finalizer did not authorize and WooCommerce does not place the order.
+            if (!select(VALIDATION_STORE_KEY).hasValidationErrors() && !attempt.hasProof()) {
+              // An obsolete attempt fails quietly; a current one without its own proof shows the error.
+              if (attempt.isObsolete()) return { type: emitResponse.responseTypes.ERROR };
+              return rejectIncompleteSuperToken();
+            }
+
             break;
           }
 
+          let legacyAttempt = null;
           try {
             const superTokenPaymentMethods = window.mpSuperTokenPaymentMethods;
             const superTokenAuthenticator = window.mpSuperTokenAuthenticator;
@@ -164,6 +210,7 @@ const Content = (props) => {
             if (!superTokenAuthenticator) throw new Error(MPSuperTokenErrorCodes.SUPER_TOKEN_AUTHENTICATOR_NOT_FOUND);
             if (!superTokenMetrics) throw new Error(MPSuperTokenErrorCodes.SUPER_TOKEN_METRICS_NOT_FOUND);
 
+            legacyAttempt = beginAttempt(superTokenPaymentMethods);
             superTokenMetrics.registerClickOnPlaceOrderButton();
 
             const activeMethod = superTokenPaymentMethods.getActivePaymentMethod();
@@ -198,11 +245,21 @@ const Content = (props) => {
 
             await superTokenPaymentMethods.updateSecurityCode();
 
-            await superTokenAuthenticator.authorizePayment(activeMethod.token);
+            await legacyAttempt.authenticator(superTokenAuthenticator).authorizePayment(activeMethod.token);
+
+            if (!legacyAttempt.hasProof()) {
+              // An obsolete attempt fails quietly; a current one without its own proof shows the error.
+              if (legacyAttempt.isObsolete()) return { type: emitResponse.responseTypes.ERROR };
+              return rejectIncompleteSuperToken();
+            }
 
             window.mpSuperTokenAuthenticator?.setSuperTokenValidation(true);
           } catch (exception) {
             window.mpCustomCheckoutHandler?.cardForm?.removeLoadSpinner();
+
+            // A late failure of an obsolete attempt (unmounted block, newer submit, other card) must
+            // not reset the shared runtime of the current one.
+            if (legacyAttempt?.isObsolete()) return { type: emitResponse.responseTypes.ERROR };
 
             if (exception?.message === MPSuperTokenErrorCodes.SELECT_PAYMENT_METHOD_NOT_VALID) {
               if (window.mpSuperTokenErrorHandler) {
@@ -280,6 +337,9 @@ const Content = (props) => {
         checkoutInputs.querySelectorAll('input[name]').forEach((input) => {
           paymentMethodData[input.name] = input.value;
         });
+      }
+      if (checkoutType === 'super_token') {
+        paymentMethodData['mercadopago_custom[fast_payments_ab_variant]'] = telemetryVariant;
       }
 
       const docTypeSelect = document.querySelector('#form-checkout__identificationType');

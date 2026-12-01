@@ -132,7 +132,7 @@ test('the generated PHPUnit coverage config replaces the suite memory limit and 
   const plain = fs.readFileSync(path.join(ROOT, 'phpunit.xml'), 'utf8');
   expect(plain).toContain('<ini name="memory_limit" value="512M"/>');
 
-  const generated = phpunitCoverageConfig(plain, { root: '/snap & "root"', bootstrap: '/tmp/boot.php', directory: '/tmp/out' });
+  const generated = phpunitCoverageConfig(plain, { root: '/snap & "root"', bootstrap: '/tmp/boot.php', directory: '/tmp/out', inventory: ['src/Api/a<b>.php'] });
 
   expect(PHP_COVERAGE_MEMORY_LIMIT).toBe('2G');
   expect(generated).toContain('<ini name="memory_limit" value="2G"/>');
@@ -140,7 +140,17 @@ test('the generated PHPUnit coverage config replaces the suite memory limit and 
   expect(generated).toContain('bootstrap="/tmp/boot.php"');
   expect(generated).toContain('>/snap &amp; &quot;root&quot;/tests</directory>');
   expect(generated).toContain('cacheDirectory="/tmp/out/cache"');
+  expect(generated).toContain('<file>/snap &amp; &quot;root&quot;/src/Api/a&lt;b&gt;.php</file>');
+  expect(generated).not.toContain('suffix=".php"');
   expect(generated).not.toMatch(/>src\//);
   expect(fs.readFileSync(path.join(ROOT, 'phpunit.xml'), 'utf8')).toBe(plain);
 });
 
+
+test('legacy PHPUnit config callers retain their XML include while canonical callers supply policy files', () => {
+  const plain = fs.readFileSync(path.join(ROOT, 'phpunit.xml'), 'utf8');
+  const generated = phpunitCoverageConfig(plain, { root: '/legacy', bootstrap: '/legacy/tests/bootstrap.php', directory: '/tmp/legacy' });
+  expect(generated).toContain('<directory suffix=".php">/legacy/src/SmartPix</directory>');
+  expect(generated).toContain('<ini name="memory_limit" value="2G"/>');
+  expect(fs.readFileSync(path.join(ROOT, 'phpunit.xml'), 'utf8')).toBe(plain);
+});

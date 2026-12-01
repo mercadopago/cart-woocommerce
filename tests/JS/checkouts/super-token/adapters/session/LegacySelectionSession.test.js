@@ -10,6 +10,7 @@ const buildLegacy = (overrides = {}) => ({
   deselectAllPaymentMethods: jest.fn(),
   selectPaymentMethod: jest.fn(),
   fillCardTokenFields: jest.fn(),
+  syncInstallmentsFromSelection: jest.fn(),
   setCheckoutType: jest.fn(),
   showPaymentMethodDetails: jest.fn(),
   handleInstallmentsWithoutFeePillVisibility: jest.fn(),
@@ -23,6 +24,24 @@ const paymentMethod = { token: 'tok-1', type: 'credit_card' };
 const paymentMethodElement = {};
 
 describe('LegacySelectionSession', () => {
+  it('captures the interaction owner before the selected option is moved to another host', () => {
+    const legacy = buildLegacy();
+    const host = document.createElement('div');
+    host.className = 'mp-fp-cho-pro-host';
+    const option = document.createElement('article');
+    option.id = 'mp-super-token-payment-method-visa-1234';
+    host.appendChild(option);
+    const session = new LegacySelectionSession(legacy, option);
+
+    host.removeChild(option);
+    session.emitEventFromSelectPaymentMethod(paymentMethod);
+
+    expect(legacy.emitEventFromSelectPaymentMethod).toHaveBeenCalledWith(paymentMethod, {
+      checkout_row: 'chopro',
+      payment_method_element_id: option.id,
+    });
+  });
+
   it('Given a payment method, When each pass-through primitive runs, Then it forwards to the matching legacy method', async () => {
     const legacy = buildLegacy();
     const session = new LegacySelectionSession(legacy);
@@ -35,6 +54,7 @@ describe('LegacySelectionSession', () => {
     session.deselectAllPaymentMethods();
     session.selectPaymentMethod(paymentMethodElement);
     session.fillCardTokenFields(paymentMethod);
+    session.syncInstallmentsFromSelection(paymentMethod, paymentMethodElement);
     session.showPaymentMethodDetails(paymentMethodElement);
     session.handleInstallmentsWithoutFeePillVisibility();
     await session.handleWithEscPaymentMethod(paymentMethod, paymentMethodElement);
@@ -48,6 +68,7 @@ describe('LegacySelectionSession', () => {
     expect(legacy.deselectAllPaymentMethods).toHaveBeenCalledTimes(1);
     expect(legacy.selectPaymentMethod).toHaveBeenCalledWith(paymentMethodElement);
     expect(legacy.fillCardTokenFields).toHaveBeenCalledWith(paymentMethod);
+    expect(legacy.syncInstallmentsFromSelection).toHaveBeenCalledWith(paymentMethod, paymentMethodElement);
     expect(legacy.showPaymentMethodDetails).toHaveBeenCalledWith(paymentMethodElement);
     expect(legacy.handleInstallmentsWithoutFeePillVisibility).toHaveBeenCalledTimes(1);
     expect(legacy.handleWithEscPaymentMethod).toHaveBeenCalledWith(paymentMethod, paymentMethodElement);

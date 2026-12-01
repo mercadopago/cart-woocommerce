@@ -342,4 +342,220 @@ class IpnNotificationTest extends TestCase
 
         $this->assertSame($resource, $this->notification->getPaymentInfo($id));
     }
+
+    public function testNotificationAddsPaymentTypesWithoutAnyExtraFetch(): void
+    {
+        $this->notification->seller = Mockery::mock(Seller::class);
+        $this->notification->seller->shouldReceive('getCredentialsAccessToken')->andReturn('synthetic-ipn-credential');
+        $this->notification->requester = Mockery::mock(Requester::class);
+        foreach (['201' => 'credit_card', '202' => 'account_money'] as $id => $type) {
+            // Two fetches per payment, as on develop (status and coupon); the type adds none.
+            $this->notification->requester->expects()
+                ->get('/v1/payments/' . $id, ['Authorization: Bearer synthetic-ipn-credential'])
+                ->twice()
+                ->andReturn(new Response(200, [], '', ['id' => (int) $id, 'payment_type_id' => $type, 'coupon_amount' => 0]));
+        }
+
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_status')->andReturn('processing');
+        $order->shouldReceive('update_meta_data')->withAnyArgs();
+        $order->shouldReceive('save')->once();
+
+        $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
+        $this->notification->orderStatus->shouldReceive('mapMpStatusToWoocommerceStatus')->andReturn('processing');
+
+        $payment = static fn (int $id, string $status): array => [
+            'id' => $id,
+            'status' => $status,
+            'date_created' => '2026-11-17T12:00:00Z',
+            'transaction_amount' => 100,
+            'total_paid_amount' => $status === 'approved' ? 100 : 0,
+            'amount_refunded' => 0,
+        ];
+        $data = ['shipping_cost' => 0, 'total_amount' => 100, 'payments' => [$payment(201, 'rejected'), $payment(202, 'approved')]];
+
+        $this->notification->expects()->processStatus('approved', $order, Mockery::on(static function ($received) use ($data): bool {
+            $expected = $data;
+            $expected['payments'][0]['payment_type_id'] = 'credit_card';
+            $expected['payments'][1]['payment_type_id'] = 'account_money';
+
+            return $received === $expected;
+        }));
+        $this->notification->expects()->setResponse(200, Mockery::type('string'));
+
+        $this->notification->handleSuccessfulRequestInternal($data, $order);
+    }
+
+    public function testTypeComesFromTheFetchThatTheStatusCalculationGot(): void
+    {
+        // Review scenario: the type must come from a response the status calculation got, never from a
+        // separate fetch whose failure would leave it unknown.
+        $this->notification->seller = Mockery::mock(Seller::class);
+        $this->notification->seller->shouldReceive('getCredentialsAccessToken')->andReturn('synthetic-ipn-credential');
+        $this->notification->requester = Mockery::mock(Requester::class);
+        $this->notification->requester->expects()
+            ->get('/v1/payments/501', ['Authorization: Bearer synthetic-ipn-credential'])
+            ->twice()
+            ->andReturn(new Response(200, [], '', ['id' => 501, 'payment_type_id' => 'account_money', 'coupon_amount' => 0]));
+
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_status')->andReturn('processing');
+        $order->shouldReceive('update_meta_data')->withAnyArgs();
+        $order->shouldReceive('save')->once();
+
+        $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
+        $this->notification->orderStatus->shouldReceive('mapMpStatusToWoocommerceStatus')->andReturn('pending');
+
+        $data = ['shipping_cost' => 0, 'total_amount' => 100, 'payments' => [[
+            'id' => 501, 'status' => 'approved', 'date_created' => '2026-11-19T12:00:00Z',
+            'transaction_amount' => 99, 'total_paid_amount' => 99, 'amount_refunded' => 0,
+        ]]];
+
+        // Approved below the total: the aggregated status stays pending, the payment keeps its type.
+        $this->notification->expects()->processStatus('pending', $order, Mockery::on(
+            static fn ($received): bool => ($received['payments'][0]['payment_type_id'] ?? null) === 'account_money'
+        ));
+        $this->notification->expects()->setResponse(200, Mockery::type('string'));
+
+        $this->notification->handleSuccessfulRequestInternal($data, $order);
+    }
+
+    public function testPaymentFetchThatFailsDuringTheStatusFailsTheNotificationAsBefore(): void
+    {
+        $order = Mockery::mock(WC_Order::class)->expects()->get_status()->getMock();
+        $data = ['shipping_cost' => 0, 'total_amount' => 100, 'payments' => [['id' => 601, 'status' => 'approved']]];
+
+        $this->notification->expects()->getPaymentInfo(601)->once()->andThrow(new \RuntimeException('timeout'));
+        $this->notification->shouldNotReceive('processStatus');
+
+        $this->expectException(\RuntimeException::class);
+
+        $this->notification->handleSuccessfulRequestInternal($data, $order);
+    }
+
+    public function testPaymentTypeAlreadyPresentIsKeptWithoutFetching(): void
+    {
+        $order = Mockery::mock(WC_Order::class)->expects()->get_status()->getMock();
+        $data = ['payments' => [['id' => 301, 'status' => 'approved', 'payment_type_id' => 'ticket']]];
+
+        $this->notification->shouldNotReceive('getPaymentInfo');
+        $this->notification->expects()->getProcessedStatus($order, $data)->andReturn('approved');
+        $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
+        $this->notification->orderStatus->shouldReceive('mapMpStatusToWoocommerceStatus')->andReturn('processing');
+        $this->notification->expects()->processStatus('approved', $order, $data);
+        $this->notification->expects()->setResponse(200, Mockery::type('string'));
+
+        $this->notification->handleSuccessfulRequestInternal($data, $order);
+    }
+
+    public function testTypeCopyNeverFetchesAndLeavesAPaymentTheStatusDidNotFetchUnchanged(): void
+    {
+        $order = Mockery::mock(WC_Order::class)->expects()->get_status()->getMock();
+        $data = ['payments' => [['id' => 401, 'status' => 'approved']]];
+
+        $this->notification->shouldNotReceive('getPaymentInfo');
+        $this->notification->expects()->getProcessedStatus($order, $data)->andReturn('approved');
+        $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
+        $this->notification->orderStatus->shouldReceive('mapMpStatusToWoocommerceStatus')->andReturn('processing');
+        $this->notification->expects()->processStatus('approved', $order, $data);
+        $this->notification->expects()->setResponse(200, Mockery::type('string'));
+
+        $this->notification->handleSuccessfulRequestInternal($data, $order);
+    }
+
+    public function testCouponComesFromTheSecondFetchAsOnDevelopAfterAFailedFirstFetch(): void
+    {
+        // Review scenario (Tiago): HTTP 503 on the first fetch and 200 with coupon 10 on the second must
+        // record [Coupon 10], as develop does; a cached first response recorded [Coupon 0].
+        $this->notification->seller = Mockery::mock(Seller::class);
+        $this->notification->seller->shouldReceive('getCredentialsAccessToken')->andReturn('synthetic-ipn-credential');
+        $this->notification->requester = Mockery::mock(Requester::class);
+        $this->notification->requester->shouldReceive('get')
+            ->with('/v1/payments/701', ['Authorization: Bearer synthetic-ipn-credential'])
+            ->twice()
+            ->andReturn(
+                new Response(503, [], '', ['message' => 'unavailable']),
+                new Response(200, [], '', ['id' => 701, 'payment_type_id' => 'account_money', 'coupon_amount' => 10])
+            );
+
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('update_meta_data')->withAnyArgs()->byDefault();
+        $order->expects()->update_meta_data(
+            'Mercado Pago - Payment 701',
+            '[Date 2026-11-19 12:00:00]/[Amount 100]/[Paid 90]/[Coupon 10]/[Refund 0]'
+        );
+        $order->shouldReceive('save')->once();
+
+        $status = $this->notification->getProcessedStatus($order, ['shipping_cost' => 0, 'total_amount' => 100, 'payments' => [[
+            'id' => 701, 'status' => 'approved', 'date_created' => '2026-11-19T12:00:00Z',
+            'transaction_amount' => 100, 'total_paid_amount' => 90, 'amount_refunded' => 0,
+        ]]]);
+
+        // develop computes the status with the first (failed) response: 90 paid without coupon is below 100.
+        $this->assertSame('pending', $status);
+    }
+
+    public function testTypeFromAValidFetchIsKeptWhenTheNextFetchReturnsAnError(): void
+    {
+        // Review scenario (Kate): 200 with credit_card, then 503. The status stays as on develop, and the
+        // error response must not turn the type into unknown.
+        $this->notification->seller = Mockery::mock(Seller::class);
+        $this->notification->seller->shouldReceive('getCredentialsAccessToken')->andReturn('synthetic-ipn-credential');
+        $this->notification->requester = Mockery::mock(Requester::class);
+        $this->notification->requester->shouldReceive('get')
+            ->with('/v1/payments/901', ['Authorization: Bearer synthetic-ipn-credential'])
+            ->twice()
+            ->andReturn(
+                new Response(200, [], '', ['id' => 901, 'payment_type_id' => 'credit_card', 'coupon_amount' => 0]),
+                new Response(503, [], '', ['message' => 'unavailable'])
+            );
+
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_status')->andReturn('processing');
+        $order->shouldReceive('update_meta_data')->withAnyArgs();
+        $order->shouldReceive('save')->once();
+
+        $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
+        $this->notification->orderStatus->shouldReceive('mapMpStatusToWoocommerceStatus')->andReturn('processing');
+        $this->notification->expects()->processStatus('approved', $order, Mockery::on(
+            static fn ($received): bool => ($received['payments'][0]['payment_type_id'] ?? null) === 'credit_card'
+        ));
+        $this->notification->expects()->setResponse(200, Mockery::type('string'));
+
+        $this->notification->handleSuccessfulRequestInternal(['shipping_cost' => 0, 'total_amount' => 100, 'payments' => [[
+            'id' => 901, 'status' => 'approved', 'date_created' => '2026-11-23T12:00:00Z',
+            'transaction_amount' => 100, 'total_paid_amount' => 100, 'amount_refunded' => 0,
+        ]]], $order);
+    }
+
+    public function testFetchThatTimesOutAfterASuccessStillInterruptsTheNotificationAsOnDevelop(): void
+    {
+        // Review scenario (Tiago): success then timeout used to compute approved from the cached first
+        // response; develop stops processing and the notification is redelivered.
+        $this->notification->seller = Mockery::mock(Seller::class);
+        $this->notification->seller->shouldReceive('getCredentialsAccessToken')->andReturn('synthetic-ipn-credential');
+        $this->notification->requester = Mockery::mock(Requester::class);
+        $this->notification->requester->shouldReceive('get')
+            ->with('/v1/payments/801', ['Authorization: Bearer synthetic-ipn-credential'])
+            ->twice()
+            ->andReturnUsing(
+                static fn () => new Response(200, [], '', ['id' => 801, 'payment_type_id' => 'credit_card', 'coupon_amount' => 0]),
+                static function () {
+                    throw new \RuntimeException('timeout');
+                }
+            );
+
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_status')->andReturn('pending');
+        $order->shouldReceive('update_meta_data')->withAnyArgs();
+        $order->shouldNotReceive('save');
+        $this->notification->shouldNotReceive('processStatus');
+
+        $this->expectException(\RuntimeException::class);
+
+        $this->notification->handleSuccessfulRequestInternal(['shipping_cost' => 0, 'total_amount' => 100, 'payments' => [[
+            'id' => 801, 'status' => 'approved', 'date_created' => '2026-11-19T12:00:00Z',
+            'transaction_amount' => 100, 'total_paid_amount' => 100, 'amount_refunded' => 0,
+        ]]], $order);
+    }
 }

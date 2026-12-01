@@ -33,7 +33,10 @@ class PixBlockTest extends BlockTestCase
 
     public function testPixScriptUsesItsOwnAsset(): void
     {
-        $this->assertScriptContract('wc_mercadopago_pix_blocks', 'pix.block.js', 'pix.block.asset.php');
+        $this->assertScriptContract('wc_mercadopago_pix_blocks', 'pix.block.js', 'pix.block.asset.php', [
+            'react', 'wc-blocks-checkout', 'wc-blocks-data-store', 'wc-blocks-registry',
+            'wc-settings', 'wp-data', 'wp-element', 'wp-html-entities',
+        ]);
     }
 
     /** @dataProvider countryProvider */

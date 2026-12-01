@@ -45,7 +45,7 @@ if (!defined('ABSPATH')) {
 
 class WoocommerceMercadoPago
 {
-    private const PLUGIN_VERSION = '8.10.4';
+    private const PLUGIN_VERSION = '8.11.0';
 
     private const PLUGIN_MIN_PHP = '7.4';
 
@@ -278,7 +278,7 @@ class WoocommerceMercadoPago
         }, 10, 2);
         $this->setPluginSettingsLink();
 
-        if (version_compare(PHP_VERSION, self::PLUGIN_MIN_PHP, '<')) {
+        if (version_compare(phpversion(), self::PLUGIN_MIN_PHP, '<')) {
             $this->verifyPhpVersionNotice();
             return;
         }
@@ -309,18 +309,19 @@ class WoocommerceMercadoPago
         $this->verifyCredentialsForInstructionNotice();
         $this->hooks->plugin->registerActivatePlugin([$this, 'activatePlugin']);
         $this->hooks->gateway->registerSaveCheckoutSettings();
+        $this->hooks->gateway->registerNativeTogglePaymentMethodsSync();
         if ($this->storeConfig->getExecuteActivate()) {
             $this->hooks->plugin->executeActivatePluginAction();
         }
         if ($this->storeConfig->getExecuteAfterPluginUpdate()) {
             $this->afterPluginUpdate();
         }
-        static::$booted = true;
+        self::$booted = true;
     }
 
     public function booted(): bool
     {
-        return static::$booted;
+        return self::$booted;
     }
 
     public function registerOnboardingNoticeMetrics(): void
@@ -582,7 +583,7 @@ class WoocommerceMercadoPago
             wp_register_style(
                 'woocommerce-mercadopago-admin-notice-css',
                 sprintf('%s%s', plugin_dir_url(__FILE__), '../assets/css/admin/mp-admin-notices.css'),
-                false,
+                [],
                 MP_VERSION
             );
         });

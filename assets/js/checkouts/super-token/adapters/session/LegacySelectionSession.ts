@@ -14,6 +14,8 @@
 
 import type { SelectionSession } from '@super-token/useCases/SelectSavedPaymentMethod';
 import type { PaymentMethod } from '@super-token/types/external-globals';
+import { captureSelectionTelemetry } from '@super-token/adapters/platform/checkoutSelectionTelemetry';
+import type { CheckoutSelectionTelemetry } from '@super-token/adapters/platform/checkoutSelectionTelemetry';
 
 /** Legacy delay before the settled event, mirroring payment-methods.js:732. */
 const SELECTION_SETTLED_DELAY_MS = 50;
@@ -26,13 +28,14 @@ const SELECTION_SETTLED_DELAY_MS = 50;
 export interface LegacyPaymentMethodsController {
   SUPER_TOKEN_CHECKOUT_TYPE: string;
   paymentMethodAlreadySelected(paymentMethod: PaymentMethod): boolean;
-  emitEventFromSelectPaymentMethod(paymentMethod: PaymentMethod): void;
+  emitEventFromSelectPaymentMethod(paymentMethod: PaymentMethod, telemetry?: CheckoutSelectionTelemetry): void;
   storeActivePaymentMethod(paymentMethod: PaymentMethod): void;
   hideAllPaymentMethodDetails(): void;
   closeAccordion(): void;
   deselectAllPaymentMethods(): void;
   selectPaymentMethod(paymentMethodElement: HTMLElement): void;
   fillCardTokenFields(paymentMethod: PaymentMethod): void;
+  syncInstallmentsFromSelection(paymentMethod: PaymentMethod, paymentMethodElement: HTMLElement): void;
   setCheckoutType(checkoutType: string): void;
   showPaymentMethodDetails(paymentMethodElement: HTMLElement): void;
   handleInstallmentsWithoutFeePillVisibility(): void;
@@ -45,14 +48,22 @@ export interface LegacyPaymentMethodsController {
 }
 
 export class LegacySelectionSession implements SelectionSession {
-  constructor(private readonly legacy: LegacyPaymentMethodsController) {}
+  private readonly selectionTelemetry?: CheckoutSelectionTelemetry;
+
+  constructor(private readonly legacy: LegacyPaymentMethodsController, element?: HTMLElement) {
+    this.selectionTelemetry = element ? captureSelectionTelemetry(element) : undefined;
+  }
 
   paymentMethodAlreadySelected(paymentMethod: PaymentMethod): boolean {
     return this.legacy.paymentMethodAlreadySelected(paymentMethod);
   }
 
   emitEventFromSelectPaymentMethod(paymentMethod: PaymentMethod): void {
-    this.legacy.emitEventFromSelectPaymentMethod(paymentMethod);
+    if (this.selectionTelemetry) {
+      this.legacy.emitEventFromSelectPaymentMethod(paymentMethod, this.selectionTelemetry);
+    } else {
+      this.legacy.emitEventFromSelectPaymentMethod(paymentMethod);
+    }
   }
 
   storeActivePaymentMethod(paymentMethod: PaymentMethod): void {
@@ -77,6 +88,10 @@ export class LegacySelectionSession implements SelectionSession {
 
   fillCardTokenFields(paymentMethod: PaymentMethod): void {
     this.legacy.fillCardTokenFields(paymentMethod);
+  }
+
+  syncInstallmentsFromSelection(paymentMethod: PaymentMethod, paymentMethodElement: HTMLElement): void {
+    this.legacy.syncInstallmentsFromSelection(paymentMethod, paymentMethodElement);
   }
 
   setCheckoutTypeToSuperToken(): void {

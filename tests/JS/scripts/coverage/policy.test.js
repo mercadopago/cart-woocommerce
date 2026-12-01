@@ -1,7 +1,7 @@
 const {
   validatePolicy, resolveTolerance, meetsFloor, withinBaseTolerance, effectiveFloorPercent, jestThresholds,
 } = require('../../../../scripts/coverage/policy');
-const { enforce } = require('../../../../scripts/coverage/report');
+const { assessFloors, enforce } = require('../../../../scripts/coverage/report');
 
 function policy(floor = 88.56) {
   return {
@@ -94,6 +94,42 @@ test('collector enforcement uses raw counters instead of displayed or forged per
   expect(() => enforce({ language: 'js', modules: { global: { lines: actual, branches: actual } } }, approved.js)).toThrow('Coverage thresholds failed');
 });
 
+test('floor assessment exposes ratio debt and overrides without mutating evidence or enforcing it', () => {
+  const approved = policy({ covered: 2, total: 3 });
+  approved.tolerance.overrides = { js: { global: { branches: { floorBasisPoints: 0 } } } };
+  const result = {
+    language: 'js', variant: 'v2.1',
+    modules: { global: { lines: measured(1997, 3000), branches: measured(1997, 3000) } },
+  };
+  const original = JSON.stringify({ approved, result });
+  const violations = assessFloors(result, approved.js, approved);
+  expect(violations).toEqual([{
+    language: 'js', variant: 'v2.1', module: 'global', metric: 'branches',
+    actual: measured(1997, 3000), floor: { covered: 2, total: 3 },
+    tolerance: { floorBasisPoints: 0, baseComparisonBasisPoints: 10 },
+    effectiveMinimumPercent: 200 / 3,
+  }]);
+  expect(() => enforce(result, approved.js, approved)).toThrow('Coverage thresholds failed');
+  expect(JSON.stringify({ approved, result })).toBe(original);
+  violations[0].actual.covered = 0;
+  violations[0].floor.covered = 0;
+  expect(JSON.stringify({ approved, result })).toBe(original);
+});
+
+test('floor debt assessment does not swallow invalid policy, counts or missing modules', () => {
+  const approved = policy();
+  const result = { language: 'js', modules: { global: { lines: measured(0), branches: measured(0) } } };
+  expect(assessFloors(result, approved.js, approved)).toHaveLength(2);
+  expect(() => enforce(result, approved.js, approved)).toThrow('Coverage thresholds failed');
+  const invalid = JSON.parse(JSON.stringify(approved));
+  invalid.tolerance.floorBasisPoint = 10;
+  expect(() => assessFloors(result, invalid.js, invalid)).toThrow('Invalid coverage policy');
+  result.modules.global.lines.covered = -1;
+  expect(() => assessFloors(result, approved.js, approved)).toThrow('Invalid coverage counts');
+  delete result.modules.global;
+  expect(() => assessFloors(result, approved.js, approved)).toThrow('omitted module global');
+});
+
 test.each([-1, 0.1, NaN, Infinity, '10', null, 10001])('invalid tolerance %p fails closed', value => {
   const approved = policy();
   approved.tolerance.floorBasisPoints = value;
@@ -130,13 +166,15 @@ test('comparison-only modules can resolve known indicators without declaring a f
   expect(() => resolveTolerance(approved, 'js', 'global', 'function')).toThrow('Invalid coverage policy');
 });
 
-test('repository Jest configuration applies the effective floors without changing their anchors', () => {
+test('repository Jest retains legacy absolute thresholds independently of local acceptance', () => {
   const approved = require('../../../../coverage-policy.json');
   const config = require('../../../../jest.config');
   expect(approved.js.global.floors.lines).toBe(73.82);
-  expect(config.coverageThreshold['./'].lines).toBe(73.72);
-  expect(config.coverageThreshold['assets/js/checkouts/super-token/'].branches).toBe(88.46);
-  expect(config.coverageThreshold.global).toBeUndefined();
+  expect(config.coverageThreshold).toEqual(jestThresholds(approved));
+  expect(config.coverageProvider).toBe('v8');
+  expect(config.collectCoverageFrom).toEqual(expect.arrayContaining([
+    'assets/js/**/*.js', 'packages/narciso/**/*.js',
+  ]));
 });
 
 test('Jest threshold generation rejects missing and duplicate module paths', () => {

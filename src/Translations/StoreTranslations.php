@@ -108,7 +108,7 @@ class StoreTranslations
      * codes (`CPP_TAAP_*`) and HTTP-status fallbacks. Empty strings are
      * intentional silent-success cases (caller should not surface them).
      *
-     * @var array|ArrayAccess
+     * @var array|ArrayAccess|null
      */
     public $subscriptionsErrorMessages = [];
 
@@ -208,6 +208,10 @@ class StoreTranslations
             'redirect_title'             => __('We\'ll take you to Mercado&nbsp;Pago', 'woocommerce-mercadopago'),
             'redirect_description'       => __('If you don\'t have an account, you can use your email.', 'woocommerce-mercadopago'),
             'account_money'              => __('Account money', 'woocommerce-mercadopago'),
+            // Fast Payments inside the Checkout Pro row.
+            'fast_payments_other_title'       => _x('Other payment methods', 'checkout pro fast payments', 'woocommerce-mercadopago'),
+            'fast_payments_other_description' => _x("We'll take you to Mercado Pago to pay.", 'checkout pro fast payments', 'woocommerce-mercadopago'),
+            'fast_payments_loading_text'      => _x('Loading your payment methods', 'checkout pro fast payments', 'woocommerce-mercadopago'),
         ];
     }
 

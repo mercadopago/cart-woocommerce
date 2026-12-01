@@ -12,8 +12,6 @@ class PaymentMethods
 
     private array $enabledPaymentMethods = [];
 
-    private Url $url;
-
     /**
      * Url constructor
      *
@@ -21,7 +19,8 @@ class PaymentMethods
      */
     public function __construct(Url $url)
     {
-        $this->url = $url;
+        // Keep the legacy dependency name for existing positional and named callers.
+        unset($url);
     }
 
     /**
@@ -84,7 +83,7 @@ class PaymentMethods
             return $this->enabledPaymentMethods;
         }
 
-        if (!function_exists('WC') || !method_exists(WC()->payment_gateways(), 'get_available_payment_gateways')) {
+        if (!function_exists('WC') || !$this->canListPaymentGateways(WC()->payment_gateways())) {
             return [];
         }
 
@@ -101,6 +100,12 @@ class PaymentMethods
         }
 
         return $this->enabledPaymentMethods;
+    }
+
+    /** @param mixed $registry */
+    private function canListPaymentGateways($registry): bool
+    {
+        return method_exists($registry, 'get_available_payment_gateways');
     }
 
     /**

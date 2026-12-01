@@ -4,7 +4,7 @@ Tags: ecommerce, mercadopago, woocommerce
 Requires at least: 6.3
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 8.10.4
+Stable tag: 8.11.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -134,23 +134,22 @@ Set up both the plugin and the checkouts you want to activate on your payment av
 
 Check out our <a href="https://www.mercadopago.com.br/developers/pt/plugins_sdks/plugins/official/woo-commerce/">official documentation</a> for more information on the specific fields to configure.
 
-= v8.10.4 (25/11/2026) =
+= v8.11.0 (02/12/2026) =
 * Added
-- Add Spanish translations for Uruguay and Peru, with "Cuotas" for installments in Fast Payments and in the card checkout
-
-* Changed
-- Show the new Uruguay and Peru Fast Payments texts also on stores with older plugin versions, keeping the texts customized by the store
+- Buyers can now pay with their saved cards or Mercado Pago account money directly in the Mercado Pago (Checkout Pro) option, on the classic, order payment and block checkouts. Mercado Pago enables this gradually through a test; without it, the option stays as today.
 
 * Fixed
-- Prevent duplicate Mercado Pago registrations when the plugin is activated more than once at the same time
-- Keep the saved card security code on mobile when Fast Payments is active
-- Complete Fast Payments orders on stores whose theme or checkout plugin changes the checkout form
-- Show the full balance text in Fast Payments
-- Ask for an offline payment method outside Brazil and for the document in Uruguay before finishing the order, also on customized checkouts
-- Keep the document field format after checkout updates, without erasing what the buyer typed
-- Prevent a Pix order from being completed more than once when its payment status arrives several times
-- Prevent the same Pix refund from being counted more than once
-- Retry the Pix payment status update when it fails temporarily
-- Let the buyer fix the offline payment choice or the document and pay again on the order payment page after an error
+- Buyers paying an existing order now see the exact reason when their card is declined, instead of a generic message.
+- In Mexico, the Paycash option now shows the store name correctly when only one store is available.
+- When Mercado Pago reports several refunds at once, a refund that cannot be matched no longer duplicates the previous one.
+- The plugin no longer causes an error in stores where another plugin replaces the WooCommerce log system.
+- The Fast Payments card area no longer reappears while another payment method is selected.
+- Changing the e-mail at checkout while another payment method is selected no longer opens the Fast Payments card area or moves the cursor.
+- Saved cards appear again when the buyer switches back to card after changing the e-mail.
+- The order note is now correct when Mercado Pago reports a pending or rejected payment for an order that is already paid.
+- On the classic checkout, captcha plugins (reCAPTCHA, hCaptcha, Cloudflare Turnstile) no longer reject the order when the buyer pays with another method after trying a card.
+- In Fast Payments, switching between saved cards now sends the installments shown for the selected card, instead of the ones chosen for another card.
+- In Brazil, boleto address fields no longer block other payment methods when paying an existing order.
+- Confirmed Mercado Pago card refunds made through WooCommerce now have their own order note with the refund number and amount.
 
 [See changelog for all versions](https://github.com/mercadopago/cart-woocommerce/blob/main/CHANGELOG.md).

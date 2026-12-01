@@ -41,6 +41,29 @@ class PaymentMethodsTest extends TestCase
         $this->assertEquals($expectedPaymentMethods, $result);
     }
 
+    public function testAvailableRegistryIsReadAndItsEnabledResultIsCached(): void
+    {
+        $registry = new class {
+            public function get_available_payment_gateways(): array
+            {
+                return [new class {
+                    public string $id = 'enabled-gateway';
+
+                    public function get_option(string $key): string
+                    {
+                        return $key === 'enabled' ? 'yes' : '';
+                    }
+                }];
+            }
+        };
+        $wc = Mockery::mock();
+        $wc->shouldReceive('payment_gateways')->twice()->andReturn($registry);
+        WP_Mock::userFunction('WC')->twice()->andReturn($wc);
+
+        $this->assertSame(['enabled-gateway'], $this->paymentMethods->getEnabledPaymentMethods());
+        $this->assertSame(['enabled-gateway'], $this->paymentMethods->getEnabledPaymentMethods());
+    }
+
     public function testGetEnabledPaymentMethodsReturnsEmptyArrayWhenWCReturnsNull()
     {
         $wcMock = Mockery::mock();

@@ -35,11 +35,6 @@ if (!defined('ABSPATH')) {
         <?php Template::render('public/checkouts/alert-message', ['message' => $message_error_amount]) ?>
     <?php else : ?>
         <div id="mp-checkout-pix-root" class="mp-checkout-pix-container" data-mp-smart-pix-bootstrap="pending">
-            <div data-mp-smart-pix-initial-loader hidden aria-hidden="true">
-                <svg viewBox="0 0 50 50" focusable="false">
-                    <circle cx="25" cy="25" r="20" fill="none" stroke-width="3"></circle>
-                </svg>
-            </div>
             <?php if ($test_mode) : ?>
                 <div class="mp-checkout-pix-test-mode">
                     <test-mode

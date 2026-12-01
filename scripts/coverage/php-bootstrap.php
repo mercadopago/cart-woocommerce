@@ -1,5 +1,6 @@
 <?php
 // Development-only deterministic declaration context. PHPUnit owns test coverage.
+require_once __DIR__ . '/php-compilation-context.php';
 function coverageBootstrapGuard(string $file, ?string $relative = null): array
 {
     $tokens = array_values(array_filter(token_get_all(file_get_contents($file)), function ($token) {
@@ -243,5 +244,6 @@ function coverageBootstrapLoad(array $context, bool $capture): array
 
 if (isset($argv[1]) && $argv[1] === '--capture') {
     $context = json_decode(file_get_contents($argv[2]), true, 512, JSON_THROW_ON_ERROR);
+    coverageCompilationRegister($context, 'declaration');
     coverageBootstrapLoad($context, true);
 }

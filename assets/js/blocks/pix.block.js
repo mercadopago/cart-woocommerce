@@ -4,6 +4,7 @@ import { registerPaymentMethod } from '@woocommerce/blocks-registry';
 import { extensionCartUpdate } from '@woocommerce/blocks-checkout';
 import { decodeEntities } from '@wordpress/html-entities';
 import { getSetting } from '@woocommerce/settings';
+import { getCheckoutValidation } from './helpers/checkout-validation.helper';
 import {
   addDiscountAndCommission,
   formatCartAmount,
@@ -78,6 +79,7 @@ const resolveSmartPixCheckoutFailure = (lifecycle, paymentDetails) => {
 const usePixCheckoutLifecycle = (props) => {
   const { eventRegistration, emitResponse } = props;
   const { onPaymentSetup, onCheckoutSuccess, onCheckoutFail } = eventRegistration;
+  const checkoutIdle = props.checkoutStatus?.isIdle;
   const cartTotalValue = props.billing?.cartTotal?.value ?? null;
   const cartCurrency = props.billing?.currency ?? null;
   const successResponseType = emitResponse.responseTypes.SUCCESS;
@@ -86,9 +88,13 @@ const usePixCheckoutLifecycle = (props) => {
   const paymentsNoticeContext = emitResponse.noticeContexts.PAYMENTS;
   const checkoutNoticeContext = emitResponse.noticeContexts.CHECKOUT;
   const lifecycleRef = useRef(null);
+  const checkoutIdleRef = useRef(checkoutIdle);
+  const previousCheckoutIdleRef = useRef(checkoutIdle);
+  const mountSmartPixRef = useRef(null);
   const cartTotalRef = useRef({ currency: cartCurrency, value: cartTotalValue });
   const previousCartTotalRef = useRef(cartTotalValue);
 
+  checkoutIdleRef.current = checkoutIdle;
   cartTotalRef.current = { currency: cartCurrency, value: cartTotalValue };
 
   useEffect(() => {
@@ -107,7 +113,8 @@ const usePixCheckoutLifecycle = (props) => {
     };
 
     const mountSmartPix = () => {
-      if (lifecycle) return;
+      // The bundle may become ready while WooCommerce is submitting conventional Pix.
+      if (lifecycle || checkoutIdleRef.current === false) return;
       const createLifecycle = window.mpSmartPixBlocksLifecycle?.create;
       if (typeof createLifecycle !== 'function') return;
       try {
@@ -130,6 +137,7 @@ const usePixCheckoutLifecycle = (props) => {
             settings.params.currencyRatio,
           )),
           onPaymentSetup,
+          getCheckoutValidation,
         });
 
         if (
@@ -160,11 +168,13 @@ const usePixCheckoutLifecycle = (props) => {
       if (!lifecycle && !unsubscribe) registerConventional();
     };
 
+    mountSmartPixRef.current = mountSmartPix;
     document.addEventListener('mp_smart_pix_bundle_ready', mountSmartPix);
     mountSmartPix();
     if (!lifecycle && !unsubscribe) registerConventional();
 
     return () => {
+      mountSmartPixRef.current = null;
       document.removeEventListener('mp_smart_pix_bundle_ready', mountSmartPix);
       removeDiscountAndCommission(extensionCartUpdate, paymentMethodName);
       if (lifecycle) {
@@ -178,6 +188,12 @@ const usePixCheckoutLifecycle = (props) => {
       unsubscribe?.();
     };
   }, [checkoutNoticeContext, errorResponseType, onPaymentSetup, successResponseType]);
+
+  useEffect(() => {
+    const wasBusy = previousCheckoutIdleRef.current === false;
+    previousCheckoutIdleRef.current = checkoutIdle;
+    if (wasBusy && checkoutIdle === true) mountSmartPixRef.current?.();
+  }, [checkoutIdle]);
 
   useEffect(() => {
     if (Object.is(previousCartTotalRef.current, cartTotalValue)) {
@@ -273,11 +289,6 @@ const Content = (props) => {
   return (
     <div className="mp-checkout-container">
       <div id="mp-checkout-pix-root" className="mp-checkout-pix-container" data-mp-smart-pix-bootstrap="pending">
-        <div data-mp-smart-pix-initial-loader hidden aria-hidden="true">
-          <svg viewBox="0 0 50 50" focusable="false">
-            <circle cx="25" cy="25" r="20" fill="none" strokeWidth="3" />
-          </svg>
-        </div>
         <div className="mp-checkout-pix-content">
           {test_mode ? <TestMode title={test_mode_title} description={test_mode_description} /> : null}
 

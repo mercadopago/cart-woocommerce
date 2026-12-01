@@ -4,6 +4,7 @@ namespace MercadoPago\Woocommerce\Gateways;
 
 use Exception;
 use MercadoPago\Woocommerce\Exceptions\InvalidCheckoutDataException;
+use MercadoPago\Woocommerce\Exceptions\RejectedPaymentException;
 use MercadoPago\Woocommerce\Helpers\Arrays;
 use MercadoPago\Woocommerce\Helpers\Form;
 use MercadoPago\Woocommerce\Helpers\Numbers;
@@ -113,6 +114,8 @@ class CustomGateway extends AbstractGateway
         'redcompra' => 'Redcompra',
         'visa'      => 'Visa',
     ];
+
+    private bool $distinctSubscriptionPublicKeyApplied = false;
 
     /**
      * CustomGateway constructor
@@ -295,7 +298,7 @@ class CustomGateway extends AbstractGateway
         }
 
         $escaped = esc_js($key);
-        wp_add_inline_script(
+        $applied = wp_add_inline_script(
             'wc_mercadopago_custom_checkout',
             "if (window.wc_mercadopago_custom_checkout_params) {
     window.wc_mercadopago_custom_checkout_params.public_key = '{$escaped}';
@@ -309,6 +312,18 @@ if (typeof MPCheckoutSessionDataRegister !== 'undefined') {
 window.mpSdkInstance = null;",
             'after'
         );
+        $this->distinctSubscriptionPublicKeyApplied = $applied
+            && $key !== $this->mercadopago->sellerConfig->getCredentialsPublicKey();
+    }
+
+    /**
+     * Whether the Super Token runtime is offered on this checkout render. It is dequeued on any
+     * subscription payment context (see dequeueSuperTokenForSubscriptionCheckout()); consumers in
+     * other gateways (Fast Payments in the Checkout Pro row) use the same decision.
+     */
+    public function isSuperTokenAvailable(): bool
+    {
+        return !$this->isSubscriptionPaymentContext();
     }
 
     /**
@@ -338,6 +353,10 @@ window.mpSdkInstance = null;",
             wp_dequeue_script($handle);
             wp_deregister_script($handle);
         }
+
+        // Smart Pix Orders uses the standard credential. Leave conventional Pix available
+        // when the shared browser SDK is switched to a distinct Pre-approval key.
+        $this->mercadopago->hooks->scripts->preserveSmartPixAfterSuperTokenRemoval(!$this->distinctSubscriptionPublicKeyApplied);
     }
 
     /**
@@ -1025,7 +1044,7 @@ window.mpSdkInstance = null;",
      * Builds the AP v2 CIT payload.
      *
      * @param \WC_Order        $order
-     * @param \WC_Subscription $subscription
+     * @param object           $subscription Subscription-compatible object with optional schedule getters.
      * @param array            $checkout Sanitized POST data from getCheckoutFormData().
      * @return array
      */
@@ -1055,13 +1074,14 @@ window.mpSdkInstance = null;",
         $items             = [];
         $transactionAmount = 0.0;
 
+        /** @var \WC_Order_Item_Product $item */
         foreach ($order->get_items() as $item) {
             $product  = $item->get_product();
             $quantity = $item->get_quantity();
             $title    = $item->get_name() . ' x ' . $quantity;
             $amount   = Numbers::calculateByCurrency(
                 $currency,
-                $item->get_total() + $item->get_total_tax(),
+                (float) $item->get_total() + (float) $item->get_total_tax(),
                 $this->ratio
             );
             $transactionAmount += $amount;
@@ -1069,7 +1089,7 @@ window.mpSdkInstance = null;",
                 'id'          => (string) $item->get_product_id(),
                 'title'       => $title,
                 'description' => $product ? $this->mercadopago->helpers->strings->sanitizeAndTruncateText($product->get_description()) : '',
-                'picture_url' => $product ? (wp_get_attachment_url($product->get_image_id()) ?: '') : '',
+                'picture_url' => $product ? (wp_get_attachment_url((int) $product->get_image_id()) ?: '') : '',
                 'category_id' => $this->mercadopago->storeConfig->getStoreCategory('others'),
                 'unit_price'  => Numbers::formatByCurrency($currency, $amount),
                 'currency_id' => $currency,
@@ -1349,7 +1369,7 @@ window.mpSdkInstance = null;",
         $tokenTest = $fields['subscriptions_access_token_test'] ?? '';
 
         if (!$enabled) {
-            $this->mercadopago->funnel->updateStepPaymentMethods(false);
+            $this->reportValidatedSubscriptionsState($fields);
             return $fields;
         }
 
@@ -1359,7 +1379,7 @@ window.mpSdkInstance = null;",
                 'valid'        => false,
                 'user_message' => __('Please fill in at least one Pre-approval Access Token to activate Recurring Payments.', 'woocommerce-mercadopago'),
             ], 60);
-            $this->mercadopago->funnel->updateStepPaymentMethods(false);
+            $this->reportValidatedSubscriptionsState($fields);
             return $fields;
         }
 
@@ -1400,7 +1420,7 @@ window.mpSdkInstance = null;",
                 'valid'        => false,
                 'user_message' => implode(' | ', $missingMessages),
             ], 60);
-            $this->mercadopago->funnel->updateStepPaymentMethods(false);
+            $this->reportValidatedSubscriptionsState($fields);
             return $fields;
         }
 
@@ -1445,11 +1465,18 @@ window.mpSdkInstance = null;",
             \MercadoPago\Woocommerce\Hooks\Subscriptions::clearCredentialRevokedNotice();
         }
 
-        $this->mercadopago->funnel->updateStepPaymentMethods(
-            ($fields['subscriptions_enabled'] ?? 'no') === 'yes'
-        );
+        $this->reportValidatedSubscriptionsState($fields);
 
         return $fields;
+    }
+
+    private function reportValidatedSubscriptionsState(array $fields): void
+    {
+        if (!$this->mercadopago->hooks->gateway->shouldDeferPaymentMethodsUpdate($this)) {
+            $this->mercadopago->funnel->updateStepPaymentMethods(
+                ($fields['subscriptions_enabled'] ?? 'no') === 'yes'
+            );
+        }
     }
 
     public function displaySubscriptionsValidationNotice(): void

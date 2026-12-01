@@ -431,7 +431,7 @@ class Subscriptions
 
         // Always build: the custom-domain branch does not need WC(); only the fallback
         // resolver depends on it (returns '' when WC() is unavailable in WP-Cron).
-        $wc              = WC();
+        $wc              = function_exists('WC') ? WC() : null;
         $notificationUrl = WebhookUrl::build(
             $this->store->getCustomDomain(),
             $this->store->getCustomDomainOptions(),

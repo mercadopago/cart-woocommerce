@@ -193,7 +193,7 @@ function wireConsumerCredits(
           }
         }
 
-        syncCardInstallments(`${parseInt(selectedValue, 10)}`);
+        syncCardInstallments(`${parseInt(selectedValue, 10)}`, 'change');
 
         const selectedInstallment = (paymentMethod.installments ?? []).find(
           (installment) => installment.installments === parseInt(selectedValue, 10),

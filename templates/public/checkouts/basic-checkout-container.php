@@ -9,6 +9,7 @@ use MercadoPago\Woocommerce\Helpers\Template;
  * @var array $payment_methods
  * @var ?float $amount
  * @var \MercadoPago\Woocommerce\Helpers\Url $url
+ * @var bool $fast_payments
  *
  * @see \MercadoPago\Woocommerce\Gateways\BasicGateway
  */
@@ -23,6 +24,17 @@ if ($amount === null) {
 }
 
 ?>
+
+<?php if (!empty($fast_payments)) : ?>
+    <?php // Same loader as the card row while the Fast Payments decision is made (see mp-checkout-pro-fast-payments.js). ?>
+    <?php // Hidden unless a buyer already in the A/B treatment arm decides again (see the stylesheet). ?>
+    <div class="mp-fp-cho-pro-loader" role="status" aria-live="polite">
+        <svg class="spinner-card-form" viewBox="0 0 50 50" aria-hidden="true">
+            <circle class="spinner-path" cx="25" cy="25" r="20" fill="none" stroke-width="3"></circle>
+        </svg>
+        <span class="mp-fp-cho-pro-loader__text"><?= esc_html($i18n['fast_payments_loading_text'] ?? '') ?></span>
+    </div>
+<?php endif ?>
 
 <div class='mp-checkout-container'>
     <div id="mp-checkout-pro-root" class="mp-checkout-pro-container">

@@ -273,7 +273,7 @@ class TicketGateway extends AbstractGateway
             $this->transaction = new TicketTransaction($this, $order, $checkout);
             $response          = $this->transaction->createPayment();
 
-            if (is_array($response) && array_key_exists('status', $response)) {
+            if ($this->hasPaymentStatus($response)) {
                 return $this->verifyTicketPaymentResponse($response, $order, $order->get_id());
             }
         }
@@ -401,11 +401,16 @@ class TicketGateway extends AbstractGateway
     public function buildPaycashPaymentString(): string
     {
         $getPaymentMethodsTicket = $this->mercadopago->sellerConfig->getCheckoutTicketPaymentMethods();
+        $payments = [];
 
         foreach ($getPaymentMethodsTicket as $payment) {
             if ('paycash' === $payment['id']) {
                 $payments = array_column($payment['payment_places'], 'name');
             }
+        }
+
+        if (count($payments) < 2) {
+            return implode('', $payments);
         }
 
         $lastElement     = array_pop($payments);

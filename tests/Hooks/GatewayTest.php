@@ -47,6 +47,7 @@ use MercadoPago\Woocommerce\Hooks\Options;
 use MercadoPago\Woocommerce\Hooks\Template;
 use MercadoPago\Woocommerce\Configs\Store;
 use MercadoPago\Woocommerce\Gateways\AbstractGateway;
+use MercadoPago\Woocommerce\Gateways\CustomGateway;
 use MercadoPago\Woocommerce\Helpers\Url;
 use MercadoPago\Woocommerce\Translations\StoreTranslations;
 use MercadoPago\Woocommerce\Funnel\Funnel;
@@ -60,6 +61,17 @@ class GatewayTest extends TestCase
 {
     private Gateway $gateway;
 
+    /** @var Mockery\MockInterface|Options */
+    private $optionsMock;
+
+    /** @var Mockery\MockInterface|Funnel */
+    private $funnelMock;
+
+    /** @var Mockery\MockInterface|Url */
+    private $urlMock;
+
+    private array $originalPost;
+
     /** @var Mockery\MockInterface|Checkout */
     private $checkoutMock;
 
@@ -69,6 +81,8 @@ class GatewayTest extends TestCase
     protected function setUp(): void
     {
         WP_Mock::setUp();
+        $this->originalPost = $_POST;
+        $_POST = [];
         $GLOBALS['__captured_actions'] = [];
         $GLOBALS['__captured_filters'] = [];
 
@@ -80,14 +94,18 @@ class GatewayTest extends TestCase
         $this->checkoutMock = Mockery::mock(Checkout::class);
         $this->storeTranslationsMock = Mockery::mock(StoreTranslations::class);
 
+        $this->optionsMock = Mockery::mock(Options::class);
+        $this->funnelMock = Mockery::mock(Funnel::class);
+        $this->urlMock = Mockery::mock(Url::class);
+
         $this->gateway = new Gateway(
-            Mockery::mock(Options::class),
+            $this->optionsMock,
             Mockery::mock(Template::class),
             Mockery::mock(Store::class),
             $this->checkoutMock,
             $this->storeTranslationsMock,
-            Mockery::mock(Url::class),
-            Mockery::mock(Funnel::class)
+            $this->urlMock,
+            $this->funnelMock
         );
     }
 
@@ -98,6 +116,8 @@ class GatewayTest extends TestCase
         unset($GLOBALS['__captured_actions']);
         unset($GLOBALS['__captured_filters']);
         unset($GLOBALS['mercadopago']);
+        unset($GLOBALS['__test_capture_script_actions'], $GLOBALS['__test_captured_script_actions']);
+        $_POST = $this->originalPost;
     }
 
     // -------------------------------------------------------------------------
@@ -373,5 +393,290 @@ class GatewayTest extends TestCase
         ($GLOBALS['__captured_actions']['wp_enqueue_scripts'][0]['callback'])();
 
         $this->assertTrue($invoked);
+    }
+
+    public function testNativeToggleRegistersOneZeroArgumentListenerPerHookObject(): void
+    {
+        $this->captureNativeToggleListener(true);
+
+        $registration = $GLOBALS['__test_captured_script_actions'][0];
+        $this->assertSame('woocommerce_update_options', $registration['tag']);
+        $this->assertSame(10, $registration['priority']);
+        $this->assertSame(0, $registration['accepted_args']);
+    }
+
+    public function testIndividualGatewaySaveDefersWithoutInitializingTheWooCommerceRegistry(): void
+    {
+        $paymentGateway = $this->paymentGateway('woo-mercado-pago-custom');
+        WP_Mock::userFunction('doing_action')->with('woocommerce_update_options_payment_gateways_' . $paymentGateway->id)->once()->andReturn(true);
+        WP_Mock::userFunction('WC')->never();
+
+        $this->assertTrue($this->gateway->shouldDeferPaymentMethodsUpdate($paymentGateway));
+    }
+
+    public function testNativeToggleDoesNotDeferWithoutAnInstalledFinalReporter(): void
+    {
+        $paymentGateway = $this->paymentGateway('woo-mercado-pago-custom');
+        $this->nativeToggleContext(['action' => 'woocommerce_toggle_gateway_enabled', 'gateway_id' => $paymentGateway->id]);
+        WP_Mock::userFunction('WC')->never();
+
+        $this->assertFalse($this->gateway->shouldDeferPaymentMethodsUpdate($paymentGateway));
+    }
+
+    /** @dataProvider nativeToggleTargetProvider */
+    public function testNativeToggleDefersMatchingInstanceWithoutInitializingTheRegistry(bool $useClassAlias): void
+    {
+        $paymentGateway = $this->paymentGateway('woo-mercado-pago-custom');
+        $this->captureNativeToggleListener();
+        $this->nativeToggleContext([
+            'action' => 'woocommerce_toggle_gateway_enabled',
+            'gateway_id' => $useClassAlias ? 'gateway-class-alias' : $paymentGateway->id,
+        ]);
+        WP_Mock::userFunction('WC')->never();
+
+        $this->assertTrue($this->gateway->shouldDeferPaymentMethodsUpdate($paymentGateway));
+    }
+
+    public static function nativeToggleTargetProvider(): array
+    {
+        return ['gateway ID' => [false], 'WooCommerce class alias' => [true]];
+    }
+
+    /** @dataProvider ignoredNativeToggleContextProvider */
+    public function testUnrelatedOrMalformedNativeContextsNeitherDeferNorEmit(array $post, bool $ajax, bool $nativeAction): void
+    {
+        $paymentGateway = $this->paymentGateway('woo-mercado-pago-custom');
+        $listener = $this->captureNativeToggleListener();
+        $this->nativeToggleContext($post, $ajax, $nativeAction);
+        WP_Mock::userFunction('WC')->never();
+        $this->funnelMock->shouldNotReceive('updateStepPaymentMethods');
+
+        $this->assertFalse($this->gateway->shouldDeferPaymentMethodsUpdate($paymentGateway));
+        $listener();
+    }
+
+    public static function ignoredNativeToggleContextProvider(): array
+    {
+        $valid = ['action' => 'woocommerce_toggle_gateway_enabled', 'gateway_id' => 'woo-mercado-pago-custom'];
+        return [
+            'ordinary settings request' => [$valid, false, false],
+            'different AJAX handler' => [$valid, true, false],
+            'not AJAX despite active hook' => [$valid, false, true],
+            'missing action' => [['gateway_id' => 'woo-mercado-pago-custom'], true, true],
+            'array action' => [['action' => ['woocommerce_toggle_gateway_enabled'], 'gateway_id' => 'woo-mercado-pago-custom'], true, true],
+            'numeric action' => [['action' => 1, 'gateway_id' => 'woo-mercado-pago-custom'], true, true],
+            'wrong action' => [['action' => 'mp_update_option_credentials', 'gateway_id' => 'woo-mercado-pago-custom'], true, true],
+            'missing gateway' => [['action' => 'woocommerce_toggle_gateway_enabled'], true, true],
+            'array gateway' => [['action' => 'woocommerce_toggle_gateway_enabled', 'gateway_id' => ['woo-mercado-pago-custom']], true, true],
+            'numeric gateway' => [['action' => 'woocommerce_toggle_gateway_enabled', 'gateway_id' => 1], true, true],
+            'boolean gateway' => [['action' => 'woocommerce_toggle_gateway_enabled', 'gateway_id' => false], true, true],
+        ];
+    }
+
+    public function testNativeToggleForAnotherGatewayDoesNotDeferCustomValidation(): void
+    {
+        $paymentGateway = $this->paymentGateway('woo-mercado-pago-custom');
+        $this->captureNativeToggleListener();
+        $this->nativeToggleContext(['action' => 'woocommerce_toggle_gateway_enabled', 'gateway_id' => 'woo-mercado-pago-pix']);
+        WP_Mock::userFunction('WC')->never();
+
+        $this->assertFalse($this->gateway->shouldDeferPaymentMethodsUpdate($paymentGateway));
+    }
+
+    /** @dataProvider unmatchedNativeTargetProvider */
+    public function testNativeListenerIgnoresUnregisteredAndThirdPartyTargets(string $target, string $registry): void
+    {
+        $listener = $this->captureNativeToggleListener();
+        $this->nativeToggleContext(['action' => 'woocommerce_toggle_gateway_enabled', 'gateway_id' => $target]);
+        $gateways = [];
+        if ($registry === 'third-party') {
+            $gateways = [(object) ['id' => $target]];
+        } elseif ($registry === 'other-mercadopago') {
+            $gateways = [$this->paymentGateway('woo-mercado-pago-pix')];
+        }
+        $this->registeredGateways($gateways);
+        $this->optionsMock->shouldNotReceive('get');
+        $this->funnelMock->shouldNotReceive('updateStepPaymentMethods');
+
+        $listener();
+
+        $this->assertIsCallable($listener);
+    }
+
+    public static function unmatchedNativeTargetProvider(): array
+    {
+        return [
+            'unknown target' => ['unknown-gateway', 'empty'],
+            'empty string target' => ['', 'empty'],
+            'third party gateway' => ['stripe', 'third-party'],
+            'unregistered MP object with same ID' => ['woo-mercado-pago-custom', 'third-party'],
+            'different registered MP gateway' => ['woo-mercado-pago-custom', 'other-mercadopago'],
+        ];
+    }
+
+    /** @dataProvider persistedCustomSettingsProvider */
+    public function testNativeCustomSnapshotUsesPersistedSubscriptionFlagInsteadOfObjectFields($persisted, bool $expected): void
+    {
+        $paymentGateway = $this->paymentGateway('woo-mercado-pago-custom');
+        // Deliberately oppose the persisted state: validation mutates the object before the option write.
+        $paymentGateway->settings = ['subscriptions_enabled' => $expected ? 'no' : 'yes'];
+        $paymentGateway->shouldReceive('get_option_key')->once()->andReturn('woocommerce_woo-mercado-pago-custom_settings');
+        $this->optionsMock->shouldReceive('get')->once()->with('woocommerce_woo-mercado-pago-custom_settings', [])->andReturn($persisted);
+        $listener = $this->captureNativeToggleListener();
+        $this->nativeToggleContext(['action' => 'woocommerce_toggle_gateway_enabled', 'gateway_id' => $paymentGateway->id]);
+        $this->registeredGateways([$paymentGateway]);
+        $reported = [];
+        $this->funnelMock->shouldReceive('updateStepPaymentMethods')->once()->with($expected)->andReturnUsing(static function ($flag) use (&$reported): void {
+            $reported[] = $flag;
+        });
+
+        $listener();
+
+        $this->assertSame([$expected], $reported);
+    }
+
+    public static function persistedCustomSettingsProvider(): array
+    {
+        return [
+            'enabled subscriptions' => [['subscriptions_enabled' => 'yes'], true],
+            'disabled subscriptions' => [['subscriptions_enabled' => 'no'], false],
+            'missing subscriptions flag' => [[], false],
+            'boolean flag is not yes' => [['subscriptions_enabled' => true], false],
+            'non-array persisted settings' => [false, false],
+        ];
+    }
+
+    /** @dataProvider nativeToggleTargetProvider */
+    public function testNativeListenerReportsRegisteredPixWithoutOverwritingSubscriptionState(bool $useClassAlias): void
+    {
+        $paymentGateway = $this->paymentGateway('woo-mercado-pago-pix');
+        $listener = $this->captureNativeToggleListener();
+        $this->nativeToggleContext([
+            'action' => 'woocommerce_toggle_gateway_enabled',
+            'gateway_id' => $useClassAlias ? 'gateway-class-alias' : $paymentGateway->id,
+        ]);
+        $this->registeredGateways([$paymentGateway, $paymentGateway]);
+        $this->optionsMock->shouldNotReceive('get');
+        $reported = [];
+        $this->funnelMock->shouldReceive('updateStepPaymentMethods')->once()->with(null)->andReturnUsing(static function ($flag) use (&$reported): void {
+            $reported[] = $flag;
+        });
+
+        $listener();
+
+        $this->assertSame([null], $reported, 'even a duplicate registry entry must emit only one final snapshot');
+    }
+
+    /** @dataProvider individualSaveProvider */
+    public function testIndividualSaveReportsOnlyAfterPersistingSanitizedFields(string $id, ?bool $expected): void
+    {
+        $paymentGateway = $this->paymentGateway($id);
+        $paymentGateway->settings = ['enabled' => 'no', 'subscriptions_enabled' => 'yes'];
+        $key = 'woocommerce_' . $id . '_settings';
+        $field = ['type' => 'mp_toggle_switch'];
+        $post = ['enabled' => 'yes'];
+        $paymentGateway->shouldReceive('init_settings')->once();
+        $paymentGateway->shouldReceive('get_post_data')->once()->andReturn($post);
+        $paymentGateway->shouldReceive('get_form_fields')->once()->andReturn(['enabled' => $field]);
+        $paymentGateway->shouldReceive('get_field_type')->once()->with(['type' => 'checkbox'])->andReturn('checkbox');
+        $paymentGateway->shouldReceive('get_field_value')->once()->with('enabled', ['type' => 'checkbox'], $post)->andReturn('yes');
+        $paymentGateway->shouldReceive('get_option_key')->andReturn($key);
+        $persisted = ['enabled' => 'no', 'subscriptions_enabled' => 'yes'];
+        $sanitized = ['enabled' => 'yes', 'subscriptions_enabled' => 'no'];
+        $timeline = [];
+        WP_Mock::onFilter('woocommerce_settings_api_sanitized_fields_' . $id)->with(['enabled' => 'yes', 'subscriptions_enabled' => 'yes'])->reply($sanitized);
+        $this->optionsMock->shouldReceive('set')->once()->with($key, $sanitized)->andReturnUsing(static function ($option, $fields) use (&$persisted, &$timeline): bool {
+            $persisted = $fields;
+            $timeline[] = 'persisted';
+            return true;
+        });
+        if ($expected !== null) {
+            $this->optionsMock->shouldReceive('get')->once()->with($key, [])->andReturnUsing(static function () use (&$persisted) {
+                return $persisted;
+            });
+        }
+        $this->funnelMock->shouldReceive('updateStepPaymentMethods')->once()->with($expected)->andReturnUsing(function () use (&$timeline, &$persisted, $sanitized): void {
+            $this->assertSame($sanitized, $persisted);
+            $timeline[] = 'reported';
+        });
+        WP_Mock::expectActionAdded('woocommerce_update_options_payment_gateways_' . $id, Mockery::type('callable'));
+
+        $this->gateway->registerUpdateOptions($paymentGateway);
+        ($GLOBALS['__captured_actions']['woocommerce_update_options_payment_gateways_' . $id][0]['callback'])();
+
+        $this->assertSame(['persisted', 'reported'], $timeline);
+        $this->assertSame('yes', $paymentGateway->settings['subscriptions_enabled'], 'the producer must read the sanitized persisted value, not the old object field');
+    }
+
+    public static function individualSaveProvider(): array
+    {
+        return [
+            'Pix keeps subscription metadata absent' => ['woo-mercado-pago-pix', null],
+            'Custom preserves final sanitized false' => ['woo-mercado-pago-custom', false],
+        ];
+    }
+
+    public function testGeneralPaymentsSaveRetainsItsExistingSnapshotWithoutSubscriptionArgument(): void
+    {
+        $this->urlMock->shouldReceive('getCurrentSection')->once()->andReturn('');
+        $this->funnelMock->shouldReceive('updateStepPaymentMethods')->once()->withNoArgs();
+        WP_Mock::expectActionAdded('woocommerce_settings_save_checkout', Mockery::type('callable'));
+
+        $this->gateway->registerSaveCheckoutSettings();
+        $callback = $GLOBALS['__captured_actions']['woocommerce_settings_save_checkout'][0]['callback'];
+        $callback();
+
+        $this->assertIsCallable($callback);
+    }
+
+    public function testIndividualSectionDoesNotRegisterTheGeneralPaymentsSaveReporter(): void
+    {
+        $this->urlMock->shouldReceive('getCurrentSection')->once()->andReturn('woo-mercado-pago-custom');
+
+        $this->gateway->registerSaveCheckoutSettings();
+
+        $this->assertArrayNotHasKey('woocommerce_settings_save_checkout', $GLOBALS['__captured_actions']);
+    }
+
+    /** @return Mockery\MockInterface|AbstractGateway */
+    private function paymentGateway(string $id)
+    {
+        $gateway = Mockery::mock($id === 'woo-mercado-pago-custom' ? CustomGateway::class : AbstractGateway::class)->makePartial();
+        $gateway->id = $id;
+        return $gateway;
+    }
+
+    private function nativeToggleContext(array $post, bool $ajax = true, bool $nativeAction = true): void
+    {
+        $_POST = $post;
+        WP_Mock::userFunction('doing_action')->andReturnUsing(static function (string $tag) use ($nativeAction): bool {
+            return $tag === 'wp_ajax_woocommerce_toggle_gateway_enabled' && $nativeAction;
+        });
+        WP_Mock::userFunction('wp_doing_ajax')->andReturn($ajax);
+        WP_Mock::userFunction('wp_unslash')->andReturnArg(0);
+        WP_Mock::userFunction('sanitize_text_field')->andReturnArg(0);
+        WP_Mock::userFunction('sanitize_title')->andReturn('gateway-class-alias');
+    }
+
+    private function registeredGateways(array $gateways): void
+    {
+        $manager = Mockery::mock();
+        $manager->shouldReceive('payment_gateways')->once()->andReturn($gateways);
+        $woocommerce = Mockery::mock('WooCommerce');
+        $woocommerce->shouldReceive('payment_gateways')->once()->andReturn($manager);
+        WP_Mock::userFunction('WC')->once()->andReturn($woocommerce);
+    }
+
+    private function captureNativeToggleListener(bool $repeatRegistration = false): callable
+    {
+        $GLOBALS['__test_capture_script_actions'] = true;
+        $GLOBALS['__test_captured_script_actions'] = [];
+        WP_Mock::expectActionAdded('woocommerce_update_options', Mockery::type('callable'), 10, 0);
+        $this->gateway->registerNativeTogglePaymentMethodsSync();
+        if ($repeatRegistration) {
+            $this->gateway->registerNativeTogglePaymentMethodsSync();
+        }
+        $this->assertCount(1, $GLOBALS['__test_captured_script_actions']);
+        return $GLOBALS['__test_captured_script_actions'][0]['callback'];
     }
 }

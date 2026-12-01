@@ -479,7 +479,7 @@ class PixGateway extends AbstractGateway
         $this->transaction = new PixTransaction($this, $order, $checkout);
         $response          = $this->transaction->createPayment();
 
-        if (is_array($response) && array_key_exists('status', $response)) {
+        if ($this->hasPaymentStatus($response)) {
             return $this->verifyPixPaymentResponse($response, $order);
         }
 
@@ -617,7 +617,9 @@ class PixGateway extends AbstractGateway
                     new SmartPixEffectOwnership($wpdb),
                     $this->smartPixTelemetry,
                     $this->mercadopago->smartPixNativeEffects,
-                    [$this->mercadopago->orderStatus, 'addSmartPixStatusNotes']
+                    [$this->mercadopago->orderStatus, 'addSmartPixStatusNotes'],
+                    null,
+                    [$this->mercadopago->orderStatus, 'recordConfirmedSmartPixApproval']
                 ))->apply($order->get_id(), $this->mercadopago->orderMetadata->getIdempotencyKey($order), $result, 'sync_response', $surface);
             }
             if ($state !== 'terminal_failure') {
@@ -1238,7 +1240,9 @@ class PixGateway extends AbstractGateway
                 new SmartPixEffectOwnership($wpdb),
                 $this->smartPixTelemetry,
                 $this->mercadopago->smartPixNativeEffects,
-                [$this->mercadopago->orderStatus, 'addSmartPixStatusNotes']
+                [$this->mercadopago->orderStatus, 'addSmartPixStatusNotes'],
+                null,
+                [$this->mercadopago->orderStatus, 'recordConfirmedSmartPixApproval']
             ),
             $metadata,
             function (string $reason): void {
@@ -1285,9 +1289,6 @@ class PixGateway extends AbstractGateway
 
     /**
      * Render PIX payment approved template
-     *
-     * @param WC_Order $order
-     * @param array $paymentData
      *
      * @return void
      */
@@ -1481,6 +1482,7 @@ class PixGateway extends AbstractGateway
             if ($this->mercadopago->orderStatus->isOwnedBySmartPixOrders($order)) {
                 // Keep a trace of the approved conventional Pix payment without changing the order.
                 $this->smartPixLegacyPaymentNotice()->record($order, $paymentData, 'pending_query');
+                $this->mercadopago->orderStatus->recordApprovedPaymentsOnSmartPixOrder($order, $paymentData);
             }
             wp_send_json_success([
                 'status' => 'not_applied',

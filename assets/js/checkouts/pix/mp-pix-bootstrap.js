@@ -1,31 +1,24 @@
-/* The head script owns only the presentation before the independent Smart Pix bundle starts. */
+/* Keep a bounded handoff to the Smart Pix bundle while conventional Pix is available. */
 (() => {
-  const enabledClass = 'mp-smart-pix-bootstrap-enabled';
+  const watchdogAttribute = 'data-mp-smart-pix-bootstrap-watching';
   const attribute = 'data-mp-smart-pix-bootstrap';
   const reasonAttribute = 'data-mp-smart-pix-fallback-reason';
   const assetLoadFailedReason = 'asset_load_failed';
   const selector = `#mp-checkout-pix-root[${attribute}="pending"]`;
   const pending = new Map();
-  // Same cap as the eligibility load: a slow page must not hide the offer before the bundle starts.
+  // Preserve the deadline for taking over the current checkout without a new buyer intent.
   const maxWaitMs = 30000;
-  const smartPixAssetIds = ['wc_mercadopago_smart_pix-js', 'wc_mercadopago_smart_pix-css'];
-  let assetLoadFailed = false;
+  const smartPixScriptId = 'wc_mercadopago_smart_pix-js';
+  let scriptLoadFailed = false;
 
-  if (document.documentElement.classList.contains(enabledClass)
+  if (document.documentElement.hasAttribute(watchdogAttribute)
     || typeof MutationObserver !== 'function') return;
 
-  const restoreBusy = (host, previous) => {
-    // Another consumer may have taken ownership while we waited.
-    if (host.getAttribute('aria-busy') !== 'true') return;
-    if (previous === null) host.removeAttribute('aria-busy');
-    else host.setAttribute('aria-busy', previous);
-  };
+  document.documentElement.setAttribute(watchdogAttribute, '');
 
   const release = (host) => {
-    const state = pending.get(host);
-    if (!state) return;
-    clearTimeout(state.timer);
-    restoreBusy(host, state.busy);
+    if (!pending.has(host)) return;
+    clearTimeout(pending.get(host));
     pending.delete(host);
   };
 
@@ -37,25 +30,22 @@
     release(host);
   };
 
-  const fallBackAll = (reason = null) => pending.forEach((state, host) => fallBack(host, reason));
+  const fallBackAll = (reason = null) => pending.forEach((timer, host) => fallBack(host, reason));
 
   const observeHost = (host) => {
     if (!host.isConnected || pending.has(host) || !host.matches(selector)) return;
-    // The failed asset emits no second error: a host mounted or re-rendered later must not wait for it.
-    if (assetLoadFailed) {
+    // A script failure is terminal for this page, including hosts mounted later.
+    if (scriptLoadFailed) {
       fallBack(host, assetLoadFailedReason);
       return;
     }
-    const busy = host.getAttribute('aria-busy');
-    host.setAttribute('aria-busy', 'true');
-    const timer = setTimeout(() => fallBack(host), maxWaitMs);
-    pending.set(host, { busy, timer });
+    pending.set(host, setTimeout(() => fallBack(host), maxWaitMs));
   };
 
-  // A bundle that cannot load will never start: show conventional Pix now instead of at the cap.
+  // The bundle can recover CSS independently. Only a script error ends this handoff early.
   const onAssetError = (event) => {
-    if (!smartPixAssetIds.includes(event.target?.id)) return;
-    assetLoadFailed = true;
+    if (event.target?.tagName !== 'SCRIPT' || event.target.id !== smartPixScriptId) return;
+    scriptLoadFailed = true;
     fallBackAll(assetLoadFailedReason);
   };
 
@@ -66,7 +56,7 @@
   };
 
   const observer = new MutationObserver((records) => {
-    pending.forEach((state, host) => {
+    pending.forEach((timer, host) => {
       if (!host.isConnected || host.getAttribute(attribute) !== 'pending') release(host);
     });
     records.forEach((record) => record.addedNodes.forEach(discover));
@@ -80,8 +70,6 @@
       attributeFilter: [attribute],
     });
     document.querySelectorAll(selector).forEach(observeHost);
-    // Activate CSS only after recovery is installed. Without JS, conventional Pix remains available.
-    document.documentElement.classList.add(enabledClass);
   };
 
   const onPageShow = (event) => {
@@ -90,8 +78,8 @@
   const onPageHide = (event) => {
     observer.disconnect();
     fallBackAll();
-    document.documentElement.classList.remove(enabledClass);
     if (!event.persisted) {
+      document.documentElement.removeAttribute(watchdogAttribute);
       window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('pageshow', onPageShow);
       document.removeEventListener('error', onAssetError, true);

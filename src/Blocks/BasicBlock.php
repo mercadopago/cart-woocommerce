@@ -2,6 +2,7 @@
 
 namespace MercadoPago\Woocommerce\Blocks;
 
+use MercadoPago\Woocommerce\Gateways\BasicGateway;
 use MercadoPago\Woocommerce\Helpers\Template;
 
 if (!defined('ABSPATH')) {
@@ -24,7 +25,10 @@ class BasicBlock extends AbstractBlock
                 'public/checkouts/basic-checkout-container',
                 $this->gateway->getPaymentFieldsParams()
             ),
-            'icon' => $this->gateway->icon
+            'icon' => $this->gateway->icon,
+            'fast_payments' => $this->gateway instanceof BasicGateway
+                ? $this->gateway->getFastPaymentsBlockParams()
+                : ['enabled' => false],
         ];
     }
 }

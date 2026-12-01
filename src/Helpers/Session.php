@@ -35,7 +35,7 @@ class Session
     public function setSession(string $key, $value): void
     {
         if ($this->isAvailable()) {
-            WC()->session->set($key, $value) ?? null;
+            WC()->session->set($key, $value);
         }
     }
 

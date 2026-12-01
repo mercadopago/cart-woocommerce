@@ -1,3 +1,4 @@
+import { isLegacyCardPreValidation, serializeCheckoutPreValidation } from '../validation/checkoutValidationPolicy.js';
 /**
  * Ported `MPSuperTokenPaymentMethods` (v2.1/entities/super-token-payment-methods.js) — the
  * published `window.mpSuperTokenPaymentMethods` instance that owns the saved-methods *state* (the
@@ -29,9 +30,19 @@
  * SDK/metrics/e-mail-listener collaborators and the localized bundle params, then publishes it
  * through `globalBridge.publish`.
  */
+import { captureTelemetryMetrics, getCheckoutTelemetryContext } from '@super-token/adapters/platform/checkoutTelemetryContext';
+import { captureSelectionTelemetry, checkoutRowFromElement } from '@super-token/adapters/platform/checkoutSelectionTelemetry';
+import type { CheckoutSelectionTelemetry } from '@super-token/adapters/platform/checkoutSelectionTelemetry';
+import { getCheckoutFieldsDispatcher } from '@super-token/adapters/legacy/globalBridge';
 import { MPSuperTokenErrorCodes, toTelemetryErrorMessage } from '@super-token/core/checkoutSession/ErrorClassification';
 import type { VariantViewPort } from '@super-token/ports';
 import { SelectSavedPaymentMethod } from '@super-token/useCases/SelectSavedPaymentMethod';
+import {
+  findInstallmentsSelect,
+  readCardInstallments,
+  syncCardInstallments,
+  visibleInstallmentsValue,
+} from '@super-token/adapters/view/shared/installmentsDom';
 import {
   LegacySelectionSession,
   type LegacyPaymentMethodsController,
@@ -57,6 +68,8 @@ import type {
  * At the flip the composition root wires `createVariantView` as this port.
  */
 export type RenderSavedMethods = (container: HTMLElement, paymentMethods: PaymentMethod[]) => void;
+
+const INSTALLMENTS_MISMATCH_METRIC = 'super_token_installments_mismatch';
 
 const PRIVACY_POLICY_URLS: Record<string, string> = Object.freeze({
   MLA: 'https://www.mercadopago.com.ar/privacidad',
@@ -242,6 +255,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   BRAZIL_ACCRONYM = 'MLB';
   CHECKOUT_CUSTOM_LOAD_SELECTOR = '.mp-checkout-custom-load';
   SELECTED_SUPERTOKEN_METHOD_EVENT = 'mp_super_token_payment_method_selected';
+  CONFIRMED_SUPERTOKEN_METHOD_EVENT = 'mp_super_token_payment_method_confirmed';
   WALLET_BUTTON_SELECTOR = '.mp-wallet-button-container-wrapper';
   CARD_HOLDER_NAME_HELPER_INFO_SELECTOR = '#mp-card-holder-name-helper-info';
   SUPER_TOKEN_STYLES = {
@@ -394,6 +408,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     public mpSuperTokenMetrics: SuperTokenPaymentMethodsMetrics,
     params: SuperTokenPaymentMethodsParams,
     private readonly renderSavedMethods: RenderSavedMethods,
+    private readonly isCheckoutActive: () => boolean,
     public wcEmailListener: PaymentMethodsEmailListener | null = null,
     private readonly variantView: VariantViewPort | null = null,
   ) {
@@ -627,8 +642,8 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
    * submit then fails the captcha and blocks the buyer. Install a one-time spy on jQuery's global
    * .serialize() that omits the checkout form's captcha field from every serialize EXCEPT the real
    * submit: it disables the field just for that one call (disable → serialize → re-enable in
-   * finally, so the live field is never left disabled) whenever mercado_pago_submit is false. The
-   * real submit serializes with mercado_pago_submit true, so it keeps the token. The flag is read at
+   * finally, so the live field is never left disabled) while the card gateway is selected and mercado_pago_submit is false. The
+   * real submit serializes with mercado_pago_submit true, so it keeps the token. Pix submissions are excluded from this legacy wrapper. The flag is read at
    * serialize time (not install time), so no sticky disabled state leaks into the real submit. Acts
    * only when form.checkout itself is serialized (captchas on other forms/widgets on the page are
    * ignored); runs only on the standard Classic checkout (absent on Blocks and order-pay). Each disable/enable emits a
@@ -673,32 +688,14 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
         // collection .serialize() was called on. On the real submit (mercado_pago_submit ===
         // true) keep the token; otherwise omit it, scoping the disable to this call (finally).
         const serializedForm = this ? (this as Record<number, HTMLFormElement | undefined>)[0] : undefined;
-        const isCheckoutForm =
-          !!serializedForm && typeof serializedForm.matches === 'function' && serializedForm.matches('form.checkout');
-        const captchaFields =
-          serializedForm && isCheckoutForm && !window.mpEventHandler?.mercado_pago_submit
-            ? Array.from(serializedForm.querySelectorAll<HTMLInputElement>(CAPTCHA_SELECTOR)).filter(
-                (field) => !field.disabled,
-              )
-            : [];
-
-        if (!captchaFields.length) {
+        if (!isLegacyCardPreValidation(serializedForm, window.mpEventHandler?.mercado_pago_submit)) {
           return originalSerialize.apply(this, args);
         }
-
-        captchaFields.forEach((field) => {
-          field.disabled = true;
-          metrics?.captchaFieldToggledOnPreValidation('disabled', field.name);
-        });
-
-        try {
-          return originalSerialize.apply(this, args);
-        } finally {
-          captchaFields.forEach((field) => {
-            field.disabled = false;
-            metrics?.captchaFieldToggledOnPreValidation('enabled', field.name);
-          });
-        }
+        return serializeCheckoutPreValidation(
+          serializedForm as HTMLFormElement,
+          () => originalSerialize.apply(this, args),
+          (action, name) => metrics?.captchaFieldToggledOnPreValidation(action, name),
+        );
       };
 
       patchedSerialize.__mpRecaptchaSpy = true;
@@ -943,6 +940,13 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     (document.getElementById('cardTokenId') as HTMLInputElement).value = paymentMethod.token;
   }
 
+  syncInstallmentsFromSelection(paymentMethod: PaymentMethod, paymentMethodElement: HTMLElement): void {
+    const installments = visibleInstallmentsValue(paymentMethodElement, paymentMethod);
+    if (installments !== null) {
+      syncCardInstallments(installments, 'selection');
+    }
+  }
+
   paymentMethodAlreadySelected(paymentMethod: PaymentMethod): boolean {
     const paymentMethodElement = this.getPaymentMethodElementFromDOM(paymentMethod);
     if (!paymentMethodElement) return false;
@@ -990,34 +994,56 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     return paymentMethodName.concat(lastFourDigits ? ` ${lastFourDigits}` : '');
   }
 
-  emitEventFromSelectPaymentMethod(paymentMethod: PaymentMethod): void {
+  emitEventFromSelectPaymentMethod(paymentMethod: PaymentMethod, telemetry?: CheckoutSelectionTelemetry): void {
     const formattedPaymentMethodName = this.formatSelectedPaymentMethodName(paymentMethod);
 
     document.dispatchEvent(
       new CustomEvent(this.SELECTED_SUPERTOKEN_METHOD_EVENT, {
-        detail: { payment_method: formattedPaymentMethodName },
+        detail: {
+          payment_method: formattedPaymentMethodName,
+          ...(telemetry ? {
+            checkout_row: telemetry.checkout_row,
+            payment_method_element_id: telemetry.payment_method_element_id,
+          } : {}),
+        },
       }),
     );
+  }
+
+  /** An explicit view interaction can confirm an active option after its host changed. */
+  confirmSelectedPaymentMethod(element: HTMLElement, paymentMethod: PaymentMethod): boolean {
+    if (!element.isConnected || this.getPaymentMethodElementFromDOM(paymentMethod) !== element
+      || !this.paymentMethodAlreadySelected(paymentMethod)) return false;
+
+    document.dispatchEvent(new CustomEvent(this.CONFIRMED_SUPERTOKEN_METHOD_EVENT, {
+      detail: {
+        payment_method: this.formatSelectedPaymentMethodName(paymentMethod),
+        ...captureSelectionTelemetry(element),
+      },
+    }));
+    return true;
   }
 
   async onSelectSuperTokenPaymentMethod(
     paymentMethodElement: HTMLElement,
     paymentMethod: PaymentMethod,
   ): Promise<void> {
+    const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     await this.selectUseCase.execute({
-      session: new LegacySelectionSession(this),
-      metrics: this.mpSuperTokenMetrics,
+      session: new LegacySelectionSession(this, paymentMethodElement),
+      metrics: metrics,
       paymentMethod,
       paymentMethodElement,
     });
   }
 
   async selectPreloadedPaymentMethod(): Promise<void> {
+    const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     this.closeAccordion();
 
     const paymentMethod = this.getSelectedPreloadedPaymentMethodFromActivePaymentMethods();
     if (!paymentMethod) {
-      this.mpSuperTokenMetrics.sendMetric('super_token_preloaded_method_not_found', 'true', '');
+      metrics.sendMetric('super_token_preloaded_method_not_found', 'true', '');
       return;
     }
 
@@ -1188,6 +1214,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   }
 
   async fetchPaymentMethod(paymentMethod: PaymentMethod): Promise<PaymentMethod> {
+    const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     const currentPaymentMethodIdentifier = this.paymentMethodIdentifier(paymentMethod);
 
     const REQUEST_START_TIME = Date.now();
@@ -1200,7 +1227,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
 
     if (!updatedPaymentMethod) throw new Error(MPSuperTokenErrorCodes.FETCH_PAYMENT_METHOD_NOT_FOUND);
 
-    this.mpSuperTokenMetrics.getPaymentMethodLoadingTime(
+    metrics.getPaymentMethodLoadingTime(
       currentPaymentMethodIdentifier,
       this.parseMsToSeconds(Date.now() - REQUEST_START_TIME),
     );
@@ -1257,6 +1284,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     paymentMethod: PaymentMethod,
     paymentMethodElement: HTMLElement,
   ): Promise<PaymentMethod | null> {
+    const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     // Every selection supersedes an ESC lookup still pending for an earlier one.
     const currentGeneration = ++this.escSelectionGeneration;
 
@@ -1284,7 +1312,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
           this.removeSecurityCodeField(updatedPaymentMethod);
         }
 
-        this.mpSuperTokenMetrics.fetchPaymentMethodSuccess(
+        metrics.fetchPaymentMethodSuccess(
           this.paymentMethodIdentifier(updatedPaymentMethod),
           'security_code_settings' in updatedPaymentMethod && updatedPaymentMethod.security_code_settings
             ? this.securityCodeIsRequired(updatedPaymentMethod.security_code_settings)
@@ -1295,11 +1323,11 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
 
         return updatedPaymentMethod;
       } else if (this.hasMissingEsc(paymentMethod)) {
-        this.mpSuperTokenMetrics.hasEscNotExists(this.paymentMethodIdentifier(paymentMethod));
+        metrics.hasEscNotExists(this.paymentMethodIdentifier(paymentMethod));
 
         return paymentMethod;
       } else {
-        this.mpSuperTokenMetrics.fetchPaymentMethodSkipped(
+        metrics.fetchPaymentMethodSkipped(
           this.paymentMethodIdentifier(paymentMethod),
           this.getSkipReason(paymentMethod, paymentMethodElement),
         );
@@ -1314,15 +1342,15 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
       }
 
       if ((error as { message?: string })?.message === MPSuperTokenErrorCodes.GET_PAYMENT_METHOD_TIMEOUT_ERROR) {
-        this.mpSuperTokenMetrics.getPaymentMethodLoadingTime(
+        metrics.getPaymentMethodLoadingTime(
           this.paymentMethodIdentifier(paymentMethod),
           this.parseMsToSeconds(this.GET_PAYMENT_METHOD_TIMEOUT_MS),
         );
 
-        this.mpSuperTokenMetrics.fetchPaymentMethodTimeout(this.paymentMethodIdentifier(paymentMethod));
+        metrics.fetchPaymentMethodTimeout(this.paymentMethodIdentifier(paymentMethod));
       }
 
-      this.mpSuperTokenMetrics.getPaymentMethodFail(error, this.paymentMethodIdentifier(paymentMethod));
+      metrics.getPaymentMethodFail(error, this.paymentMethodIdentifier(paymentMethod));
 
       return paymentMethod;
     }
@@ -1415,6 +1443,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   }
 
   async updateSecurityCode(): Promise<void> {
+    const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     const paymentMethod = this.activePaymentMethod;
 
     if (
@@ -1428,17 +1457,17 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
 
     try {
       const { card_id } = await this.mpSdkInstance.getCardId(this.getSuperToken() as string, paymentMethod.token);
-      this.mpSuperTokenMetrics?.updateSecurityCodeGetCardIdSuccess();
+      metrics?.updateSecurityCodeGetCardIdSuccess();
 
       const { id } = await this.mpSdkInstance.fields.createCardToken({ cardId: card_id });
-      this.mpSuperTokenMetrics?.updateSecurityCodeCardTokenCreated();
+      metrics?.updateSecurityCodeCardTokenCreated();
 
       await this.mpSdkInstance.updatePseudotoken(this.getSuperToken() as string, paymentMethod.token, id);
-      this.mpSuperTokenMetrics?.updateSecurityCodePseudotokenUpdated();
+      metrics?.updateSecurityCodePseudotokenUpdated();
 
-      this.mpSuperTokenMetrics?.updateSecurityCodeSuccess();
+      metrics?.updateSecurityCodeSuccess();
     } catch (error) {
-      this.mpSuperTokenMetrics.errorToUpdateSecurityCode(error, paymentMethod);
+      metrics.errorToUpdateSecurityCode(error, paymentMethod);
       throw new Error(MPSuperTokenErrorCodes.UPDATE_SECURITY_CODE_ERROR);
     }
   }
@@ -1497,6 +1526,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   }
 
   mountSecurityCodeField(paymentMethod: PaymentMethod): void {
+    const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     if (
       !this.securityCodeIsRequired(
         'security_code_settings' in paymentMethod ? paymentMethod.security_code_settings : undefined,
@@ -1510,8 +1540,13 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     this.setSecurityCodeReferenceFalse(paymentMethod);
 
     const waitSecurityCodeFieldMountInterval = setInterval(() => {
-      if (document.getElementById(`mp-super-token-security-code-input-${paymentMethod.token}`)) {
+      const securityCodeSource = document.getElementById(`mp-super-token-security-code-input-${paymentMethod.token}`);
+      if (securityCodeSource) {
         clearInterval(waitSecurityCodeFieldMountInterval);
+        const fieldTelemetryAtMount = {
+          ...getCheckoutTelemetryContext(),
+          checkout_row: checkoutRowFromElement(securityCodeSource),
+        };
 
         const securityCodePlaceholderText =
           ('security_code_settings' in paymentMethod ? paymentMethod.security_code_settings : undefined)?.length === 3
@@ -1519,7 +1554,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
             : this.SECURITY_CODE_PLACEHOLDER_TEXT_4_DIGITS;
 
         if (
-          !window.MPCheckoutFieldsDispatcher &&
+          !getCheckoutFieldsDispatcher() &&
           typeof window.sendMetric === 'function' &&
           !this.securityFieldDispatcherMissingReported
         ) {
@@ -1544,13 +1579,13 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
             },
           })
           .mount(`mp-super-token-security-code-input-${paymentMethod.token}`)
-          .on('error', (e) => this.mpSuperTokenMetrics.errorToMountCVVField(e, paymentMethod))
+          .on('error', (e) => metrics.errorToMountCVVField(e, paymentMethod))
           .on('ready', () => {
             securityCodeField.update({
               settings: 'security_code_settings' in paymentMethod ? paymentMethod.security_code_settings : undefined,
             });
 
-            this.mpSuperTokenMetrics.sendMetric('super_token_cvv_field_ready', 'true', '');
+            metrics.sendMetric('super_token_cvv_field_ready', 'true', '');
             this.storeActiveSecurityCodeInstance(securityCodeField);
 
             if (
@@ -1576,18 +1611,27 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
             this.setSecurityCodeReferenceTrue(paymentMethod);
 
             if (e.errorMessages.length === 0) {
-              if (window.MPCheckoutFieldsDispatcher) {
-                window.MPCheckoutFieldsDispatcher.addEventListenerDispatcher(
+              const interactionContext = securityCodeSource.isConnected ? {
+                ...getCheckoutTelemetryContext(),
+                checkout_row: checkoutRowFromElement(securityCodeSource),
+              } : fieldTelemetryAtMount;
+              const dispatcher = getCheckoutFieldsDispatcher();
+              if (dispatcher) {
+                dispatcher.addEventListenerDispatcher(
                   null,
                   'focusout',
                   'super_token_cvv_filled',
                   {
                     onlyDispatch: true,
+                    detail: {
+                      checkout_row: interactionContext.checkout_row,
+                    },
                   },
                 );
               }
 
-              this.mpSuperTokenMetrics.sendMetric('super_token_cvv_filled', 'true', '');
+              captureTelemetryMetrics(this.mpSuperTokenMetrics, interactionContext)
+                .sendMetric('super_token_cvv_filled', 'true', '');
               this.toggleSecurityCodeErrorMessage('', paymentMethod);
             } else {
               this.setSecurityCodeReferenceFalse(paymentMethod);
@@ -1829,6 +1873,46 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     }
   }
 
+  /**
+   * Reports whether the posted installments differ from the ones the active row shows. It only
+   * observes: the checkouts snapshot the posted fields before finalizing, so writing here would
+   * make the attempt obsolete. Best-effort — a telemetry failure never blocks the payment.
+   */
+  reportInstallmentsMismatch(): void {
+    try {
+      const paymentMethod = this.activePaymentMethod;
+      if (!paymentMethod || (!this.isCreditCard(paymentMethod) && !this.isConsumerCredits(paymentMethod))) {
+        return;
+      }
+
+      const paymentMethodElement = this.getPaymentMethodElementFromDOM(paymentMethod);
+      if (!paymentMethodElement || !findInstallmentsSelect(paymentMethodElement, paymentMethod)) {
+        return;
+      }
+
+      const visible = visibleInstallmentsValue(paymentMethodElement, paymentMethod);
+      if (visible === null) {
+        return;
+      }
+
+      const sent = readCardInstallments();
+      this.mpSuperTokenMetrics.sendMetric(
+        INSTALLMENTS_MISMATCH_METRIC,
+        `${sent.value !== visible}`,
+        [
+          `sent=${sent.value ?? 'empty'}`,
+          `visible=${visible}`,
+          `type=${paymentMethod.type}`,
+          `brand=${paymentMethod.id}`,
+          `last_write=${sent.source}`,
+          `methods=${this.paymentMethods.length}`,
+        ].join(';'),
+      );
+    } catch (error) {
+      // Telemetry only; the finalization must go on.
+    }
+  }
+
   async getAccountPaymentMethods(token: string): Promise<RawAccountPaymentMethodsResponse> {
     this.setSuperToken(token);
 
@@ -1923,6 +2007,8 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   }
 
   focusFirstPaymentMethod(): void {
+    if (!this.isCheckoutActive()) return;
+
     const customCheckoutEntireElement = this.getCustomCheckoutEntireElement();
 
     const firstPaymentMethod = customCheckoutEntireElement?.querySelector<HTMLElement>('article');
@@ -1965,6 +2051,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   }
 
   renderAccountPaymentMethods(accountPaymentMethods: PaymentMethod[], amount: string | null): void {
+    const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     let ownsRenderingLock = false;
     try {
       this.storeAmount(amount);
@@ -1975,6 +2062,10 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
       if (this.paymentMethodsAreRendered() || this.isRendering) return;
 
       if (!this.hasStoredPaymentMethods()) this.storePaymentMethodsInMemory(accountPaymentMethods);
+      // E-mail changes can complete a load while another gateway is selected. Keep the current
+      // buyer's methods for the next card selection, without converting or focusing its hidden box.
+      if (!this.isCheckoutActive()) return;
+
       this.isRendering = true;
       ownsRenderingLock = true;
 
@@ -1987,12 +2078,12 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
       this.onCustomCheckoutWasRendered(customCheckoutEntireElement, accountPaymentMethods);
 
       setTimeout(() => {
-        const sdkInstanceId = this.mpSuperTokenMetrics.getSdkInstanceId();
-        this.mpSuperTokenMetrics.sendMetric('super_token_methods_ready', 'true', '');
+        const sdkInstanceId = metrics.getSdkInstanceId();
+        metrics.sendMetric('super_token_methods_ready', 'true', '');
         document.dispatchEvent(new CustomEvent('supertoken_loaded', { detail: { sdkInstanceId } }));
       }, 500);
     } catch (error) {
-      this.mpSuperTokenMetrics.errorToRenderAccountPaymentMethods(error);
+      metrics.errorToRenderAccountPaymentMethods(error);
     } finally {
       if (ownsRenderingLock) {
         this.isRendering = false;

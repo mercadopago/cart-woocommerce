@@ -33,7 +33,9 @@
 }
 
 @include st-root {
-  display: flex !important;
+  // In Classic/Order Pay this root is the native payment_box. WooCommerce owns its inline
+  // display (including slideUp/slideDown); forcing flex with !important reopens an inactive box.
+  display: flex;
   flex-direction: column !important;
   gap: 8px !important;
   padding: 16px !important;

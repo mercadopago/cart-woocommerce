@@ -6,6 +6,8 @@ use MercadoPago\Woocommerce\Tests\Traits\GatewayMock;
 use Mockery\Exception\BadMethodCallException;
 use PHPUnit\Framework\TestCase;
 use MercadoPago\Woocommerce\Gateways\BasicGateway;
+use MercadoPago\Woocommerce\Gateways\CustomGateway;
+use MercadoPago\Woocommerce\Hooks\Scripts;
 use MercadoPago\Woocommerce\Tests\Mocks\MercadoPagoMock;
 use MercadoPago\Woocommerce\Transactions\BasicTransaction;
 use Mockery;
@@ -398,5 +400,537 @@ class BasicGatewayTest extends TestCase
 
         $this->assertSame(0.5, $this->gateway->discount);
         $this->assertSame(1.5, $this->gateway->commission);
+    }
+
+    /* ───────────────────── Fast Payments in the Checkout Pro row ───────────────────── */
+
+    private const FAST_PAYMENTS_HANDLE = 'wc_mercadopago_checkout_pro_fast_payments';
+
+    private const FAST_PAYMENTS_ASSET = 'checkouts/basic/mp-checkout-pro-fast-payments';
+
+    /**
+     * @return \Mockery\MockInterface|CustomGateway
+     */
+    private function customGatewayMock(
+        bool $available = true,
+        bool $superTokenAvailable = true,
+        float $discount = 0.0,
+        float $commission = 0.0
+    ) {
+        $customGateway = Mockery::mock(CustomGateway::class);
+        $customGateway->shouldReceive('is_available')->andReturn($available);
+        $customGateway->shouldReceive('isSuperTokenAvailable')->andReturn($superTokenAvailable);
+        $customGateway->discount = $discount;
+        $customGateway->commission = $commission;
+
+        return $customGateway;
+    }
+
+    /**
+     * @param \Mockery\MockInterface|CustomGateway|null $customGateway
+     */
+    private function mockFastPaymentsContext($customGateway, bool $isOrderPay = false): void
+    {
+        WP_Mock::userFunction('is_checkout_pay_page')->andReturn($isOrderPay);
+
+        $this->gateway->shouldAllowMockingProtectedMethods()
+            ->shouldReceive('getCustomGateway')
+            ->andReturn($customGateway);
+
+        $this->gateway->discount = 0.0;
+        $this->gateway->commission = 0.0;
+    }
+
+    /**
+     * There is no plugin flag: the A/B bundle decides in the browser. A store whose wp-config still
+     * defines the removed constant (any value) follows the card gateway like every other store.
+     *
+     * @testWith [false]
+     *           [true]
+     */
+    public function testIsFastPaymentsEnabledIgnoresTheRemovedFlagConstant(bool $flag): void
+    {
+        define('MP_FAST_PAYMENTS_CHECKOUT_PRO', $flag);
+        $this->mockFastPaymentsContext($this->customGatewayMock());
+
+        $this->assertTrue($this->gateway->isFastPaymentsEnabled());
+    }
+
+    /**
+     * Order Pay is supported: the decision follows the Custom gateway (its Super Token availability
+     * already reflects the order being paid), not the page.
+     */
+    public function testIsFastPaymentsEnabledReturnsTrueOnOrderPay(): void
+    {
+        $this->mockFastPaymentsContext($this->customGatewayMock(), true);
+
+        $this->assertTrue($this->gateway->isFastPaymentsEnabled());
+    }
+
+    public function testIsFastPaymentsEnabledReturnsFalseWhenCustomGatewayIsMissing(): void
+    {
+        $this->mockFastPaymentsContext(null);
+
+        $this->assertFalse($this->gateway->isFastPaymentsEnabled());
+    }
+
+    public function testIsFastPaymentsEnabledReturnsFalseWhenCustomGatewayIsUnavailable(): void
+    {
+        $customGateway = $this->customGatewayMock(false);
+        $customGateway->shouldNotReceive('isSuperTokenAvailable');
+        $this->mockFastPaymentsContext($customGateway);
+
+        $this->assertFalse($this->gateway->isFastPaymentsEnabled());
+    }
+
+    public function testIsFastPaymentsEnabledReturnsFalseWhenSuperTokenIsUnavailable(): void
+    {
+        $this->mockFastPaymentsContext($this->customGatewayMock(true, false));
+
+        $this->assertFalse($this->gateway->isFastPaymentsEnabled());
+    }
+
+    /**
+     * The saved-method payment is posted with this gateway chosen, so the order and the authorized
+     * amount carry this row's discount/commission: different configurations keep the feature on.
+     *
+     * @testWith [0.0, 0.0, 0.0, 0.0]
+     *           [10.0, 0.0, 0.0, 10.0]
+     *           [0.0, 5.0, 0.0, 0.0]
+     *           [5.0, 0.0, 2.5, 0.0]
+     *           [10.0, 10.0, 2.5, 2.5]
+     */
+    public function testIsFastPaymentsEnabledReturnsTrueWhateverTheDiscountAndCommission(
+        float $basicDiscount,
+        float $customDiscount,
+        float $basicCommission,
+        float $customCommission
+    ): void {
+        $this->mockFastPaymentsContext($this->customGatewayMock(true, true, $customDiscount, $customCommission));
+        $this->gateway->discount = $basicDiscount;
+        $this->gateway->commission = $basicCommission;
+
+        $this->assertTrue($this->gateway->isFastPaymentsEnabled());
+    }
+
+    public function testGetCustomGatewayReturnsCustomGatewayFromWoocommerce(): void
+    {
+        $customGateway = Mockery::mock(CustomGateway::class);
+        $this->mockWoocommercePaymentGateways([CustomGateway::ID => $customGateway]);
+
+        $this->assertSame($customGateway, $this->invokeGetCustomGateway());
+    }
+
+    /**
+     * @testWith [false]
+     *           [true]
+     */
+    public function testGetCustomGatewayReturnsNullWhenCustomGatewayIsNotRegistered(bool $registeredWithOtherClass): void
+    {
+        $this->mockWoocommercePaymentGateways(
+            $registeredWithOtherClass ? [CustomGateway::ID => Mockery::mock(BasicGateway::class)] : []
+        );
+
+        $this->assertNull($this->invokeGetCustomGateway());
+    }
+
+    public function testGetCustomGatewayReturnsNullWithoutWoocommercePaymentGateways(): void
+    {
+        $woocommerce = Mockery::mock();
+        $woocommerce->shouldReceive('payment_gateways')->andReturn(null);
+        WP_Mock::userFunction('WC')->andReturn($woocommerce);
+
+        $this->assertNull($this->invokeGetCustomGateway());
+    }
+
+    private function mockWoocommercePaymentGateways(array $gateways): void
+    {
+        $paymentGateways = Mockery::mock();
+        $paymentGateways->shouldReceive('payment_gateways')->andReturn($gateways);
+        $woocommerce = Mockery::mock();
+        $woocommerce->shouldReceive('payment_gateways')->andReturn($paymentGateways);
+        WP_Mock::userFunction('WC')->andReturn($woocommerce);
+    }
+
+    /**
+     * @return mixed
+     */
+    private function invokeGetCustomGateway()
+    {
+        $method = new \ReflectionMethod(BasicGateway::class, 'getCustomGateway');
+        $method->setAccessible(true);
+
+        return $method->invoke($this->gateway);
+    }
+
+    /**
+     * Classic checkout only: the decision is merged into the template params, while
+     * getPaymentFieldsParams() (shared with BasicBlock) stays untouched.
+     *
+     * @testWith [true]
+     *           [false]
+     */
+    public function testPaymentFieldsPassesFastPaymentsDecisionToTemplate(bool $fastPayments): void
+    {
+        $params = ['method' => 'redirect', 'site_id' => 'MLB'];
+        $this->gateway->shouldReceive('getPaymentFieldsParams')->once()->andReturn($params);
+        $this->gateway->shouldReceive('isFastPaymentsEnabled')->once()->andReturn($fastPayments);
+
+        $this->gateway->mercadopago->hooks->template
+            ->shouldReceive('getWoocommerceTemplate')
+            ->once()
+            ->with('public/checkouts/basic-checkout.php', [
+                'method'        => 'redirect',
+                'site_id'       => 'MLB',
+                'fast_payments' => $fastPayments,
+            ]);
+
+        $this->gateway->payment_fields();
+        $this->addToAssertionCount(1);
+    }
+
+    public function testPaymentFieldsKeepsFastPaymentsOffWithoutTheCardGateway(): void
+    {
+        $this->gateway->shouldReceive('getPaymentFieldsParams')->once()->andReturn(['method' => 'redirect']);
+        $this->mockFastPaymentsContext(null);
+
+        $this->gateway->mercadopago->hooks->template
+            ->shouldReceive('getWoocommerceTemplate')
+            ->once()
+            ->with('public/checkouts/basic-checkout.php', ['method' => 'redirect', 'fast_payments' => false]);
+
+        $this->gateway->payment_fields();
+        $this->addToAssertionCount(1);
+    }
+
+    /**
+     * Mocks the shared AbstractGateway::registerCheckoutScripts() dependencies and returns the
+     * registered scripts/styles keyed by handle, so tests can assert on a single handle.
+     *
+     * @return \ArrayObject ArrayObject{scripts: array<string, array>, styles: array<string, array>}
+     */
+    private function captureRegisteredCheckoutAssets(): \ArrayObject
+    {
+        WP_Mock::userFunction('get_stylesheet')->andReturn('test-theme');
+        $this->gateway->mercadopago->woocommerce->version = '8.0.0';
+        $this->setNotAccessibleProperty($this->gateway, 'countryConfigs', ['site_id' => 'MLB', 'currency' => 'BRL']);
+        $this->gateway->storeTranslations = [
+            'fast_payments_other_title'       => 'Other payment methods',
+            'fast_payments_other_description' => 'You will continue your purchase on Mercado Pago.',
+        ];
+        $this->gateway->mercadopago->storeTranslations->customCheckout['default_error_message'] = 'Shared translated payment error';
+
+        $url = $this->gateway->mercadopago->helpers->url;
+        $url->shouldReceive('getCssAsset')->andReturnUsing(fn($file) => "https://store.test/assets/css/$file.min.css");
+        $url->shouldReceive('getJsAsset')->andReturnUsing(fn($file) => "https://store.test/assets/js/$file.min.js");
+        $url->shouldReceive('getImageAsset')->andReturnUsing(fn($file) => "https://store.test/assets/images/$file");
+        $url->shouldReceive('getMercadoPagoSdkUrl')->andReturn('https://sdk.mercadopago.com/js/v2');
+
+        $registered = new \ArrayObject(['scripts' => [], 'styles' => [], 'ab' => []]);
+        $scripts = $this->gateway->mercadopago->hooks->scripts;
+        $scripts->shouldReceive('registerCheckoutScript')->andReturnUsing(
+            function (string $handle, ...$args) use ($registered) {
+                $registered['scripts'] = $registered['scripts'] + [$handle => $args];
+            }
+        );
+        $scripts->shouldReceive('registerCheckoutStyle')->andReturnUsing(
+            function (string $handle, ...$args) use ($registered) {
+                $registered['styles'] = $registered['styles'] + [$handle => $args];
+            }
+        );
+        $scripts->shouldReceive('registerCheckoutProFastPaymentsAbAssets')->andReturnUsing(
+            function (string $environment) use ($registered) {
+                $registered['ab'] = array_merge($registered['ab'], [$environment]);
+            }
+        );
+
+        return $registered;
+    }
+
+    public function testRegisterCheckoutScriptsRegistersFastPaymentsAssets(): void
+    {
+        $registered = $this->captureRegisteredCheckoutAssets();
+
+        $this->gateway->registerCheckoutScripts();
+
+        $this->assertSame(
+            ['https://store.test/assets/css/' . self::FAST_PAYMENTS_ASSET . '.min.css'],
+            $registered['styles'][self::FAST_PAYMENTS_HANDLE]
+        );
+        $this->assertSame(
+            [
+                'https://store.test/assets/js/' . self::FAST_PAYMENTS_ASSET . '.min.js',
+                [
+                    'other_title'           => 'Other payment methods',
+                    'other_description'     => 'You will continue your purchase on Mercado Pago.',
+                    'mp_icon'               => 'https://store.test/assets/images/icons/icon-other-payment-methods.svg',
+                    'default_error_message' => 'Shared translated payment error',
+                ],
+                ['jquery'],
+            ],
+            $registered['scripts'][self::FAST_PAYMENTS_HANDLE]
+        );
+        // The A/B bundle comes from the Super Token CDN environment (production without MP_SMART_PIX_ENV).
+        $this->assertSame([Scripts::SMART_PIX_ENV_PRODUCTION], $registered['ab']);
+        // The regular Checkout Pro SDK registration is kept.
+        $this->assertArrayHasKey('wc_mercadopago_sdk', $registered['scripts']);
+    }
+
+    /**
+     * The registered handle points to .min assets resolved by Url::getCssAsset()/getJsAsset();
+     * both the sources and the minified builds must ship with the plugin.
+     */
+    public function testFastPaymentsAssetsExistInPlugin(): void
+    {
+        $root = dirname(__DIR__, 2) . '/assets';
+
+        $this->assertFileExists($root . '/css/' . self::FAST_PAYMENTS_ASSET . '.min.css');
+        $this->assertFileExists($root . '/js/' . self::FAST_PAYMENTS_ASSET . '.min.js');
+        $this->assertFileExists($root . '/images/logos/new-mp-logo.png');
+    }
+
+    /**
+     * @return mixed
+     */
+    private function invokeFastPaymentsSubmissionGateway()
+    {
+        $method = new \ReflectionMethod(BasicGateway::class, 'getFastPaymentsSubmissionGateway');
+        $method->setAccessible(true);
+
+        return $method->invoke($this->gateway);
+    }
+
+    /**
+     * Blocks flattens the payment data keys (`mercadopago_custom[checkout_type]` →
+     * `mercadopago_customcheckout_type`).
+     */
+    public function testFastPaymentsSubmissionGatewayIsTheCustomGatewayForBlocksSavedMethod(): void
+    {
+        $customGateway = $this->customGatewayMock();
+        $this->mockFastPaymentsContext($customGateway);
+        $_POST = [
+            'mercadopago_customcheckout_type'        => 'super_token',
+            'mercadopago_customfast_payments_origin' => BasicGateway::FAST_PAYMENTS_ORIGIN,
+            'mercadopago_customtoken'                => 'pseudotoken',
+        ];
+
+        $this->assertSame($customGateway, $this->invokeFastPaymentsSubmissionGateway());
+    }
+
+    /**
+     * Classic and Order Pay post with this gateway active too, so the order keeps this row's
+     * discount/commission; the hosted Custom fields arrive as `mercadopago_custom[...]`.
+     */
+    public function testFastPaymentsSubmissionGatewayIsTheCustomGatewayForClassicSavedMethod(): void
+    {
+        $customGateway = $this->customGatewayMock();
+        $this->mockFastPaymentsContext($customGateway);
+        $_POST = ['mercadopago_custom' => [
+            'checkout_type'        => 'super_token',
+            'fast_payments_origin' => BasicGateway::FAST_PAYMENTS_ORIGIN,
+            'token'                => 'pseudotoken',
+        ]];
+
+        $this->assertSame($customGateway, $this->invokeFastPaymentsSubmissionGateway());
+    }
+
+    /**
+     * The runtime leaves `checkout_type=super_token` whenever it renders the list: without the
+     * origin marker the post is "Other payment methods" (or no choice), i.e. the Checkout Pro redirect.
+     */
+    public function testFastPaymentsSubmissionGatewayIsNullWithoutTheOriginMarker(): void
+    {
+        $this->mockFastPaymentsContext($this->customGatewayMock());
+
+        $_POST = ['mercadopago_custom' => ['checkout_type' => 'super_token', 'token' => 'pseudotoken']];
+        $this->assertNull($this->invokeFastPaymentsSubmissionGateway());
+
+        $_POST = ['mercadopago_customcheckout_type' => 'super_token', 'mercadopago_customtoken' => 'pseudotoken'];
+        $this->assertNull($this->invokeFastPaymentsSubmissionGateway());
+
+        $_POST = ['mercadopago_custom' => ['checkout_type' => 'super_token', 'fast_payments_origin' => 'card']];
+        $this->assertNull($this->invokeFastPaymentsSubmissionGateway());
+    }
+
+    /**
+     * @testWith ["custom"]
+     *           [""]
+     */
+    public function testFastPaymentsSubmissionGatewayIsNullForOtherCheckoutTypes(string $checkoutType): void
+    {
+        $this->mockFastPaymentsContext($this->customGatewayMock());
+        $_POST = [
+            'mercadopago_customcheckout_type'        => $checkoutType,
+            'mercadopago_customfast_payments_origin' => BasicGateway::FAST_PAYMENTS_ORIGIN,
+        ];
+
+        $this->assertNull($this->invokeFastPaymentsSubmissionGateway());
+    }
+
+    public function testFastPaymentsSubmissionGatewayIsNullWhenFastPaymentsIsDisabled(): void
+    {
+        $_POST = ['mercadopago_custom' => [
+            'checkout_type'        => 'super_token',
+            'fast_payments_origin' => BasicGateway::FAST_PAYMENTS_ORIGIN,
+        ]];
+
+        $this->assertNull($this->invokeFastPaymentsSubmissionGateway());
+    }
+
+    public function testProcessPaymentDelegatesBlocksFastPaymentsToTheCustomGateway(): void
+    {
+        $customGateway = $this->delegatedCustomGateway();
+        $customGateway->shouldReceive('process_payment')->once()->with(1)
+            ->andReturn(['result' => 'success', 'redirect' => 'https://store.test/order-received']);
+
+        $order = Mockery::mock(\WC_Order::class);
+        $order->shouldReceive('set_payment_method')->once()->with('woo-mercado-pago-custom');
+        $order->shouldReceive('set_payment_method_title')->once()->with('Cartão de crédito ou débito');
+        $order->shouldReceive('get_meta')->once()->with('_mp_fast_payments_origin', true)->andReturn('');
+        $order->shouldReceive('update_meta_data')->once()->with('_mp_fast_payments_origin', 'cho_pro');
+        $order->shouldReceive('save')->once();
+        WP_Mock::userFunction('wc_get_order')->once()->with(1)->andReturn($order);
+
+        $this->assertSame(
+            ['result' => 'success', 'redirect' => 'https://store.test/order-received'],
+            $this->gateway->process_payment(1)
+        );
+        // Support can tell a delegated order from a Checkout Pro one.
+        $this->gateway->mercadopago->logs->file->shouldHaveReceived('info')
+            ->with('Fast Payments in the Checkout Pro row: order 1 processed by the Custom gateway.', BasicGateway::LOG_SOURCE)
+            ->once();
+    }
+
+    /**
+     * A retried order (e.g. after a failed saved-method payment) keeps the origin written first.
+     */
+    public function testProcessPaymentKeepsAnExistingFastPaymentsOrigin(): void
+    {
+        $customGateway = $this->delegatedCustomGateway();
+        $customGateway->shouldReceive('process_payment')->once()->with(1)->andReturn(['result' => 'success']);
+
+        $order = Mockery::mock(\WC_Order::class);
+        $order->shouldReceive('set_payment_method')->once();
+        $order->shouldReceive('set_payment_method_title')->once();
+        $order->shouldReceive('get_meta')->once()->with('_mp_fast_payments_origin', true)->andReturn('cho_pro');
+        $order->shouldNotReceive('update_meta_data');
+        $order->shouldReceive('save')->once();
+        WP_Mock::userFunction('wc_get_order')->once()->with(1)->andReturn($order);
+
+        $this->assertSame(['result' => 'success'], $this->gateway->process_payment(1));
+    }
+
+    /**
+     * @return \Mockery\MockInterface|CustomGateway
+     */
+    private function delegatedCustomGateway()
+    {
+        $customGateway = Mockery::mock(CustomGateway::class);
+        $customGateway->id = 'woo-mercado-pago-custom';
+        $customGateway->title = 'Cartão de crédito ou débito';
+        // Its own title would carry its commission text (woocommerce_gateway_title filter).
+        $customGateway->shouldNotReceive('get_title');
+        $customGateway->shouldReceive('describeFeesWith')->with($this->gateway)->byDefault();
+
+        $this->gateway->shouldAllowMockingProtectedMethods()
+            ->shouldReceive('getFastPaymentsSubmissionGateway')
+            ->once()
+            ->andReturn($customGateway);
+        $this->gateway->discount = 0;
+        $this->gateway->commission = 0;
+        $this->gateway->shouldReceive('getFeeTitle')->andReturn('')->byDefault();
+
+        return $customGateway;
+    }
+
+    /**
+     * 10% discount on Checkout Pro, 10% commission on the card gateway: the order carries
+     * the discount, so its title says so, and the Custom gateway is told to describe the fees with
+     * this row's settings before it processes the order (on Order Pay it ends with die()).
+     */
+    public function testProcessPaymentDescribesTheDelegatedOrderWithThisRowsFees(): void
+    {
+        $customGateway = $this->delegatedCustomGateway();
+        $this->gateway->shouldReceive('getFeeTitle')->once()->andReturn(' (desconto de R$ 15,33)');
+
+        $described = false;
+        $customGateway->shouldReceive('describeFeesWith')->once()->with($this->gateway)
+            ->andReturnUsing(function () use (&$described) {
+                $described = true;
+            });
+        $customGateway->shouldReceive('process_payment')->once()->with(1)
+            ->andReturnUsing(function () use (&$described) {
+                $this->assertTrue($described, 'the fee source must be set before the Custom gateway processes the order');
+                return ['result' => 'success'];
+            });
+
+        $order = Mockery::mock(\WC_Order::class);
+        $order->shouldReceive('set_payment_method')->once()->with('woo-mercado-pago-custom');
+        $order->shouldReceive('set_payment_method_title')->once()->with('Cartão de crédito ou débito (desconto de R$ 15,33)');
+        $order->shouldReceive('get_meta')->andReturn('cho_pro');
+        $order->shouldReceive('save')->once();
+        WP_Mock::userFunction('wc_get_order')->once()->with(1)->andReturn($order);
+
+        $this->assertSame(['result' => 'success'], $this->gateway->process_payment(1));
+    }
+
+    public function testGetFastPaymentsBlockParamsIsDisabledWhenFastPaymentsIsOff(): void
+    {
+        $this->gateway->shouldReceive('isFastPaymentsEnabled')->once()->andReturn(false);
+        $this->gateway->mercadopago->hooks->template->shouldNotReceive('getWoocommerceTemplateHtml');
+
+        $this->assertSame(['enabled' => false], $this->gateway->getFastPaymentsBlockParams());
+    }
+
+    /**
+     * The saved-method payment is charged by the Custom gateway, so the host carries its amount and
+     * currency ratio, not this gateway's (currency conversion is configured per gateway).
+     */
+    public function testGetFastPaymentsBlockParamsRendersTheHostWithTheCustomGatewayAmount(): void
+    {
+        $this->gateway->shouldReceive('isFastPaymentsEnabled')->once()->andReturn(true);
+        $this->gateway->shouldAllowMockingProtectedMethods()->shouldNotReceive('getAmountAndCurrency');
+        $customGateway = Mockery::mock(CustomGateway::class)->shouldAllowMockingProtectedMethods();
+        $customGateway->shouldReceive('getAmountAndCurrency')->once()->andReturn(['amount' => 111.98, 'currencyRatio' => 1]);
+        $this->gateway->shouldReceive('getCustomGateway')->andReturn($customGateway);
+        $this->gateway->storeTranslations = [
+            'fast_payments_other_title'       => 'Other payment methods',
+            'fast_payments_other_description' => 'You will continue your purchase on Mercado Pago.',
+            'fast_payments_loading_text'      => 'Loading your payment methods',
+        ];
+        $this->gateway->mercadopago->storeTranslations->customCheckout['default_error_message'] = 'Shared translated payment error';
+        $this->gateway->mercadopago->helpers->url
+            ->shouldReceive('getImageAsset')->with('icons/icon-other-payment-methods.svg')
+            ->andReturn('https://store.test/assets/images/icons/icon-other-payment-methods.svg');
+        $this->gateway->mercadopago->hooks->template
+            ->shouldReceive('getWoocommerceTemplateHtml')
+            ->once()
+            ->with('public/checkouts/fast-payments-host.php', ['amount' => 111.98, 'currency_ratio' => 1])
+            ->andReturn('<div id="mercadopago-utilities"></div>');
+
+        $this->assertSame([
+            'other_title'           => 'Other payment methods',
+            'other_description'     => 'You will continue your purchase on Mercado Pago.',
+            'mp_icon'               => 'https://store.test/assets/images/icons/icon-other-payment-methods.svg',
+            'default_error_message' => 'Shared translated payment error',
+            'enabled'               => true,
+            'host'                  => '<div id="mercadopago-utilities"></div>',
+            'currency_ratio'        => 1,
+            'loading_text'          => 'Loading your payment methods',
+        ], $this->gateway->getFastPaymentsBlockParams());
+    }
+
+    public function testFastPaymentsHostTemplateShipsTheCustomHiddenFields(): void
+    {
+        $template = file_get_contents(dirname(__DIR__, 2) . '/templates/public/checkouts/fast-payments-host.php');
+
+        foreach (
+            [
+                'amount', 'currency_ratio', 'payment_method_id', 'checkout_type', 'token', 'installments',
+                'session_id', 'payment_type_id', 'super_token_validation', 'authorized_pseudotoken',
+            ] as $field
+        ) {
+            $this->assertStringContainsString('name="mercadopago_custom[' . $field . ']"', $template);
+        }
     }
 }

@@ -155,7 +155,7 @@ function wireInstallments(
     session.installmentSelected(INSTALLMENTS_FILLED_METHOD_TYPE);
     setInstallmentsErrorState(paymentMethod, false);
     session.updateInstallmentsTaxInfo(selected, taxInfoElementId(paymentMethod), installments);
-    syncCardInstallments(selected);
+    syncCardInstallments(selected, 'change');
   });
 
   dropdown.addEventListener('blur', () => {
@@ -165,7 +165,7 @@ function wireInstallments(
   // Restore the tax info + shared field when a value is already selected (e.g. after a payment error).
   updateBankInterestHint(row, paymentMethod, dropdown.value, options, deps);
   if (dropdown.value) {
-    syncCardInstallments(dropdown.value);
+    syncCardInstallments(dropdown.value, 'mount');
     session.updateInstallmentsTaxInfo(dropdown.value, taxInfoElementId(paymentMethod), installments);
   }
 }

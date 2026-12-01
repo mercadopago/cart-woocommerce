@@ -142,4 +142,26 @@ class CurrentUserTest extends TestCase
     {
         return ['logged in' => [true], 'guest' => [false]];
     }
+
+    /** @dataProvider roleChecks */
+    public function testRoleChecksUseTheAuthenticatedUserId(int $userId, bool $superAdmin, array $currentRoles, array $requiredRoles, bool $allowed): void
+    {
+        $user = Mockery::mock('WP_User');
+        $user->ID = $userId;
+        $user->roles = $currentRoles;
+        WP_Mock::userFunction('wp_get_current_user')->times($superAdmin ? 1 : 2)->andReturn($user);
+        WP_Mock::userFunction('is_super_admin')->once()->with($userId)->andReturn($superAdmin);
+
+        $this->assertSame($allowed, $this->currentUser->userHasRoles($requiredRoles));
+    }
+
+    public function roleChecks(): array
+    {
+        return [
+            'super admin' => [42, true, [], ['administrator'], true],
+            'matching role' => [42, false, ['shop_manager'], ['administrator', 'shop_manager'], true],
+            'different role' => [42, false, ['subscriber'], ['administrator'], false],
+            'guest' => [0, false, [], ['administrator'], false],
+        ];
+    }
 }

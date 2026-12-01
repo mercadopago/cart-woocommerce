@@ -41,6 +41,14 @@ class Scripts
 
     private bool $fastPaymentsRegistered = false;
 
+    private bool $superTokenCdnEnabled = false;
+
+    private bool $superTokenDisabledForCheckout = false;
+
+    private bool $smartPixCdnEnabled = false;
+
+    private bool $smartPixSuppressedForCheckout = false;
+
     /** @var array<string, mixed> */
     private array $fastPaymentsBundleParams = [];
 
@@ -58,21 +66,17 @@ class Scripts
     // the bootstrap listens never reports its error again.
     public const SMART_PIX_BOOTSTRAP_HEAD_PRIORITY = 7;
 
-    private const SMART_PIX_ASSET_VERSION = 'v1';
-
     private const SMART_PIX_LOCAL_SCRIPT_PATH = 'checkouts/smart-pix/smart-pix.bundle';
 
     private const SMART_PIX_LOCAL_STYLE_PATH = 'checkouts/smart-pix/smart-pix.bundle';
 
-    private const SMART_PIX_ASSETS = [
-        self::SMART_PIX_ENV_HOMOLOGATION => [
-            'script_url' => 'https://http2.mlstatic.com/storage/homol/mercadopago/woocommerce/scripts/smart-pix/v1/smart-pix.bundle.min.js',
-            'style_url' => 'https://http2.mlstatic.com/storage/homol/mercadopago/woocommerce/scripts/smart-pix/v1/smart-pix.bundle.min.css',
-        ],
-        self::SMART_PIX_ENV_PRODUCTION => [
-            'script_url' => 'https://http2.mlstatic.com/storage/v1/mercadopago/woocommerce/scripts/smart-pix/v1/smart-pix.bundle.min.js',
-            'style_url' => 'https://http2.mlstatic.com/storage/v1/mercadopago/woocommerce/scripts/smart-pix/v1/smart-pix.bundle.min.css',
-        ],
+    public const CHECKOUT_PRO_FAST_PAYMENTS_AB_SCRIPT_NAME = 'wc_mercadopago_checkout_pro_fast_payments_ab';
+
+    private const CHECKOUT_PRO_FAST_PAYMENTS_AB_ASSET_VERSION = 'v1';
+
+    private const CHECKOUT_PRO_FAST_PAYMENTS_AB_SCRIPT_URLS = [
+        self::SMART_PIX_ENV_HOMOLOGATION => 'https://http2.mlstatic.com/storage/homol/mercadopago/woocommerce/scripts/cho-pro-fast-payments/v1/cho-pro-fast-payments.bundle.min.js',
+        self::SMART_PIX_ENV_PRODUCTION => 'https://http2.mlstatic.com/storage/v1/mercadopago/woocommerce/scripts/cho-pro-fast-payments/v1/cho-pro-fast-payments.bundle.min.js',
     ];
 
     private Url $url;
@@ -176,16 +180,28 @@ class Scripts
      */
     public function registerFastPaymentsCheckoutAssets(string $environment, array $bundleParams = []): void
     {
-        if (!in_array($environment, [self::SMART_PIX_ENV_HOMOLOGATION, self::SMART_PIX_ENV_PRODUCTION], true)) {
+        if ($this->superTokenDisabledForCheckout || !$this->selectFastPaymentsEnvironment($environment)) {
             return;
         }
 
-        if ($this->fastPaymentsEnvironment !== null && $this->fastPaymentsEnvironment !== $environment) {
-            return;
+        $this->superTokenCdnEnabled = true;
+        $this->fastPaymentsBundleParams = $bundleParams;
+        $this->registerFastPaymentsLoader();
+    }
+
+    private function selectFastPaymentsEnvironment(string $environment): bool
+    {
+        if (!in_array($environment, [self::SMART_PIX_ENV_HOMOLOGATION, self::SMART_PIX_ENV_PRODUCTION], true)
+            || ($this->fastPaymentsEnvironment !== null && $this->fastPaymentsEnvironment !== $environment)) {
+            return false;
         }
 
         $this->fastPaymentsEnvironment = $environment;
-        $this->fastPaymentsBundleParams = $bundleParams;
+        return true;
+    }
+
+    private function registerFastPaymentsLoader(): void
+    {
         if ($this->fastPaymentsRegistered) {
             return;
         }
@@ -203,14 +219,27 @@ class Scripts
      */
     public function enqueueFastPaymentsCheckoutAssets(): void
     {
-        if ($this->fastPaymentsEnvironment === null || !$this->isPaymentFormPage()) {
+        if ($this->fastPaymentsEnvironment === null || !$this->isPaymentFormPage()
+            || ($this->superTokenDisabledForCheckout && !$this->smartPixCdnEnabled)) {
             return;
+        }
+
+        $loaderParams = ['environment' => $this->fastPaymentsEnvironment];
+        if ($this->smartPixCdnEnabled) {
+            $loaderParams['load_super_token'] = $this->superTokenCdnEnabled ? 'enabled' : 'disabled';
+            $loaderParams['load_smart_pix'] = 'enabled';
+            if ($this->isOrderPayFormPage()) {
+                $endpoint = wc_get_endpoint_url('order-pay', '', wc_get_checkout_url());
+                $path = parse_url($endpoint, PHP_URL_PATH);
+                $loaderParams['smart_pix_metric_page_path'] = is_string($path) && strpos($path, '/') === 0 ? $path : '/';
+            }
+            $this->enqueueSmartPixBootstrapAssets();
         }
 
         $this->registerScript(
             self::FAST_PAYMENTS_SCRIPT_NAME,
             $this->url->getJsAsset('checkouts/super-token-loader'),
-            ['environment' => $this->fastPaymentsEnvironment],
+            $loaderParams,
             ['wc_mercadopago_sdk']
         );
 
@@ -222,14 +251,47 @@ class Scripts
             );
         }
 
+        if ($this->smartPixCdnEnabled) {
+            wp_localize_script(self::FAST_PAYMENTS_SCRIPT_NAME, 'wc_mercadopago_smart_pix_params', $this->getSmartPixParams());
+        }
+
         $this->scriptHealthMonitor->trackEnqueued(self::FAST_PAYMENTS_SCRIPT_NAME);
+    }
+
+    /** Keep an already-enabled Smart Pix runtime when it can use the standard SDK key. */
+    public function preserveSmartPixAfterSuperTokenRemoval(bool $canUseStandardSdkKey = true): void
+    {
+        $this->superTokenDisabledForCheckout = true;
+        $this->superTokenCdnEnabled = false;
+        $this->fastPaymentsBundleParams = [];
+
+        if ($this->smartPixSuppressedForCheckout) {
+            return;
+        }
+
+        if (!$canUseStandardSdkKey) {
+            $this->smartPixSuppressedForCheckout = true;
+            $this->smartPixCdnEnabled = false;
+            wp_dequeue_script(self::SMART_PIX_BOOTSTRAP_NAME);
+            wp_dequeue_script(self::SMART_PIX_SCRIPT_NAME);
+            wp_dequeue_style(self::SMART_PIX_STYLE_NAME);
+            $this->scriptHealthMonitor->untrackEnqueued(self::FAST_PAYMENTS_SCRIPT_NAME);
+            $this->scriptHealthMonitor->untrackEnqueued(self::SMART_PIX_SCRIPT_NAME);
+            return;
+        }
+
+        if ($this->smartPixCdnEnabled) {
+            $this->enqueueFastPaymentsCheckoutAssets();
+        } elseif (wp_script_is(self::SMART_PIX_SCRIPT_NAME, 'enqueued')) {
+            wp_localize_script(self::SMART_PIX_SCRIPT_NAME, 'wc_mercadopago_smart_pix_params', $this->getSmartPixParams());
+        }
     }
 
     /**
      * Register Smart Pix assets selected exclusively by the server.
      *
      * Unknown environments fail closed: no remote URL is accepted from the browser or request.
-     * The browser waits for a loaded stylesheet before replacing conventional Pix.
+     * Use the card loader's independent CSS/JS insertion, including Pix-only stores.
      *
      * @param string $environment
      *
@@ -237,16 +299,58 @@ class Scripts
      */
     public function registerSmartPixCheckoutAssets(string $environment): void
     {
-        if (!isset(self::SMART_PIX_ASSETS[$environment])) {
+        if ($this->smartPixSuppressedForCheckout || !$this->selectFastPaymentsEnvironment($environment)) {
             return;
         }
 
-        add_filter('style_loader_tag', [$this, 'addSmartPixStyleCrossOrigin'], 10, 2);
         add_action('wp_head', [$this, 'printSmartPixBootstrapBeforeStyles'], self::SMART_PIX_BOOTSTRAP_HEAD_PRIORITY);
+        $this->smartPixCdnEnabled = true;
+        $this->registerFastPaymentsLoader();
+    }
+
+    /**
+     * Register the A/B bundle of Fast Payments in the Checkout Pro row (scripts repository) from a
+     * URL selected exclusively by the server, in the same CDN environment as Super Token.
+     *
+     * Unknown environments fail closed: no remote URL is accepted from the browser, the request or
+     * the store configuration. Without the bundle the row stays as today.
+     *
+     * @param string $environment
+     *
+     * @return void
+     */
+    public function registerCheckoutProFastPaymentsAbAssets(string $environment): void
+    {
+        if (!isset(self::CHECKOUT_PRO_FAST_PAYMENTS_AB_SCRIPT_URLS[$environment])) {
+            return;
+        }
 
         add_action('wp_enqueue_scripts', function () use ($environment) {
-            $this->enqueueSmartPixCheckoutAssets($environment);
+            $this->enqueueCheckoutProFastPaymentsAbAssets($environment);
         });
+    }
+
+    /**
+     * Enqueue the allow-listed A/B bundle only where the checkout payment form can render.
+     *
+     * @param string $environment
+     *
+     * @return void
+     */
+    public function enqueueCheckoutProFastPaymentsAbAssets(string $environment): void
+    {
+        if (!isset(self::CHECKOUT_PRO_FAST_PAYMENTS_AB_SCRIPT_URLS[$environment]) || !$this->isPaymentFormPage()) {
+            return;
+        }
+
+        wp_enqueue_script(
+            self::CHECKOUT_PRO_FAST_PAYMENTS_AB_SCRIPT_NAME,
+            self::CHECKOUT_PRO_FAST_PAYMENTS_AB_SCRIPT_URLS[$environment],
+            [],
+            self::CHECKOUT_PRO_FAST_PAYMENTS_AB_ASSET_VERSION,
+            true
+        );
+        $this->scriptHealthMonitor->trackEnqueued(self::CHECKOUT_PRO_FAST_PAYMENTS_AB_SCRIPT_NAME);
     }
 
     /**
@@ -274,35 +378,12 @@ class Scripts
      */
     public function enqueueSmartPixCheckoutAssets(string $environment): void
     {
-        if (!isset(self::SMART_PIX_ASSETS[$environment]) || !$this->isPaymentFormPage()) {
+        if ($this->smartPixSuppressedForCheckout || !$this->selectFastPaymentsEnvironment($environment)) {
             return;
         }
 
-        $this->enqueueSmartPixBootstrapAssets();
-
-        $assets = self::SMART_PIX_ASSETS[$environment];
-
-        wp_enqueue_style(
-            self::SMART_PIX_STYLE_NAME,
-            $assets['style_url'],
-            [],
-            self::SMART_PIX_ASSET_VERSION
-        );
-        wp_enqueue_script(
-            self::SMART_PIX_SCRIPT_NAME,
-            $assets['script_url'],
-            ['wc_mercadopago_sdk'],
-            self::SMART_PIX_ASSET_VERSION,
-            true
-        );
-        wp_localize_script(self::SMART_PIX_SCRIPT_NAME, 'wc_mercadopago_smart_pix_params', [
-            'site_id' => Country::SITE_ID_MLB,
-            'standalone_bridge' => in_array(CustomGateway::ID, $this->paymentMethods->getEnabledPaymentMethods(), true)
-                ? 'disabled' : 'enabled',
-            'platform_id'      => MP_PLATFORM_ID,
-            'order_pay_context' => $this->getSmartPixOrderPayContext(),
-        ]);
-        $this->scriptHealthMonitor->trackEnqueued(self::SMART_PIX_SCRIPT_NAME);
+        $this->smartPixCdnEnabled = true;
+        $this->enqueueFastPaymentsCheckoutAssets();
     }
 
     /**
@@ -324,6 +405,9 @@ class Scripts
      */
     public function registerSmartPixLocalCheckoutAssets(): void
     {
+        if ($this->smartPixSuppressedForCheckout) {
+            return;
+        }
         add_action('wp_head', [$this, 'printSmartPixBootstrapBeforeStyles'], self::SMART_PIX_BOOTSTRAP_HEAD_PRIORITY);
 
         add_action('wp_enqueue_scripts', function () {
@@ -333,7 +417,7 @@ class Scripts
 
     public function enqueueSmartPixLocalCheckoutAssets(): void
     {
-        if (!$this->isPaymentFormPage()) {
+        if ($this->smartPixSuppressedForCheckout || !$this->isPaymentFormPage()) {
             return;
         }
 
@@ -352,25 +436,26 @@ class Scripts
             $this->url->assetVersion(),
             true
         );
-        wp_localize_script(self::SMART_PIX_SCRIPT_NAME, 'wc_mercadopago_smart_pix_params', [
-            'site_id' => Country::SITE_ID_MLB,
-            'standalone_bridge' => in_array(CustomGateway::ID, $this->paymentMethods->getEnabledPaymentMethods(), true)
-                ? 'disabled' : 'enabled',
-            'platform_id' => MP_PLATFORM_ID,
-            'order_pay_context' => $this->getSmartPixOrderPayContext(),
-        ]);
+        wp_localize_script(self::SMART_PIX_SCRIPT_NAME, 'wc_mercadopago_smart_pix_params', $this->getSmartPixParams());
         $this->scriptHealthMonitor->trackEnqueued(self::SMART_PIX_SCRIPT_NAME);
     }
 
-    /** First-paint presentation must not wait for the SDK or the independently delivered bundle. */
+    /** @return array<string, mixed> */
+    private function getSmartPixParams(): array
+    {
+        return [
+            'site_id' => Country::SITE_ID_MLB,
+            'standalone_bridge' => $this->superTokenDisabledForCheckout
+                || !in_array(CustomGateway::ID, $this->paymentMethods->getEnabledPaymentMethods(), true)
+                ? 'enabled' : 'disabled',
+            'platform_id' => MP_PLATFORM_ID,
+            'order_pay_context' => $this->getSmartPixOrderPayContext(),
+        ];
+    }
+
+    /** Listen for Smart Pix asset failures before the independently delivered bundle starts. */
     private function enqueueSmartPixBootstrapAssets(): void
     {
-        wp_enqueue_style(
-            self::SMART_PIX_BOOTSTRAP_NAME,
-            $this->url->getCssAsset('checkouts/mp-pix-bootstrap'),
-            [],
-            $this->url->assetVersion()
-        );
         wp_enqueue_script(
             self::SMART_PIX_BOOTSTRAP_NAME,
             $this->url->getJsAsset('checkouts/pix/mp-pix-bootstrap'),
@@ -381,8 +466,8 @@ class Scripts
     }
 
     /**
-     * Print the bootstrap ahead of the stylesheets so it sees a Smart Pix stylesheet that fails;
-     * WordPress then skips it in the regular head scripts.
+     * Print the Smart Pix watchdog before checkout resources. WordPress then skips it in the
+     * regular head scripts.
      */
     public function printSmartPixBootstrapBeforeStyles(): void
     {
@@ -478,7 +563,12 @@ class Scripts
     {
         // A combined cart/checkout is valid; order confirmation also matches is_checkout().
         return !is_view_order_page() && !is_order_received_page() &&
-            (is_checkout() || is_checkout_pay_page() || (bool) get_query_var('order-pay'));
+            (is_checkout() || $this->isOrderPayFormPage());
+    }
+
+    private function isOrderPayFormPage(): bool
+    {
+        return is_checkout_pay_page() || (bool) get_query_var('order-pay');
     }
 
     /**

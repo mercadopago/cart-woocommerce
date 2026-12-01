@@ -17,6 +17,10 @@ const FAIL_OPEN_REASON = {
 
 const FAIL_OPEN_METRIC = 'MP_CHECKOUT_AJAX_VALIDATION_FAIL_OPEN';
 
+// Single-use captcha tokens of the checkout form (reCAPTCHA, hCaptcha, Cloudflare Turnstile): the
+// same names the Super Token runtime's captcha spy matches with [name^="..."].
+const CAPTCHA_FIELD_PATTERN = /^(?:g-recaptcha-response|h-captcha-response|cf-turnstile-response)/;
+
 class MPEventHandler {
     REMOVE_LOAD_SPINNER_DELAY = 500;
     MAX_ORDER_PAY_RETRIES = 5;
@@ -44,6 +48,50 @@ class MPEventHandler {
         this.superTokenAuthorization = null;
         this.preparedSuperTokenContext = null;
         this.paymentSelectionGeneration = 0;
+        MPEventHandler.markCaptchaSerializeHandled();
+    }
+
+    /**
+     * The pre-validation runs woocommerce_checkout_process, where a captcha plugin consumes its
+     * single-use token. Older plugin versions rely on the CDN Super Token runtime's spy, which
+     * patches jQuery.fn.serialize for the whole page and strips the captcha from every checkout
+     * serialization unless mpEventHandler.mercado_pago_submit is set: once installed, the real
+     * submit of any other payment method (Checkout Pro, Pix, a third-party gateway) loses the token
+     * and the captcha rejects the order. This version strips the captcha from the pre-validation
+     * body itself (serializeCheckoutForValidation), so it marks jQuery's serialize as handled; the
+     * runtime then skips its spy (it installs only while that marker is unset) and every real
+     * submit keeps the token. The CDN keeps the spy for older plugin versions. Idempotent; runs when
+     * this file loads (before the Super Token loader) and again on construction.
+     */
+    static markCaptchaSerializeHandled() {
+        const serialize = window.jQuery?.fn?.serialize;
+        if (typeof serialize === 'function' && !serialize.__mpRecaptchaSpy) serialize.__mpRecaptchaSpy = true;
+    }
+
+    /** The checkout form for the pre-validation, without single-use captcha tokens (see above). */
+    serializeCheckoutForValidation() {
+        const fields = (this.getCheckoutForm()?.serializeArray?.() ?? []).filter(({ name }) => {
+            if (!CAPTCHA_FIELD_PATTERN.test(name)) return true;
+            this.reportCaptchaExcludedFromValidation(name);
+            return false;
+        });
+        // Same encoding as jQuery 3 .serialize() (jQuery.param over serializeArray()).
+        return fields
+            .map(({ name, value }) => `${encodeURIComponent(name)}=${encodeURIComponent(value ?? '')}`)
+            .join('&');
+    }
+
+    /**
+     * The metric the runtime's captcha spy sent ('disabled' + field name), so dashboards keep the
+     * series now that the spy is not installed. Field name only, never the token. The series no
+     * longer counts update_order_review serializations nor the 'enabled' pair.
+     */
+    reportCaptchaExcludedFromValidation(fieldName) {
+        try {
+            this.getSuperTokenDeps().superTokenMetrics?.captchaFieldToggledOnPreValidation?.('disabled', fieldName);
+        } catch (error) {
+            // Metrics never block the pre-validation.
+        }
     }
 
     setSuperTokenDependencies({ triggerHandler, authenticator, paymentMethods, metrics, errorHandler }) {
@@ -357,7 +405,7 @@ class MPEventHandler {
         event.preventDefault();
         this.showValidationLoader();
 
-        const body = this.getCheckoutForm()?.serialize() ?? '';
+        const body = this.serializeCheckoutForValidation();
         this._validationAbortController = new AbortController();
         const controller = this._validationAbortController;
         const timeoutId = setTimeout(() => controller.abort(), 8000);
@@ -507,6 +555,24 @@ class MPEventHandler {
         };
     }
 
+    setSuperTokenTelemetryField(form) {
+        try {
+            if (!form) return;
+            const variant = window.mpFastPaymentsGetTelemetryContext?.()?.ab_variant;
+            const name = 'mercadopago_custom[fast_payments_ab_variant]';
+            let field = form.querySelector(`input[name="${name}"]`);
+            if (!field) {
+                field = document.createElement('input');
+                field.type = 'hidden';
+                field.name = name;
+                form.appendChild(field);
+            }
+            field.value = variant === 'cho_pro_A' || variant === 'cho_pro_B' ? variant : 'not_available';
+        } catch (error) {
+            // An unavailable telemetry bridge must not block the payment attempt.
+        }
+    }
+
     isCurrentSuperTokenContext(context) {
         const current = this.captureSuperTokenContext();
         return !!context.form?.isConnected && current.form === context.form
@@ -562,6 +628,7 @@ class MPEventHandler {
         event.preventDefault();
         if (this.superTokenRequest && this.isCurrentSuperTokenRequest(this.superTokenRequest)) return;
         const request = this.captureSuperTokenContext();
+        this.setSuperTokenTelemetryField(request.form);
         this.superTokenRequest = request;
         this.resetPaymentReadiness();
         // A new authorization must produce its own proof; do not erase a complete retry shortcut.
@@ -989,7 +1056,9 @@ class MPEventHandler {
 
                     this.cardForm.removeBlockOverlay();
                     this.cardForm.removeLoadSpinner();
-                    this.cardForm.form.unmount();
+                    // The card form may never have been mounted (a Fast Payments payment started from
+                    // the Mercado Pago row on Order Pay), so `form` can still be null here.
+                    this.cardForm.form?.unmount?.();
                     this.cardForm.initCardForm();
                     this.resetPaymentReadiness();
 
@@ -1080,3 +1149,6 @@ class MPEventHandler {
         }, 100);
     }
 }
+
+// Before the Super Token loader injects the runtime (see markCaptchaSerializeHandled).
+MPEventHandler.markCaptchaSerializeHandled();

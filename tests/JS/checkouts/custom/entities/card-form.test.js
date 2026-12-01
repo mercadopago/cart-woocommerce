@@ -130,6 +130,104 @@ describe('MPCardForm', () => {
     document.body.innerHTML = '';
   });
 
+  describe('CHO Pro background loading telemetry', () => {
+    afterEach(() => {
+      delete window.melidataReady;
+      jest.clearAllTimers();
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    });
+
+    test('a suppressed pair stays suppressed when the buyer switches rows before Melidata becomes ready', async () => {
+      jest.useFakeTimers();
+      const LocalCardForm = loadFile(cardFormPath, 'MPCardForm', {
+        ...global, Date, setTimeout, clearTimeout, setInterval, clearInterval,
+      });
+      const spinner = Object.create(LocalCardForm.prototype);
+      const host = document.createElement('div');
+      host.className = 'payment_box payment_method_woo-mercado-pago-custom';
+      host.setAttribute('data-mp-fast-payments-presentation', 'pending');
+      const root = document.createElement('div');
+      root.id = 'mp-checkout-custom-root';
+      root.className = 'mp-checkout-container';
+      const loader = document.createElement('div');
+      loader.className = 'mp-checkout-custom-load';
+      host.append(root, loader);
+      document.body.replaceChildren(host);
+      let ready;
+      window.melidataReady = new Promise((resolve) => { ready = resolve; });
+      const dispatched = jest.spyOn(document, 'dispatchEvent');
+      spinner.createLoadSpinner();
+      spinner.removeLoadSpinner();
+      host.setAttribute('data-mp-fast-payments-presentation', 'super_token');
+      ready();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(dispatched.mock.calls.filter(([event]) => event.type.startsWith('mp_super_token_loading_'))).toHaveLength(0);
+
+      spinner.createLoadSpinner();
+      spinner.removeLoadSpinner();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(dispatched.mock.calls.filter(([event]) => event.type.startsWith('mp_super_token_loading_')).map(([event]) => event.type))
+        .toEqual(['mp_super_token_loading_start', 'mp_super_token_loading_end']);
+    });
+
+    test.each(['pending', 'super_token_cho_pro', 'cho_pro'])(
+      'keeps the Order Pay card loading pair when the previous presentation marker is %s',
+      async (presentation) => {
+        jest.useFakeTimers();
+        const LocalCardForm = loadFile(cardFormPath, 'MPCardForm', {
+          ...global, Date, setTimeout, clearTimeout, setInterval, clearInterval,
+        });
+        const spinner = Object.create(LocalCardForm.prototype);
+        document.body.innerHTML = `<form id="order_review">
+          <input type="radio" name="payment_method" value="woo-mercado-pago-custom" checked />
+          <div class="payment_box payment_method_woo-mercado-pago-custom" data-mp-fast-payments-presentation="${presentation}">
+            <div id="mp-checkout-custom-root" class="mp-checkout-container"></div>
+            <div class="mp-checkout-custom-load"></div>
+          </div>
+        </form>`;
+        let ready;
+        window.melidataReady = new Promise((resolve) => { ready = resolve; });
+        const dispatched = jest.spyOn(document, 'dispatchEvent');
+        spinner.createLoadSpinner();
+        document.querySelector('.payment_box').setAttribute('data-mp-fast-payments-presentation', 'super_token');
+        spinner.removeLoadSpinner();
+        ready();
+        for (let i = 0; i < 5; i += 1) await Promise.resolve();
+        expect(dispatched.mock.calls.filter(([event]) => event.type.startsWith('mp_super_token_loading_')).map(([event]) => event.type))
+          .toEqual(['mp_super_token_loading_start', 'mp_super_token_loading_end']);
+      },
+    );
+
+    test('retains a card-origin pair when the buyer switches away before Melidata is ready', async () => {
+      jest.useFakeTimers();
+      const LocalCardForm = loadFile(cardFormPath, 'MPCardForm', {
+        ...global, Date, setTimeout, clearTimeout, setInterval, clearInterval,
+      });
+      const spinner = Object.create(LocalCardForm.prototype);
+      document.body.innerHTML = `<form id="order_review">
+        <input type="radio" name="payment_method" value="woo-mercado-pago-custom" checked />
+        <input type="radio" name="payment_method" value="woo-mercado-pago-basic" />
+        <div class="payment_box payment_method_woo-mercado-pago-custom" data-mp-fast-payments-presentation="super_token">
+          <div id="mp-checkout-custom-root" class="mp-checkout-container"></div>
+          <div class="mp-checkout-custom-load"></div>
+        </div>
+      </form>`;
+      let ready;
+      window.melidataReady = new Promise((resolve) => { ready = resolve; });
+      const dispatched = jest.spyOn(document, 'dispatchEvent');
+      spinner.createLoadSpinner();
+      document.querySelector('input[value="woo-mercado-pago-basic"]').checked = true;
+      document.querySelector('.payment_box').setAttribute('data-mp-fast-payments-presentation', 'pending');
+      ready();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      spinner.removeLoadSpinner();
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+      expect(dispatched.mock.calls.filter(([event]) => event.type.startsWith('mp_super_token_loading_')).map(([event]) => event.type))
+        .toEqual(['mp_super_token_loading_start', 'mp_super_token_loading_end']);
+    });
+  });
+
   describe('sendMelidataTimeToLoadMetric()', () => {
     let metric;
     let previousMelidata;

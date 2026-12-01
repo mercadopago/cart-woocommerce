@@ -189,6 +189,7 @@ class Currency
      * Validate if account currency is equal to woocommerce currency
      *
      * @return bool
+     * @phpstan-impure Reads the filtered WooCommerce currency on every call.
      */
     public function validateConversion(): bool
     {

@@ -19,9 +19,10 @@ function runLoaderScript(options = {}) {
     disableFetch,
     location,
     fetchImplementation,
+    loaderPath = superTokenLoaderPath,
     windowProps = {},
   } = options;
-  const fileContent = fs.readFileSync(superTokenLoaderPath, 'utf8');
+  const fileContent = fs.readFileSync(loaderPath, 'utf8');
 
   const beaconSpy = sendBeacon || jest.fn();
   const fetchSpy = fetchImplementation || jest.fn();
@@ -55,7 +56,7 @@ function runLoaderScript(options = {}) {
     context.wc_mercadopago_supertoken_params = bundleParams;
   }
 
-  new vm.Script(fileContent, { filename: superTokenLoaderPath }).runInNewContext(context);
+  new vm.Script(fileContent, { filename: loaderPath }).runInNewContext(context);
 
   return { beaconSpy, fetchSpy };
 }
@@ -74,6 +75,118 @@ describe('super-token-loader', () => {
 
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  describe('Smart Pix uses the card asset loader', () => {
+    test.each([
+      [false, 'production', 'v1'],
+      [true, 'homologation', 'homol'],
+      [false, 'https://attacker.example', 'v1'],
+    ])('loads Pix independently with cards=%s in %s', (cards, environment, namespace) => {
+      const options = { bundleParams: { environment, load_super_token: cards ? 'enabled' : 'disabled', load_smart_pix: 'enabled' } };
+      const baseUrl = `https://http2.mlstatic.com/storage/${namespace}/mercadopago/woocommerce/scripts/smart-pix/v1`;
+      runLoaderScript(options);
+      const css = document.getElementById('wc_mercadopago_smart_pix-css');
+      const js = document.getElementById('wc_mercadopago_smart_pix-js');
+      expect(css.href).toBe(`${baseUrl}/smart-pix.bundle.min.css`);
+      expect(css.rel).toBe('stylesheet');
+      expect(css.media).toBe('all');
+      expect(css.crossOrigin).toBe('anonymous');
+      // No CSS event has fired: JavaScript is already inserted, exactly as for cards.
+      expect(js.src).toBe(`${baseUrl}/smart-pix.bundle.min.js`);
+      expect(js.defer).toBe(true);
+      expect(Boolean(document.getElementById(JS_ID))).toBe(cards);
+      expect(Boolean(document.getElementById(CSS_ID))).toBe(cards);
+      runLoaderScript(options);
+      expect(document.querySelectorAll('#wc_mercadopago_smart_pix-css')).toHaveLength(1);
+      expect(document.querySelectorAll('#wc_mercadopago_smart_pix-js')).toHaveLength(1);
+    });
+
+    test('preserves installed WordPress tags and requires explicit Pix enablement', () => {
+      runLoaderScript();
+      expect(document.getElementById('wc_mercadopago_smart_pix-js')).toBeNull();
+      const original = document.createElement('link');
+      original.id = 'wc_mercadopago_smart_pix-css';
+      original.href = 'https://http2.mlstatic.com/storage/v1/mercadopago/woocommerce/scripts/smart-pix/v1/smart-pix.bundle.min.css?ver=v1';
+      document.head.appendChild(original);
+      runLoaderScript({ bundleParams: { load_super_token: 'disabled', load_smart_pix: 'enabled' } });
+      expect(document.getElementById(original.id)).toBe(original);
+      expect(original.href).toContain('?ver=v1');
+    });
+
+    test.each(['css', 'js'])('reports %s load and error with the same per-resource payload', (kind) => {
+      const { beaconSpy } = runLoaderScript({
+        bundleParams: { load_super_token: 'disabled', load_smart_pix: 'enabled' },
+      });
+      const element = document.getElementById(`wc_mercadopago_smart_pix-${kind}`);
+      element.onerror();
+      expect(getMetricPayload(beaconSpy, `load_smart_pix_bundle_${kind}`).value).toBe('false');
+      element.onload();
+      expect(getMetricPayload(beaconSpy, `load_smart_pix_bundle_${kind}`, 1).value).toBe('true');
+      expect(document.getElementById(JS_ID)).toBeNull();
+    });
+  });
+
+  describe.each([
+    ['source', superTokenLoaderPath],
+    ['minified', resolveAlias('assets/js/checkouts/super-token-loader.min.js')],
+  ])('Smart Pix metric URLs (%s)', (_asset, loaderPath) => {
+    test.each([
+      ['standard Order Pay', '/checkout/order-pay/42/', '/checkout/order-pay/', '/checkout/order-pay/', false],
+      ['custom Order Pay with cards', '/loja/pagamento/pagar-pedido/42', '/loja/pagamento/pagar-pedido', '/loja/pagamento/pagar-pedido', true],
+      ['plain permalinks', '/index.php', '/index.php', '/index.php', false],
+      ['default endpoint without localized path', '/checkout/order-pay/42', undefined, '/checkout/order-pay/', false],
+      ['Classic', '/checkout/', undefined, '/checkout/', false],
+      ['Blocks', '/loja/checkout-blocos/', undefined, '/loja/checkout-blocos/', false],
+      ['invalid localized path', '/loja/pagamento/pagar-pedido/42/', '/loja/pagar-pedido/?value=fixture', '/', false],
+    ])('reports a minimized Pix URL in %s', (_page, pathname, metricPagePath, expectedPath, loadCards) => {
+      const origin = 'https://example.com';
+      const options = {
+        loaderPath,
+        location: new URL(`${origin}${pathname}?key=fixture#payment`),
+        bundleParams: {
+          load_super_token: loadCards ? 'enabled' : 'disabled',
+          load_smart_pix: 'enabled',
+          smart_pix_metric_page_path: metricPagePath,
+        },
+      };
+      const expectedUrl = origin + expectedPath;
+      const localizedParams = { ...options.bundleParams };
+      const { beaconSpy } = runLoaderScript({ ...options, bundleParams: localizedParams });
+      // An asynchronous asset callback still uses the server-selected path from startup.
+      if (loadCards) delete localizedParams.smart_pix_metric_page_path;
+
+      for (const kind of ['css', 'js']) {
+        const element = document.getElementById(`wc_mercadopago_smart_pix-${kind}`);
+        element.onload();
+        element.onerror();
+        const metricName = `load_smart_pix_bundle_${kind}`;
+        expect(getMetricPayload(beaconSpy, metricName)).toMatchObject({
+          value: 'true', platform: { url: expectedUrl },
+        });
+        expect(getMetricPayload(beaconSpy, metricName, 1)).toMatchObject({
+          value: 'false', platform: { url: expectedUrl },
+        });
+      }
+
+      if (loadCards) {
+        document.getElementById(CSS_ID).onload();
+        document.getElementById(JS_ID).onerror();
+        expect(getMetricPayload(beaconSpy, 'load_super_token_bundle_css').platform.url).toBe(origin + pathname);
+        expect(getMetricPayload(beaconSpy, 'load_super_token_bundle_js').platform.url).toBe(origin + pathname);
+      }
+
+      document.head.replaceChildren();
+      const appendChild = document.head.appendChild.bind(document.head);
+      jest.spyOn(document.head, 'appendChild').mockImplementation((element) => {
+        if (element.id === 'wc_mercadopago_smart_pix-js') throw new Error('DOM insertion failed');
+        return appendChild(element);
+      });
+      const { beaconSpy: failedInsertion } = runLoaderScript(options);
+      expect(getMetricPayload(failedInsertion, 'load_smart_pix_bundle')).toMatchObject({
+        value: 'false', platform: { url: expectedUrl },
+      });
+    });
   });
 
   describe('asset injection', () => {
@@ -119,6 +232,20 @@ describe('super-token-loader', () => {
     expect(document.getElementById(JS_ID).src).toBe(`${BUNDLE_BASE_URL}/super-token.bundle.min.js`);
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(document.cookie).not.toContain('mp_st_variant=');
+    document.cookie = 'mp_st_variant=;max-age=0;path=/';
+  });
+
+  test.each(['cho_pro_A', 'cho_pro_B'])('keeps the %s arm of the Checkout Pro Fast Payments test', (cookie) => {
+    document.cookie = `mp_st_variant=${cookie};path=/`;
+    runLoaderScript();
+    expect(document.cookie).toContain(`mp_st_variant=${cookie}`);
+    document.cookie = 'mp_st_variant=;max-age=0;path=/';
+  });
+
+  test.each(['v2.10', 'xv2', 'fetch_failed_x'])('keeps a value that only looks like an old arm (%s)', (cookie) => {
+    document.cookie = `mp_st_variant=${cookie};path=/`;
+    runLoaderScript();
+    expect(document.cookie).toContain(`mp_st_variant=${cookie}`);
     document.cookie = 'mp_st_variant=;max-age=0;path=/';
   });
 

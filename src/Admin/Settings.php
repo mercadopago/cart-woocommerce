@@ -332,10 +332,10 @@ class Settings
         $categories = Categories::getCategories();
         $intervals  = $this->intervals->getIntervals();
         $pluginLogs = $this->downloader->pluginLogs;
-        $phpVersion = phpversion() ?? "";
+        $phpVersion = phpversion();
         $wpVersion  = $GLOBALS['wp_version'] ?? "";
         $wcVersion  = $GLOBALS['woocommerce']->version ?? "";
-        $pluginVersion = MP_VERSION ??  "";
+        $pluginVersion = MP_VERSION;
 
         $credentialsState = $this->credentialsStates->getCredentialsTemplate($this->getMercadoPagoCredentialsStatus());
 

@@ -5,6 +5,9 @@ namespace MercadoPago\Woocommerce\Gateways;
 use Exception;
 use MercadoPago\Woocommerce\Helpers\Country;
 use MercadoPago\Woocommerce\Helpers\CreditsPresentation;
+use MercadoPago\Woocommerce\Helpers\Form;
+use MercadoPago\Woocommerce\Hooks\Scripts;
+use MercadoPago\Woocommerce\SmartPix\Adapters\Telemetry\SmartPixEnvironment;
 use MercadoPago\Woocommerce\Transactions\BasicTransaction;
 
 if (!defined('ABSPATH')) {
@@ -27,6 +30,18 @@ class BasicGateway extends AbstractGateway
      * @const
      */
     public const LOG_SOURCE = 'MercadoPago_BasicGateway';
+
+    /**
+     * Value of `mercadopago_custom[fast_payments_origin]`, posted only for a saved-method payment
+     * chosen in this row (see getFastPaymentsSubmissionGateway()).
+     */
+    public const FAST_PAYMENTS_ORIGIN = 'cho_pro';
+
+    /**
+     * Order meta that tells a Fast Payments order paid from this row from one paid in the card row:
+     * both end up under the Custom gateway with `checkout_type=super_token`.
+     */
+    public const FAST_PAYMENTS_ORIGIN_META = '_mp_fast_payments_origin';
 
     /**
      * BasicGateway constructor
@@ -183,6 +198,184 @@ class BasicGateway extends AbstractGateway
             'wc_mercadopago_sdk',
             $this->mercadopago->helpers->url->getMercadoPagoSdkUrl()
         );
+
+        $this->registerFastPaymentsScripts();
+    }
+
+    /**
+     * Fast Payments inside the Checkout Pro row: script for Classic and Order Pay, stylesheet for
+     * those and the Blocks checkout (basic.block.js bundles its own controller).
+     *
+     * There is no plugin flag: the A/B bundle of the scripts repository decides whether an eligible
+     * buyer sees the list, and without it the row stays as today. The bundle comes from the same CDN
+     * environment as the Super Token bundle (CustomGateway::registerSuperTokenBundleScripts). The
+     * script stays inert unless payment_fields() rendered the decision loader, so the Blocks checkout
+     * and every context rejected by isFastPaymentsEnabled() keep the regular Checkout Pro row.
+     */
+    private function registerFastPaymentsScripts(): void
+    {
+        $url = $this->mercadopago->helpers->url;
+
+        $this->mercadopago->hooks->scripts->registerCheckoutStyle(
+            'wc_mercadopago_checkout_pro_fast_payments',
+            $url->getCssAsset('checkouts/basic/mp-checkout-pro-fast-payments')
+        );
+
+        $this->mercadopago->hooks->scripts->registerCheckoutScript(
+            'wc_mercadopago_checkout_pro_fast_payments',
+            $url->getJsAsset('checkouts/basic/mp-checkout-pro-fast-payments'),
+            $this->getFastPaymentsOptionParams(),
+            ['jquery']
+        );
+
+        $this->mercadopago->hooks->scripts->registerCheckoutProFastPaymentsAbAssets(
+            SmartPixEnvironment::resolve($this->mercadopago->storeConfig) === SmartPixEnvironment::HOMOLOGATION
+                ? Scripts::SMART_PIX_ENV_HOMOLOGATION : Scripts::SMART_PIX_ENV_PRODUCTION
+        );
+    }
+
+    /**
+     * Copy and icon of the "Other payment methods" option, shared by the Classic script and the block.
+     */
+    private function getFastPaymentsOptionParams(): array
+    {
+        return [
+            'other_title'           => $this->storeTranslations['fast_payments_other_title'],
+            'other_description'     => $this->storeTranslations['fast_payments_other_description'],
+            'mp_icon'               => $this->mercadopago->helpers->url->getImageAsset('icons/icon-other-payment-methods.svg'),
+            'default_error_message' => $this->mercadopago->storeTranslations->customCheckout['default_error_message'],
+        ];
+    }
+
+    /**
+     * Whether Fast Payments may be offered inside the Checkout Pro row (Classic and Order Pay render,
+     * Blocks params) and processed from it (process_payment()).
+     *
+     * The Super Token runtime and the saved-method payment belong to the Custom gateway, so it must
+     * be available and not in a subscription context (where Super Token is dequeued; on Order Pay the
+     * decision follows the order being paid). Discount and commission may differ between the two
+     * gateways: the saved-method payment is posted with this gateway chosen, so the order and the
+     * authorized amount both carry this gateway's discount/commission before the delegation.
+     */
+    public function isFastPaymentsEnabled(): bool
+    {
+        $customGateway = $this->getCustomGateway();
+
+        return $customGateway && $customGateway->is_available() && $customGateway->isSuperTokenAvailable();
+    }
+
+    /**
+     * Fast Payments chosen in the Mercado Pago row are processed exactly like Fast Payments from the
+     * card row: by the Custom gateway (Super Token payment, the order recorded under that gateway).
+     * Every checkout (Classic, Order Pay and Blocks) submits with this gateway active, so the order
+     * keeps this row's discount/commission and the delegation happens here.
+     *
+     * The Custom gateway would describe the order with its own discount/commission (the title
+     * through the woocommerce_gateway_title filter, and the "Mercado Pago: discount/commission"
+     * metadata); the order carries this row's fees, so both use this gateway's. The metadata is
+     * written by the Custom gateway itself (describeFeesWith): on Order Pay it answers with die(),
+     * so nothing would run after it.
+     *
+     * @param int $order_id
+     */
+    public function process_payment($order_id): array
+    {
+        $customGateway = $this->getFastPaymentsSubmissionGateway();
+        if (!$customGateway) {
+            return parent::process_payment($order_id);
+        }
+
+        $this->mercadopago->logs->file->info(
+            "Fast Payments in the Checkout Pro row: order $order_id processed by the Custom gateway.",
+            self::LOG_SOURCE
+        );
+
+        $order = wc_get_order($order_id);
+        if ($order) {
+            $order->set_payment_method($customGateway->id);
+            $order->set_payment_method_title($customGateway->title . $this->getFeeTitle());
+            // Written once: a retry of the same order keeps the first origin.
+            if (!$order->get_meta(self::FAST_PAYMENTS_ORIGIN_META, true)) {
+                $order->update_meta_data(self::FAST_PAYMENTS_ORIGIN_META, self::FAST_PAYMENTS_ORIGIN);
+            }
+            $order->save();
+        }
+
+        $customGateway->describeFeesWith($this);
+
+        return $customGateway->process_payment($order_id);
+    }
+
+    /**
+     * The Custom gateway when this submit is a saved-method payment chosen in this row and Fast
+     * Payments may run here; null for every regular Checkout Pro submit.
+     *
+     * The runtime sets `checkout_type=super_token` whenever it renders the list, so the type alone
+     * cannot tell a saved method from "Other payment methods": the row script also posts
+     * `fast_payments_origin`, and only for a saved-method payment.
+     */
+    protected function getFastPaymentsSubmissionGateway(): ?CustomGateway
+    {
+        // Classic and Order Pay post the hosted Custom fields as `mercadopago_custom[...]`; Blocks
+        // flattens the payment data keys (e.g. `mercadopago_customcheckout_type`).
+        $postData = (array) Form::sanitizedPostData();
+        $checkout = is_array($postData['mercadopago_custom'] ?? null)
+            ? $postData['mercadopago_custom']
+            : $this->processBlocksCheckoutData('mercadopago_custom', $postData);
+
+        if (
+            ($checkout['checkout_type'] ?? '') !== 'super_token'
+            || ($checkout['fast_payments_origin'] ?? '') !== self::FAST_PAYMENTS_ORIGIN
+            || !$this->isFastPaymentsEnabled()
+        ) {
+            return null;
+        }
+
+        return $this->getCustomGateway();
+    }
+
+    /**
+     * Blocks params for Fast Payments in the Mercado Pago row; `enabled` false keeps the block as today.
+     */
+    public function getFastPaymentsBlockParams(): array
+    {
+        if (!$this->isFastPaymentsEnabled()) {
+            return ['enabled' => false];
+        }
+
+        // The saved-method payment is charged by the Custom gateway, so the list shows its amount and
+        // currency ratio (as the card block does), even if currency conversion differs per gateway.
+        $customGateway     = $this->getCustomGateway();
+        $amountAndCurrency = $customGateway ? $customGateway->getAmountAndCurrency() : $this->getAmountAndCurrency();
+
+        return array_merge($this->getFastPaymentsOptionParams(), [
+            'enabled'          => true,
+            'host'             => $this->mercadopago->hooks->template->getWoocommerceTemplateHtml(
+                'public/checkouts/fast-payments-host.php',
+                [
+                    'amount'         => $amountAndCurrency['amount'] ?? '',
+                    'currency_ratio' => $amountAndCurrency['currencyRatio'] ?? 1,
+                ]
+            ),
+            'currency_ratio'   => $amountAndCurrency['currencyRatio'] ?? 1,
+            'loading_text'     => $this->storeTranslations['fast_payments_loading_text'],
+        ]);
+    }
+
+    /**
+     * @return CustomGateway|null
+     */
+    protected function getCustomGateway(): ?CustomGateway
+    {
+        $woocommerce = function_exists('WC') ? WC() : null;
+        $gateways    = $woocommerce ? $woocommerce->payment_gateways() : null;
+        if (!$gateways) {
+            return null;
+        }
+
+        $gateway = $gateways->payment_gateways()[CustomGateway::ID] ?? null;
+
+        return $gateway instanceof CustomGateway ? $gateway : null;
     }
 
     /**
@@ -192,9 +385,12 @@ class BasicGateway extends AbstractGateway
      */
     public function payment_fields(): void
     {
+        // Classic only: BasicBlock renders the same template through getPaymentFieldsParams().
         $this->mercadopago->hooks->template->getWoocommerceTemplate(
             'public/checkouts/basic-checkout.php',
-            $this->getPaymentFieldsParams()
+            array_merge($this->getPaymentFieldsParams(), [
+                'fast_payments' => $this->isFastPaymentsEnabled(),
+            ])
         );
     }
 

@@ -111,6 +111,14 @@ class StoreTranslationsTest extends TestCase
         );
     }
 
+    public function testFastPaymentsOtherOptionExplainsTheCheckoutProContinuation(): void
+    {
+        $this->assertSame(
+            "checkout pro fast payments|We'll take you to Mercado Pago to pay.",
+            $this->buildStoreTranslations()->basicCheckout['fast_payments_other_description']
+        );
+    }
+
     public function testEnglishSecondCreditsBannerChangesWithoutChangingOtherOptions(): void
     {
         $copy = $this->buildStoreTranslations()->creditsCheckout;

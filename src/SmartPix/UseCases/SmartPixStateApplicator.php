@@ -43,6 +43,9 @@ final class SmartPixStateApplicator
     /** @var callable(WC_Order, string): void|null */
     private $recordNotes;
 
+    /** @var callable(int): void|null Observes a validated approved attempt, applied now or already applied. */
+    private $recordApproval;
+
     private SmartPixRefundReconciler $refunds;
 
     /** @var list<string> */
@@ -59,7 +62,8 @@ final class SmartPixStateApplicator
         ?SmartPixTelemetry $telemetry = null,
         ?SmartPixNativeEffects $nativeEffects = null,
         ?callable $recordNotes = null,
-        ?SmartPixRefundReconciler $refunds = null
+        ?SmartPixRefundReconciler $refunds = null,
+        ?callable $recordApproval = null
     ) {
         $this->metadata = $metadata;
         $this->reducer = $reducer;
@@ -68,6 +72,7 @@ final class SmartPixStateApplicator
         $this->telemetry = $telemetry ?? new SmartPixTelemetry();
         $this->nativeEffects = $nativeEffects ?? new SmartPixNativeEffects();
         $this->recordNotes = $recordNotes;
+        $this->recordApproval = $recordApproval;
         $this->refunds = $refunds ?? new SmartPixRefundReconciler($metadata, $seller);
     }
 
@@ -116,7 +121,35 @@ final class SmartPixStateApplicator
                 ) {
                     $this->telemetry->terminalResult($orderId, $source, $response['observed'] ?? []);
                 }
+                $this->observeApproval($orderId, $result, $response);
             }
+        }
+    }
+
+    /**
+     * Same validated terminal condition as terminalResult, for an approved attempt only. `no_change` counts too:
+     * when the merchant already marked the order as paid, the approval is `approval_already_applied` and never
+     * reaches the notes callback. Observation only: no order effect, and a failure never changes the result.
+     *
+     * @param array{outcome: string, reason: string, status: string|null} $result
+     * @param array<string, mixed> $response
+     */
+    private function observeApproval(int $orderId, array $result, array $response): void
+    {
+        if (
+            $this->recordApproval === null
+            || !in_array($result['outcome'], ['applied', 'no_change'], true)
+            || ($response['payments'][0]['state'] ?? null) !== 'approved'
+            || isset($response['refund_context'])
+            || ($response['observed']['order_status_detail'] ?? null) === 'partially_refunded'
+        ) {
+            return;
+        }
+
+        try {
+            ($this->recordApproval)($orderId);
+        } catch (Throwable $exception) {
+            // Telemetry of another feature must not change the Smart Pix result.
         }
     }
 

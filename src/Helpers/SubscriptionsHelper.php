@@ -142,7 +142,7 @@ class SubscriptionsHelper
     /**
      * Reads a meta value from a WC_Subscription (or WC_Order acting as one).
      *
-     * @param \WC_Subscription|\WC_Order $subscription
+     * @param mixed $subscription WC_Subscription or WC_Order; invalid callers use the fallback.
      * @param mixed                      $default
      * @return mixed
      */
@@ -167,7 +167,7 @@ class SubscriptionsHelper
      * Silently no-ops if the argument is not a WC object (defensive guard
      * against tests / unexpected call sites without WooCommerce loaded).
      *
-     * @param \WC_Subscription|\WC_Order $subscription
+     * @param mixed $subscription WC_Subscription or WC_Order; invalid callers are ignored.
      * @param mixed                      $value
      */
     public function setSubscriptionMeta($subscription, string $key, $value): void

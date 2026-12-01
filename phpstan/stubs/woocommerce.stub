@@ -1,0 +1,34 @@
+<?php
+
+// Referenced types are also declared for PHPStan's isolated stub validation.
+class WC_Order {}
+class WC_Customer {}
+
+abstract class WC_Data
+{
+    /**
+     * WooCommerce stores the value without coercing scalar metadata to strings.
+     *
+     * @param string $key
+     * @param mixed $value
+     * @param int $meta_id
+     * @return void
+     */
+    public function update_meta_data($key, $value, $meta_id = 0) {}
+}
+
+abstract class WC_Session
+{
+    /**
+     * @param string $key
+     * @param mixed $default_value
+     * @return mixed
+     */
+    public function get($key, $default_value = null) {}
+}
+
+class WooCommerce
+{
+    /** @var WC_Customer|null */
+    public $customer;
+}

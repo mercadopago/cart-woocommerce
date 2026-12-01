@@ -85,6 +85,9 @@ class MercadoPagoMock
         $mock->hooks->checkout = Mockery::mock(Checkout::class);
         $mock->hooks->endpoints = Mockery::mock(Endpoints::class);
         $mock->hooks->gateway = Mockery::mock(Gateway::class);
+        // Direct validator calls outside the known UI save chains retain legacy reporting.
+        $mock->hooks->gateway->shouldReceive('shouldDeferPaymentMethodsUpdate')
+            ->byDefault()->andReturn(false);
         $mock->hooks->options = Mockery::mock(Options::class);
         $mock->hooks->order = Mockery::mock(Order::class);
         $mock->hooks->orderMeta = Mockery::mock(OrderMeta::class);

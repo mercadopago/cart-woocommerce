@@ -62,7 +62,7 @@ class Form
     }
 
     /**
-     * @param object|array|string $data
+     * @param mixed $data
      *
      * @return object|array|string
      */

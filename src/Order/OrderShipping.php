@@ -17,7 +17,7 @@ class OrderShipping
      */
     public function getFirstName(WC_Order $order): string
     {
-        return $order->get_shipping_first_name() ?? '';
+        return (string) $order->get_shipping_first_name();
     }
 
     /**
@@ -27,7 +27,7 @@ class OrderShipping
      */
     public function getLastName(WC_Order $order): string
     {
-        return $order->get_shipping_last_name() ?? '';
+        return (string) $order->get_shipping_last_name();
     }
 
     /**
@@ -37,7 +37,7 @@ class OrderShipping
      */
     public function getPhone(WC_Order $order): string
     {
-        return $order->get_shipping_phone() ?? '';
+        return (string) $order->get_shipping_phone();
     }
 
     /**
@@ -47,7 +47,7 @@ class OrderShipping
      */
     public function getZipcode(WC_Order $order): string
     {
-        return $order->get_shipping_postcode() ?? '';
+        return (string) $order->get_shipping_postcode();
     }
 
     /**
@@ -57,7 +57,7 @@ class OrderShipping
      */
     public function getAddress1(WC_Order $order): string
     {
-        return $order->get_shipping_address_1() ?? '';
+        return (string) $order->get_shipping_address_1();
     }
 
     /**
@@ -67,7 +67,7 @@ class OrderShipping
      */
     public function getAddress2(WC_Order $order): string
     {
-        return $order->get_shipping_address_2() ?? '';
+        return (string) $order->get_shipping_address_2();
     }
 
     /**
@@ -77,7 +77,7 @@ class OrderShipping
      */
     public function getCity(WC_Order $order): string
     {
-        return $order->get_shipping_city() ?? '';
+        return (string) $order->get_shipping_city();
     }
 
     /**
@@ -87,7 +87,7 @@ class OrderShipping
      */
     public function getState(WC_Order $order): string
     {
-        return $order->get_shipping_state() ?? '';
+        return (string) $order->get_shipping_state();
     }
 
     /**
@@ -97,7 +97,7 @@ class OrderShipping
      */
     public function getCountry(WC_Order $order): string
     {
-        return $order->get_shipping_country() ?? '';
+        return (string) $order->get_shipping_country();
     }
 
     /**

@@ -7,7 +7,7 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 "Last-Translator: Mercado Pago Developers <woocommerce.dev@mercadopago.com>\n"
-"POT-Creation-Date: 2026-11-05 21:17+0000\n"
+"POT-Creation-Date: 2026-11-18 19:14+0000\n"
 "Project-Id-Version: undefined\n"
 "X-Poedit-Basepath: ..\n"
 "X-Poedit-KeywordsList: __;_e;_ex:1,2c;_n:1,2;_n_noop:1,2;_nx:1,2,4c;_nx_noop:1,2,3c;_x:1,2c;esc_attr__;esc_attr_e;esc_attr_x:1,2c;esc_html__;esc_html_e;esc_html_x:1,2c\n"
@@ -16,146 +16,146 @@ msgstr ""
 "X-Poedit-SourceCharset: UTF-8\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: ../../src/WoocommerceMercadoPago.php:588, ../../src/Translations/AdminTranslations.php:219
+#: ../../src/WoocommerceMercadoPago.php:593, ../../src/Translations/AdminTranslations.php:219
 msgid "Activate WooCommerce"
 msgstr ""
 
-#: ../../src/WoocommerceMercadoPago.php:589, ../../src/Translations/AdminTranslations.php:220
+#: ../../src/WoocommerceMercadoPago.php:594, ../../src/Translations/AdminTranslations.php:220
 msgid "Install WooCommerce"
 msgstr ""
 
-#: ../../src/WoocommerceMercadoPago.php:590, ../../src/Translations/AdminTranslations.php:221
+#: ../../src/WoocommerceMercadoPago.php:595, ../../src/Translations/AdminTranslations.php:221
 msgid "See WooCommerce"
 msgstr ""
 
-#: ../../src/WoocommerceMercadoPago.php:592, ../../src/Translations/AdminTranslations.php:211
+#: ../../src/WoocommerceMercadoPago.php:597, ../../src/Translations/AdminTranslations.php:211
 msgid "The Mercado Pago module needs an active version of %s in order to work!"
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:451
+#: ../../src/Gateways/CustomGateway.php:462
 msgid "Could not load the subscription to change the payment method."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:466
+#: ../../src/Gateways/CustomGateway.php:477
 msgid "Subscription is not linked to Mercado Pago yet."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:474
+#: ../../src/Gateways/CustomGateway.php:485
 msgid "Please enter the new card data to continue."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:485
+#: ../../src/Gateways/CustomGateway.php:496
 msgid "Recurring Payments credential is missing. Contact the store administrator."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:511
+#: ../../src/Gateways/CustomGateway.php:522
 msgid "We could not process the card change. Please try again in a few minutes."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:524
+#: ../../src/Gateways/CustomGateway.php:535
 msgid "We could not add the new card. Please try a different card."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:534, ../../src/Gateways/CustomGateway.php:587
+#: ../../src/Gateways/CustomGateway.php:545, ../../src/Gateways/CustomGateway.php:598
 msgid "Payment method updated successfully."
 msgstr ""
 
 #. translators: %s = subscription id
-#: ../../src/Gateways/CustomGateway.php:667
+#: ../../src/Gateways/CustomGateway.php:678
 msgid "Mercado Pago: critical inconsistency removing the old card on subscription %s. Please check WC > Status > Logs (channel: mercadopago-subscriptions)."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1225
+#: ../../src/Gateways/CustomGateway.php:1236
 msgid "Subscription"
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1359
+#: ../../src/Gateways/CustomGateway.php:1370
 msgid "Please fill in at least one Pre-approval Access Token to activate Recurring Payments."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1377
+#: ../../src/Gateways/CustomGateway.php:1388
 msgid "Sandbox"
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1378
+#: ../../src/Gateways/CustomGateway.php:1389
 msgid "Production"
 msgstr ""
 
 #. translators: %s: environment name (Production or Sandbox)
-#: ../../src/Gateways/CustomGateway.php:1384
+#: ../../src/Gateways/CustomGateway.php:1395
 msgid "Please fill in the %s Pre-approval Access Token to activate Recurring Payments in this environment."
 msgstr ""
 
 #. translators: %s: environment name (Production or Sandbox)
-#: ../../src/Gateways/CustomGateway.php:1392
+#: ../../src/Gateways/CustomGateway.php:1403
 msgid "Please fill in the %s Pre-approval Public Key to activate Recurring Payments in this environment."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1413
+#: ../../src/Gateways/CustomGateway.php:1424
 msgid "Recurring credential"
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1420
+#: ../../src/Gateways/CustomGateway.php:1431
 msgid "Test credential"
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1481
+#: ../../src/Gateways/CustomGateway.php:1492
 msgid "Error validating recurring payments credential."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1476
+#: ../../src/Gateways/CustomGateway.php:1487
 msgid "Pre-approval credentials validated successfully"
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1477
+#: ../../src/Gateways/CustomGateway.php:1488
 msgid "Application"
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1497
+#: ../../src/Gateways/CustomGateway.php:1508
 msgid "Invalid Token format."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1498
+#: ../../src/Gateways/CustomGateway.php:1509
 msgid "Invalid or expired Token."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1499
+#: ../../src/Gateways/CustomGateway.php:1510
 msgid "This Access Token does not belong to the expected application. Contact your Mercado Pago commercial consultant."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1500
+#: ../../src/Gateways/CustomGateway.php:1511
 msgid "Credential application not found. Please check if the token is valid."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1501
+#: ../../src/Gateways/CustomGateway.php:1512
 msgid "Could not validate the credential at this time. Please try again."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1502
+#: ../../src/Gateways/CustomGateway.php:1513
 msgid "Could not verify application scopes. Please contact your Mercado Pago commercial consultant."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1503
+#: ../../src/Gateways/CustomGateway.php:1514
 msgid "This credential does not have the required Pre-approval scope. Please request activation from your Mercado Pago commercial consultant."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1504
+#: ../../src/Gateways/CustomGateway.php:1515
 msgid "This application is inactive in Mercado Pago. Contact your Mercado Pago commercial consultant."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1505
+#: ../../src/Gateways/CustomGateway.php:1516
 msgid "This application is blocked in Mercado Pago. Contact your Mercado Pago commercial consultant."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1506
+#: ../../src/Gateways/CustomGateway.php:1517
 msgid "This application is disabled in Mercado Pago. Contact your Mercado Pago commercial consultant."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1507
+#: ../../src/Gateways/CustomGateway.php:1518
 msgid "Unexpected response when validating the credential."
 msgstr ""
 
-#: ../../src/Gateways/CustomGateway.php:1510
+#: ../../src/Gateways/CustomGateway.php:1521
 msgid "An error occurred while validating the credential."
 msgstr ""
 
@@ -201,7 +201,7 @@ msgstr ""
 msgid "Subscription renewal"
 msgstr ""
 
-#: ../../src/Order/OrderStatus.php:176
+#: ../../src/Order/OrderStatus.php:347
 msgid "Pix via Open Finance: awaiting payment confirmation. Follow the payment status on the order page."
 msgstr ""
 
@@ -273,7 +273,7 @@ msgstr ""
 msgid "Plugin manual"
 msgstr ""
 
-#: ../../src/Translations/AdminTranslations.php:259, ../../src/Translations/StoreTranslations.php:203, ../../src/Translations/StoreTranslations.php:364
+#: ../../src/Translations/AdminTranslations.php:259, ../../src/Translations/StoreTranslations.php:203, ../../src/Translations/StoreTranslations.php:368
 msgid "Cancel order"
 msgstr ""
 
@@ -1042,7 +1042,7 @@ msgctxt "credits seller alternative name"
 msgid "Buy now, pay later"
 msgstr ""
 
-#: ../../src/Translations/AdminTranslations.php:666, ../../src/Translations/StoreTranslations.php:287
+#: ../../src/Translations/AdminTranslations.php:666, ../../src/Translations/StoreTranslations.php:291
 msgctxt "credits banner"
 msgid "Up to 12 installments"
 msgstr ""
@@ -1067,7 +1067,7 @@ msgctxt "credits seller banner"
 msgid "With {credits_alternative_name},"
 msgstr ""
 
-#: ../../src/Translations/AdminTranslations.php:679, ../../src/Translations/StoreTranslations.php:300
+#: ../../src/Translations/AdminTranslations.php:679, ../../src/Translations/StoreTranslations.php:304
 msgctxt "credits banner"
 msgid "get it now and pay month by month"
 msgstr ""
@@ -1076,7 +1076,7 @@ msgstr ""
 msgid " Learn more"
 msgstr ""
 
-#: ../../src/Translations/AdminTranslations.php:685, ../../src/Translations/StoreTranslations.php:305
+#: ../../src/Translations/AdminTranslations.php:685, ../../src/Translations/StoreTranslations.php:309
 msgctxt "credits banner"
 msgid "Pay in up to 12 installments"
 msgstr ""
@@ -1824,7 +1824,7 @@ msgstr ""
 msgid "Something went wrong. Please paste your key again."
 msgstr ""
 
-#: ../../src/Translations/AdminTranslations.php:1277, ../../src/Translations/StoreTranslations.php:330, ../../src/Translations/StoreTranslations.php:334, ../../src/Translations/StoreTranslations.php:336, ../../src/Translations/StoreTranslations.php:338, ../../src/Translations/StoreTranslations.php:350, ../../src/Translations/StoreTranslations.php:355, ../../src/Translations/StoreTranslations.php:358, ../../src/Translations/StoreTranslations.php:545, ../../src/Translations/StoreTranslations.php:547
+#: ../../src/Translations/AdminTranslations.php:1277, ../../src/Translations/StoreTranslations.php:334, ../../src/Translations/StoreTranslations.php:338, ../../src/Translations/StoreTranslations.php:340, ../../src/Translations/StoreTranslations.php:342, ../../src/Translations/StoreTranslations.php:354, ../../src/Translations/StoreTranslations.php:359, ../../src/Translations/StoreTranslations.php:362, ../../src/Translations/StoreTranslations.php:549, ../../src/Translations/StoreTranslations.php:551
 msgid "Fill out this field."
 msgstr ""
 
@@ -2316,15 +2316,15 @@ msgstr ""
 msgid "Mercado Pago Commission"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:185, ../../src/Translations/StoreTranslations.php:239, ../../src/Translations/StoreTranslations.php:365, ../../src/Translations/StoreTranslations.php:501, ../../src/Translations/StoreTranslations.php:602, ../../src/Translations/StoreTranslations.php:660
+#: ../../src/Translations/StoreTranslations.php:185, ../../src/Translations/StoreTranslations.php:243, ../../src/Translations/StoreTranslations.php:369, ../../src/Translations/StoreTranslations.php:505, ../../src/Translations/StoreTranslations.php:606, ../../src/Translations/StoreTranslations.php:664
 msgid "There was an error. Please try again in a few minutes."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:186, ../../src/Translations/StoreTranslations.php:229, ../../src/Translations/StoreTranslations.php:482, ../../src/Translations/StoreTranslations.php:535, ../../src/Translations/StoreTranslations.php:594, ../../src/Translations/StoreTranslations.php:658
+#: ../../src/Translations/StoreTranslations.php:186, ../../src/Translations/StoreTranslations.php:233, ../../src/Translations/StoreTranslations.php:486, ../../src/Translations/StoreTranslations.php:539, ../../src/Translations/StoreTranslations.php:598, ../../src/Translations/StoreTranslations.php:662
 msgid "By continuing, you agree to our"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:187, ../../src/Translations/StoreTranslations.php:230, ../../src/Translations/StoreTranslations.php:483, ../../src/Translations/StoreTranslations.php:537, ../../src/Translations/StoreTranslations.php:595, ../../src/Translations/StoreTranslations.php:659
+#: ../../src/Translations/StoreTranslations.php:187, ../../src/Translations/StoreTranslations.php:234, ../../src/Translations/StoreTranslations.php:487, ../../src/Translations/StoreTranslations.php:541, ../../src/Translations/StoreTranslations.php:599, ../../src/Translations/StoreTranslations.php:663
 msgid "Terms and conditions"
 msgstr ""
 
@@ -2332,15 +2332,15 @@ msgstr ""
 msgid "Checkout Pro in Test Mode"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:200, ../../src/Translations/StoreTranslations.php:223, ../../src/Translations/StoreTranslations.php:326
+#: ../../src/Translations/StoreTranslations.php:200, ../../src/Translations/StoreTranslations.php:227, ../../src/Translations/StoreTranslations.php:330
 msgid "Use Mercado Pago's payment methods without real charges. "
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:201, ../../src/Translations/StoreTranslations.php:224, ../../src/Translations/StoreTranslations.php:327, ../../src/Translations/StoreTranslations.php:533, ../../src/Translations/StoreTranslations.php:586, ../../src/Translations/StoreTranslations.php:646
+#: ../../src/Translations/StoreTranslations.php:201, ../../src/Translations/StoreTranslations.php:228, ../../src/Translations/StoreTranslations.php:331, ../../src/Translations/StoreTranslations.php:537, ../../src/Translations/StoreTranslations.php:590, ../../src/Translations/StoreTranslations.php:650
 msgid "See the rules for the test mode."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:202, ../../src/Translations/StoreTranslations.php:363
+#: ../../src/Translations/StoreTranslations.php:202, ../../src/Translations/StoreTranslations.php:367
 msgid "Pay with Mercado Pago"
 msgstr ""
 
@@ -2373,1459 +2373,1474 @@ msgstr ""
 msgid "Account money"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:222
-msgid "No card installments in Test Mode"
+#: ../../src/Translations/StoreTranslations.php:212
+msgctxt "checkout pro fast payments"
+msgid "Other payment methods"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:225
-msgid "Buy in up to 12 installments without credit cards"
+#: ../../src/Translations/StoreTranslations.php:213
+msgctxt "checkout pro fast payments"
+msgid "We'll take you to Mercado Pago to pay."
+msgstr ""
+
+#: ../../src/Translations/StoreTranslations.php:214
+msgctxt "checkout pro fast payments"
+msgid "Loading your payment methods"
 msgstr ""
 
 #: ../../src/Translations/StoreTranslations.php:226
+msgid "No card installments in Test Mode"
+msgstr ""
+
+#: ../../src/Translations/StoreTranslations.php:229
+msgid "Buy in up to 12 installments without credit cards"
+msgstr ""
+
+#: ../../src/Translations/StoreTranslations.php:230
 msgid "We will take you to Mercado Pago"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:227
+#: ../../src/Translations/StoreTranslations.php:231
 msgid "If you don't have a credits line yet, active it when paying."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:228
+#: ../../src/Translations/StoreTranslations.php:232
 msgid "Checkout Pro redirect info image"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:231
+#: ../../src/Translations/StoreTranslations.php:235
 msgid "Learn more"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:232
+#: ../../src/Translations/StoreTranslations.php:236
 msgid "Buy through Mercado Pago without cards and pay month by month"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:233
+#: ../../src/Translations/StoreTranslations.php:237
 msgid "Add your product to the cart and, for the payment, select “{credits_name}”."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:234
+#: ../../src/Translations/StoreTranslations.php:238
 msgid "Log in to Mercado Pago."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:235
+#: ../../src/Translations/StoreTranslations.php:239
 msgid "Choose the amount of installments that best suit you and you’re all set!"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:236
+#: ../../src/Translations/StoreTranslations.php:240
 msgid "Any Questions? Check our "
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:237
+#: ../../src/Translations/StoreTranslations.php:241
 msgid "Help"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:238
+#: ../../src/Translations/StoreTranslations.php:242
 msgid "Credit subject to approval."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:254
+#: ../../src/Translations/StoreTranslations.php:258
 msgid "Find out the available limit"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:255
+#: ../../src/Translations/StoreTranslations.php:259
 msgid "of your Línea de Crédito and"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:256
+#: ../../src/Translations/StoreTranslations.php:260
 msgid "choose the number of installments"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:261
+#: ../../src/Translations/StoreTranslations.php:265
 msgid "Confirm your payment,"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:262
+#: ../../src/Translations/StoreTranslations.php:266
 msgid "which is credited right away and is 100% protected"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:267
+#: ../../src/Translations/StoreTranslations.php:271
 msgid "Pay month by month"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:268
+#: ../../src/Translations/StoreTranslations.php:272
 msgid "from the Mercado Pago app with your preferred payment method"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:288
+#: ../../src/Translations/StoreTranslations.php:292
 msgctxt "credits buyer banner"
 msgid "through {credits_name}"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:293
+#: ../../src/Translations/StoreTranslations.php:297
 msgctxt "credits buyer banner"
 msgid "Buy now, pay later"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:294
+#: ../../src/Translations/StoreTranslations.php:298
 msgctxt "credits buyer banner"
 msgid "with Mercado Pago"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:299
+#: ../../src/Translations/StoreTranslations.php:303
 msgctxt "credits buyer banner"
 msgid "With {credits_name},"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:306
+#: ../../src/Translations/StoreTranslations.php:310
 msgctxt "credits buyer banner"
 msgid "without credit card"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:325
+#: ../../src/Translations/StoreTranslations.php:329
 msgid "Checkout Custom in Test Mode"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:328
+#: ../../src/Translations/StoreTranslations.php:332
 msgid "Pay in one tap<br>with your saved cards"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:329
+#: ../../src/Translations/StoreTranslations.php:333
 msgid "Card number"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:331
+#: ../../src/Translations/StoreTranslations.php:335
 msgid "Holder name"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:332, ../../src/Translations/StoreTranslations.php:353
+#: ../../src/Translations/StoreTranslations.php:336, ../../src/Translations/StoreTranslations.php:357
 msgid "Fill it out as it appears on the card."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:333
+#: ../../src/Translations/StoreTranslations.php:337
 msgid "Expiration"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:335
+#: ../../src/Translations/StoreTranslations.php:339
 msgid "Security Code"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:337, ../../src/Translations/StoreTranslations.php:587, ../../src/Translations/StoreTranslations.php:647
+#: ../../src/Translations/StoreTranslations.php:341, ../../src/Translations/StoreTranslations.php:591, ../../src/Translations/StoreTranslations.php:651
 msgid "Holder ID"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:339
+#: ../../src/Translations/StoreTranslations.php:343
 msgid "Type in the complete ID number."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:340
+#: ../../src/Translations/StoreTranslations.php:344
 msgid "Type in a valid ID."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:341
+#: ../../src/Translations/StoreTranslations.php:345
 msgctxt "card checkout"
 msgid "Installments"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:342, ../../src/Translations/StoreTranslations.php:346
+#: ../../src/Translations/StoreTranslations.php:346, ../../src/Translations/StoreTranslations.php:350
 msgid "Issuer"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:343
+#: ../../src/Translations/StoreTranslations.php:347
 msgid "If there is any interest, it will be applied and charged by your bank."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:344
+#: ../../src/Translations/StoreTranslations.php:348
 msgid "Select an option"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:345
+#: ../../src/Translations/StoreTranslations.php:349
 msgid "MM/YY"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:347
+#: ../../src/Translations/StoreTranslations.php:351
 msgid "on the back"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:348
+#: ../../src/Translations/StoreTranslations.php:352
 msgid "on the front"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:349
+#: ../../src/Translations/StoreTranslations.php:353
 msgid "digits"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:351
+#: ../../src/Translations/StoreTranslations.php:355
 msgid "Type in the entire number."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:352
+#: ../../src/Translations/StoreTranslations.php:356
 msgid "Type in a valid number."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:354
+#: ../../src/Translations/StoreTranslations.php:358
 msgid "Enter only letters and numbers."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:356
+#: ../../src/Translations/StoreTranslations.php:360
 msgid "Type in the complete date."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:357
+#: ../../src/Translations/StoreTranslations.php:361
 msgid "Type in a valid date."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:359
+#: ../../src/Translations/StoreTranslations.php:363
 msgid "Type in the complete code."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:360
+#: ../../src/Translations/StoreTranslations.php:364
 msgid "Cost of installments"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:361
+#: ../../src/Translations/StoreTranslations.php:365
 msgid "Total with installments"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:362
+#: ../../src/Translations/StoreTranslations.php:366
 msgid "installments of"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:366
+#: ../../src/Translations/StoreTranslations.php:370
 msgid "This amount does not allow payments by credit card, we recommend paying with another method or changing the contents of your cart."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:367
+#: ../../src/Translations/StoreTranslations.php:371
 msgid "Something went wrong, we recommend trying again or paying with another method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:368
+#: ../../src/Translations/StoreTranslations.php:372
 msgctxt "card checkout installment option"
 msgid "interest-free installments"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:369
+#: ../../src/Translations/StoreTranslations.php:373
 msgid "Select an option."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:370
+#: ../../src/Translations/StoreTranslations.php:374
 msgid "E.g.: 123"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:371
+#: ../../src/Translations/StoreTranslations.php:375
 msgid "E.g.: 1234"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:372
+#: ../../src/Translations/StoreTranslations.php:376
 msgid "It’s a 3 digit number. You can find it on the back of your card or on the app of your bank or digital wallet."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:373
+#: ../../src/Translations/StoreTranslations.php:377
 msgid "It’s a 4 digit number. You can find it on the front of your card or on the app of your bank or digital wallet."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:374
+#: ../../src/Translations/StoreTranslations.php:378
 msgid "E.g.: Mary Jackson"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:375
+#: ../../src/Translations/StoreTranslations.php:379
 msgid "Account Money"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:376
+#: ../../src/Translations/StoreTranslations.php:380
 msgid "Mercado Pago Prepaid Card"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:377
+#: ../../src/Translations/StoreTranslations.php:381
 msgid "Mercado Pago Credit Card"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:378
+#: ../../src/Translations/StoreTranslations.php:382
 msgid "Invalid card number. Please check the information provided."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:380
+#: ../../src/Translations/StoreTranslations.php:384
 msgid "As it spelled on the card."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:381
+#: ../../src/Translations/StoreTranslations.php:385
 msgid "You can pay with card"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:382
+#: ../../src/Translations/StoreTranslations.php:386
 msgid "Card"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:383
+#: ../../src/Translations/StoreTranslations.php:387
 msgid "Enter the {digits} numbers on your card."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:384
+#: ../../src/Translations/StoreTranslations.php:388
 msgid "Enter two digits for the month and two digits for the year."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:385
+#: ../../src/Translations/StoreTranslations.php:389
 msgid "Enter your {digits} digit code."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:386
+#: ../../src/Translations/StoreTranslations.php:390
 msgid "Enter between {min} and {max} digits for your ID number."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:387
+#: ../../src/Translations/StoreTranslations.php:391
 msgid "Enter the {digits} digits of your ID number."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:389
+#: ../../src/Translations/StoreTranslations.php:393
 msgid "Jan"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:390
+#: ../../src/Translations/StoreTranslations.php:394
 msgid "Feb"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:391
+#: ../../src/Translations/StoreTranslations.php:395
 msgid "Mar"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:392
+#: ../../src/Translations/StoreTranslations.php:396
 msgid "Apr"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:393
+#: ../../src/Translations/StoreTranslations.php:397
 msgid "May"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:394
+#: ../../src/Translations/StoreTranslations.php:398
 msgid "June"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:395
+#: ../../src/Translations/StoreTranslations.php:399
 msgid "July"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:396
+#: ../../src/Translations/StoreTranslations.php:400
 msgid "Aug"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:397
+#: ../../src/Translations/StoreTranslations.php:401
 msgid "Sept"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:398
+#: ../../src/Translations/StoreTranslations.php:402
 msgid "Oct"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:399
+#: ../../src/Translations/StoreTranslations.php:403
 msgid "Nov"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:400
+#: ../../src/Translations/StoreTranslations.php:404
 msgid "Dec"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:402
+#: ../../src/Translations/StoreTranslations.php:406
 msgid "The payment will be debited automatically from your Mercado Pago account. Make sure to have available balance on the due date."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:403
+#: ../../src/Translations/StoreTranslations.php:407
 msgid "Interest rate"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:404
+#: ../../src/Translations/StoreTranslations.php:408
 msgid "per month and"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:405
+#: ../../src/Translations/StoreTranslations.php:409
 msgid "per year"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:406
+#: ../../src/Translations/StoreTranslations.php:410
 msgid "Total effective cost"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:407
+#: ../../src/Translations/StoreTranslations.php:411
 msgid "Tax on Financial Transactions (IOF)"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:408
+#: ../../src/Translations/StoreTranslations.php:412
 msgid "Total amount borrowed"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:409
+#: ../../src/Translations/StoreTranslations.php:413
 msgid "APR"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:410
+#: ../../src/Translations/StoreTranslations.php:414
 msgid "excluding VAT"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:411
+#: ../../src/Translations/StoreTranslations.php:415
 msgid "Annual interest rate"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:412
+#: ../../src/Translations/StoreTranslations.php:416
 msgid "French amortization system with a fixed final monthly installment"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:413
+#: ../../src/Translations/StoreTranslations.php:417
 msgid "EIR"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:414
+#: ../../src/Translations/StoreTranslations.php:418
 msgid "NAR"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:415
+#: ../../src/Translations/StoreTranslations.php:419
 msgid "EAR"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:416
+#: ../../src/Translations/StoreTranslations.php:420
 msgid "Fixed rate"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:417
+#: ../../src/Translations/StoreTranslations.php:421
 msgctxt "card checkout"
 msgid "Learn more about&nbsp;<a href=\"{link}\" target=\"_blank\">how we protect your privacy</a>."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:429
+#: ../../src/Translations/StoreTranslations.php:433
 msgctxt "super token"
 msgid "Saved payment methods"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:430
+#: ../../src/Translations/StoreTranslations.php:434
 msgctxt "super token"
 msgid "Saved payment methods in your Mercado Pago account."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:431
+#: ../../src/Translations/StoreTranslations.php:435
 msgctxt "super token"
 msgid "ending in"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:432
+#: ../../src/Translations/StoreTranslations.php:436
 msgctxt "super token"
 msgid "New card"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:433
+#: ../../src/Translations/StoreTranslations.php:437
 msgctxt "super token"
 msgid "Saved cards"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:434
+#: ../../src/Translations/StoreTranslations.php:438
 msgctxt "super token"
 msgid "Saved card"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:435
+#: ../../src/Translations/StoreTranslations.php:439
 msgctxt "super token"
 msgid "You can also use"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:436
+#: ../../src/Translations/StoreTranslations.php:440
 msgctxt "super token"
 msgid "Enough to pay for this purchase."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:437
+#: ../../src/Translations/StoreTranslations.php:441
 msgctxt "super token"
 msgid "Saved payment method"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:438
+#: ../../src/Translations/StoreTranslations.php:442
 msgctxt "super token"
 msgid "Balance in Mercado Pago Wallet + Generating returns in GBM"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:439
+#: ../../src/Translations/StoreTranslations.php:443
 msgctxt "super token"
 msgid "Balance in Mercado Pago Wallet"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:440
+#: ../../src/Translations/StoreTranslations.php:444
 msgctxt "super token"
 msgid "Balance generating returns in GBM through Mercado Pago"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:441
+#: ../../src/Translations/StoreTranslations.php:445
 msgctxt "super token"
 msgid "Money available at Mercado Pago"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:442
+#: ../../src/Translations/StoreTranslations.php:446
 msgctxt "super token"
 msgid "Up to"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:443
+#: ../../src/Translations/StoreTranslations.php:447
 msgctxt "super token"
 msgid "interest-free installments"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:444
+#: ../../src/Translations/StoreTranslations.php:448
 msgctxt "super token installment option"
 msgid "interest-free installments"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:445
+#: ../../src/Translations/StoreTranslations.php:449
 msgctxt "super token"
 msgid "Select an option."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:446
+#: ../../src/Translations/StoreTranslations.php:450
 msgctxt "super token"
 msgid "Installments"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:447
+#: ../../src/Translations/StoreTranslations.php:451
 msgctxt "super token"
 msgid "If there is any interest, it will be applied and charged by your bank."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:448
+#: ../../src/Translations/StoreTranslations.php:452
 msgctxt "super token"
 msgid "Issuer"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:449
+#: ../../src/Translations/StoreTranslations.php:453
 msgctxt "super token"
 msgid "Select an option"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:450
+#: ../../src/Translations/StoreTranslations.php:454
 msgctxt "super token"
 msgid "MM/YY"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:451
+#: ../../src/Translations/StoreTranslations.php:455
 msgctxt "super token"
 msgid "Security code"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:452
+#: ../../src/Translations/StoreTranslations.php:456
 msgctxt "super token"
 msgid "E.g.: 123"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:453
+#: ../../src/Translations/StoreTranslations.php:457
 msgctxt "super token"
 msgid "E.g.: 1234"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:454
+#: ../../src/Translations/StoreTranslations.php:458
 msgctxt "super token"
 msgid "It’s a 3 digit number. You can find it on the back of your card or on the app of your bank or digital wallet."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:455
+#: ../../src/Translations/StoreTranslations.php:459
 msgctxt "super token"
 msgid "It’s a 4 digit number. You can find it on the front of your card or on the app of your bank or digital wallet."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:456
+#: ../../src/Translations/StoreTranslations.php:460
 msgctxt "super token"
 msgid "Security code is required"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:457
+#: ../../src/Translations/StoreTranslations.php:461
 msgctxt "super token"
 msgid "Fill out this field."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:458
+#: ../../src/Translations/StoreTranslations.php:462
 msgctxt "super token"
 msgid "Type in the complete code."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:459
+#: ../../src/Translations/StoreTranslations.php:463
 msgctxt "super token"
 msgid "The first installment <b>is due on</b>"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:460
+#: ../../src/Translations/StoreTranslations.php:464
 msgctxt "super token"
 msgid "Learn more about&nbsp;<a href=\"{link}\" target=\"_blank\" rel=\"noopener noreferrer\">how we protect your privacy</a>."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:461
+#: ../../src/Translations/StoreTranslations.php:465
 msgctxt "super token"
 msgid "The payment could not be completed. Please try again or pay with another method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:462
+#: ../../src/Translations/StoreTranslations.php:466
 msgctxt "super token"
 msgid "The payment could not be completed. Please pay with another method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:463
+#: ../../src/Translations/StoreTranslations.php:467
 msgctxt "super token"
 msgid "It was not possible to validate your identity. Please try again or pay with another method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:464
+#: ../../src/Translations/StoreTranslations.php:468
 msgctxt "super token"
 msgid "It was not possible to validate your identity. Please pay with another method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:465
+#: ../../src/Translations/StoreTranslations.php:469
 msgctxt "super token"
 msgid "Select a payment method to complete your purchase."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:477
+#: ../../src/Translations/StoreTranslations.php:481
 msgid "Pix in Test Mode"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:478, ../../src/Translations/StoreTranslations.php:534
+#: ../../src/Translations/StoreTranslations.php:482, ../../src/Translations/StoreTranslations.php:538
 msgid "You can test the flow to generate a code, but you cannot finalize the payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:479
+#: ../../src/Translations/StoreTranslations.php:483
 msgid "Pay instantly"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:480
+#: ../../src/Translations/StoreTranslations.php:484
 msgid "By confirming your purchase, we will show you a code to make the payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:481
+#: ../../src/Translations/StoreTranslations.php:485
 msgid "Pix logo"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:484
+#: ../../src/Translations/StoreTranslations.php:488
 msgid "Sufficient balance for this purchase."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:485, ../../src/SmartPix/Adapters/WooCommerce/SmartPixRepaymentGuard.php:92
+#: ../../src/Translations/StoreTranslations.php:489, ../../src/SmartPix/Adapters/WooCommerce/SmartPixRepaymentGuard.php:92
 msgid "We are processing your Pix via Open Finance payment. Your order remains pending until the payment is confirmed."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:486, ../../src/Translations/StoreTranslations.php:495
+#: ../../src/Translations/StoreTranslations.php:490, ../../src/Translations/StoreTranslations.php:499
 msgid "Code valid for "
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:487
+#: ../../src/Translations/StoreTranslations.php:491
 msgid "Now you just need to pay with Pix to finalize your purchase"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:488
+#: ../../src/Translations/StoreTranslations.php:492
 msgid "How to pay with Pix:"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:489
+#: ../../src/Translations/StoreTranslations.php:493
 msgid "Go to your bank's app or website"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:490
+#: ../../src/Translations/StoreTranslations.php:494
 msgid "Search for the option to pay with Pix"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:491
+#: ../../src/Translations/StoreTranslations.php:495
 msgid "Scan the QR code or Pix code"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:492
+#: ../../src/Translations/StoreTranslations.php:496
 msgid "Done! You will see the payment confirmation"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:493
+#: ../../src/Translations/StoreTranslations.php:497
 msgid "Value: "
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:494
+#: ../../src/Translations/StoreTranslations.php:498
 msgid "Scan the QR code:"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:496
+#: ../../src/Translations/StoreTranslations.php:500
 msgid "If you prefer, you can pay by copying and pasting the following code"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:497
+#: ../../src/Translations/StoreTranslations.php:501
 msgid "Copy code"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:498, ../../src/Translations/StoreTranslations.php:601, ../../src/Translations/StoreTranslations.php:657
+#: ../../src/Translations/StoreTranslations.php:502, ../../src/Translations/StoreTranslations.php:605, ../../src/Translations/StoreTranslations.php:661
 msgid "Mercado Pago: The customer has not paid yet."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:499
+#: ../../src/Translations/StoreTranslations.php:503
 msgid "Mercado Pago: Now you just need to pay with Pix to finalize your purchase."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:500
+#: ../../src/Translations/StoreTranslations.php:504
 msgid "Scan the QR code below or copy and paste the code into your bank's application."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:502
+#: ../../src/Translations/StoreTranslations.php:506
 msgid "Payment Approved"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:503
+#: ../../src/Translations/StoreTranslations.php:507
 msgid "Your payment with PIX has been successfully approved."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:504
+#: ../../src/Translations/StoreTranslations.php:508
 msgid "We are processing your payment"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:505
+#: ../../src/Translations/StoreTranslations.php:509
 msgid "This may take a few seconds"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:506
+#: ../../src/Translations/StoreTranslations.php:510
 msgid "Finalizing your payment"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:507
+#: ../../src/Translations/StoreTranslations.php:511
 msgid "We are still processing your payment"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:508
+#: ../../src/Translations/StoreTranslations.php:512
 msgid "Your payment is still being processed"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:509
+#: ../../src/Translations/StoreTranslations.php:513
 msgid "Confirmation may take up to 15 minutes. Check the status in the store's orders."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:510
+#: ../../src/Translations/StoreTranslations.php:514
 msgid "Your payment is still being processed. Check your order status again later."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:511
+#: ../../src/Translations/StoreTranslations.php:515
 msgid "Your payment was approved"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:512
+#: ../../src/Translations/StoreTranslations.php:516
 msgid "We have updated your order status."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:513
+#: ../../src/Translations/StoreTranslations.php:517
 msgid "We could not process your payment"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:514
+#: ../../src/Translations/StoreTranslations.php:518
 msgid "Make a new purchase with another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:515
+#: ../../src/Translations/StoreTranslations.php:519
 msgid "Insufficient balance"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:516
+#: ../../src/Translations/StoreTranslations.php:520
 msgid "Pix limit reached"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:517
+#: ../../src/Translations/StoreTranslations.php:521
 msgid "Make a new purchase with another account or payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:518
+#: ../../src/Translations/StoreTranslations.php:522
 msgid "Make a new purchase"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:519
+#: ../../src/Translations/StoreTranslations.php:523
 msgid "Your payment was cancelled"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:520
+#: ../../src/Translations/StoreTranslations.php:524
 msgid "The order was cancelled. Check your orders on the website or contact the store."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:532
+#: ../../src/Translations/StoreTranslations.php:536
 msgid "Yape in Test Mode"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:536
+#: ../../src/Translations/StoreTranslations.php:540
 msgid "Cell phone linked to Yape"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:538
+#: ../../src/Translations/StoreTranslations.php:542
 msgid "Verify in Yape that the option \"Compra por internet\" is activated and that the daily limit is enough."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:539
+#: ../../src/Translations/StoreTranslations.php:543
 msgid "Pay with Yape in a few minutes"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:540
+#: ../../src/Translations/StoreTranslations.php:544
 msgid "Fill out the following details and confirm your purchase."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:541
+#: ../../src/Translations/StoreTranslations.php:545
 msgid "Approval code"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:542
+#: ../../src/Translations/StoreTranslations.php:546
 msgid "Processed by Mercado Pago"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:543
+#: ../../src/Translations/StoreTranslations.php:547
 msgid "The code is available in the Yape app menu."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:544, ../../src/Translations/StoreTranslations.php:546
+#: ../../src/Translations/StoreTranslations.php:548, ../../src/Translations/StoreTranslations.php:550
 msgid "Enter the entire number."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:559
+#: ../../src/Translations/StoreTranslations.php:563
 msgid "Pix via Open Finance"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:560
+#: ../../src/Translations/StoreTranslations.php:564
 msgid "Payment approved."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:561
+#: ../../src/Translations/StoreTranslations.php:565
 msgid "Waiting for the Pix payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:562
+#: ../../src/Translations/StoreTranslations.php:566
 msgid "Waiting for the ticket payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:563
+#: ../../src/Translations/StoreTranslations.php:567
 msgid "The customer has not made the payment yet."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:564
+#: ../../src/Translations/StoreTranslations.php:568
 msgid "Payment is pending review."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:565
+#: ../../src/Translations/StoreTranslations.php:569
 msgid "Payment was declined. The customer can try again."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:566
+#: ../../src/Translations/StoreTranslations.php:570
 msgid "Payment was returned to the customer."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:567
+#: ../../src/Translations/StoreTranslations.php:571
 msgid "The payment was partially returned to the customer. the amount refunded was : "
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:568
+#: ../../src/Translations/StoreTranslations.php:572
 msgid "Payment was canceled."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:569, ../../src/Translations/StoreTranslations.php:570
+#: ../../src/Translations/StoreTranslations.php:573, ../../src/Translations/StoreTranslations.php:574
 msgid "The payment is in mediation or the purchase was unknown by the customer."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:571
+#: ../../src/Translations/StoreTranslations.php:575
 msgid "The payment"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:572
+#: ../../src/Translations/StoreTranslations.php:576
 msgid "was notified by Mercado Pago with status"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:584
+#: ../../src/Translations/StoreTranslations.php:588
 msgid "Offline Methods in Test Mode"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:585
+#: ../../src/Translations/StoreTranslations.php:589
 msgid "You can test the flow to generate an invoice, but you cannot finalize the payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:588, ../../src/Translations/StoreTranslations.php:607, ../../src/Translations/StoreTranslations.php:615, ../../src/Translations/StoreTranslations.php:619, ../../src/Translations/StoreTranslations.php:623, ../../src/Translations/StoreTranslations.php:630, ../../src/Translations/StoreTranslations.php:648
+#: ../../src/Translations/StoreTranslations.php:592, ../../src/Translations/StoreTranslations.php:611, ../../src/Translations/StoreTranslations.php:619, ../../src/Translations/StoreTranslations.php:623, ../../src/Translations/StoreTranslations.php:627, ../../src/Translations/StoreTranslations.php:634, ../../src/Translations/StoreTranslations.php:652
 msgid "Please complete this field."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:589, ../../src/Translations/StoreTranslations.php:649
+#: ../../src/Translations/StoreTranslations.php:593, ../../src/Translations/StoreTranslations.php:653
 msgid "Please enter the full ID number."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:590, ../../src/Translations/StoreTranslations.php:650
+#: ../../src/Translations/StoreTranslations.php:594, ../../src/Translations/StoreTranslations.php:654
 msgid "Please enter a valid ID."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:591
+#: ../../src/Translations/StoreTranslations.php:595
 msgid "Select your payment method"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:592, ../../src/Translations/StoreTranslations.php:652
+#: ../../src/Translations/StoreTranslations.php:596, ../../src/Translations/StoreTranslations.php:656
 msgid "more options"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:593
+#: ../../src/Translations/StoreTranslations.php:597
 msgid "Select a payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:596
+#: ../../src/Translations/StoreTranslations.php:600
 msgid "Great, we processed your purchase order. Complete the payment with ticket so that we finish approving it."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:597
+#: ../../src/Translations/StoreTranslations.php:601
 msgid "Print ticket"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:598
+#: ../../src/Translations/StoreTranslations.php:602
 msgid " and "
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:599
+#: ../../src/Translations/StoreTranslations.php:603
 msgid "To print the ticket again click"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:600
+#: ../../src/Translations/StoreTranslations.php:604
 msgid "here"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:603
+#: ../../src/Translations/StoreTranslations.php:607
 msgid "Enter payment details"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:604
+#: ../../src/Translations/StoreTranslations.php:608
 msgid "Use delivery details."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:605
+#: ../../src/Translations/StoreTranslations.php:609
 msgid "ZIP code"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:606
+#: ../../src/Translations/StoreTranslations.php:610
 msgid "E.g.: 01310-200"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:608
+#: ../../src/Translations/StoreTranslations.php:612
 msgid "Please enter the full ZIP code."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:609
+#: ../../src/Translations/StoreTranslations.php:613
 msgid "Please enter a valid ZIP code."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:610
+#: ../../src/Translations/StoreTranslations.php:614
 msgid "State"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:611
+#: ../../src/Translations/StoreTranslations.php:615
 msgid "Select a state"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:612
+#: ../../src/Translations/StoreTranslations.php:616
 msgid "Please select an option."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:613
+#: ../../src/Translations/StoreTranslations.php:617
 msgid "City"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:614
+#: ../../src/Translations/StoreTranslations.php:618
 msgid "E.g.: São Paulo"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:616
+#: ../../src/Translations/StoreTranslations.php:620
 msgid "Please enter the full name of the city."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:617
+#: ../../src/Translations/StoreTranslations.php:621
 msgid "Neighborhood"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:618
+#: ../../src/Translations/StoreTranslations.php:622
 msgid "E.g.: Jardim das flores"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:620
+#: ../../src/Translations/StoreTranslations.php:624
 msgid "Please enter the full neighborhood name."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:621
+#: ../../src/Translations/StoreTranslations.php:625
 msgid "Address"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:622
+#: ../../src/Translations/StoreTranslations.php:626
 msgid "E.g.: Avenida das Flores"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:624
+#: ../../src/Translations/StoreTranslations.php:628
 msgid "Please enter the full address."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:625
+#: ../../src/Translations/StoreTranslations.php:629
 msgid "Complement (optional)"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:626
+#: ../../src/Translations/StoreTranslations.php:630
 msgid "E.g.: Apartament 52 block C"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:627
+#: ../../src/Translations/StoreTranslations.php:631
 msgid "Number"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:628
+#: ../../src/Translations/StoreTranslations.php:632
 msgid "E.g.: 148"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:629
+#: ../../src/Translations/StoreTranslations.php:633
 msgid "No number"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:631
+#: ../../src/Translations/StoreTranslations.php:635
 msgid "Please enter a valid number."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:644
+#: ../../src/Translations/StoreTranslations.php:648
 msgid "Checkout PSE in Test Mode"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:645
+#: ../../src/Translations/StoreTranslations.php:649
 msgid "You can test the flow to generate a payment with PSE"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:651
+#: ../../src/Translations/StoreTranslations.php:655
 msgid "Select where you want to pay"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:653
+#: ../../src/Translations/StoreTranslations.php:657
 msgid "Person type "
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:654
+#: ../../src/Translations/StoreTranslations.php:658
 msgid "Financial institution"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:655
+#: ../../src/Translations/StoreTranslations.php:659
 msgid "Select the financial institution"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:656
+#: ../../src/Translations/StoreTranslations.php:660
 msgid "Select the institution"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:673
+#: ../../src/Translations/StoreTranslations.php:677
 msgid "A problem was occurred when processing your payment. Please, try again."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:674
+#: ../../src/Translations/StoreTranslations.php:678
 msgctxt "card checkout"
 msgid "<strong>Your payment was declined because something went wrong</strong><br>Please make sure all the information was entered correctly."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:675
+#: ../../src/Translations/StoreTranslations.php:679
 msgid "This payment method is temporarily unavailable. Please choose another option or contact the store."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:676
+#: ../../src/Translations/StoreTranslations.php:680
 msgid "Pix via Open Finance is temporarily unavailable. Please choose another payment option."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:677
+#: ../../src/Translations/StoreTranslations.php:681
 msgid "We could not process your payment. Try again or use another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:678
+#: ../../src/Translations/StoreTranslations.php:682
 msgid "There is already a pending payment for this order. To change the payment method, contact the store."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:679
+#: ../../src/Translations/StoreTranslations.php:683
 msgid "We could not complete the payment. Choose another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:680
+#: ../../src/Translations/StoreTranslations.php:684
 msgid "Insufficient balance in this account. Choose another account or payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:681
+#: ../../src/Translations/StoreTranslations.php:685
 msgid "This amount exceeds the daily limit. Choose another account or payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:682
+#: ../../src/Translations/StoreTranslations.php:686
 msgid "See your order form"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:683
+#: ../../src/Translations/StoreTranslations.php:687
 msgid "Your payment was declined. You can try again."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:684
+#: ../../src/Translations/StoreTranslations.php:688
 msgid "Click to try again"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:685
+#: ../../src/Translations/StoreTranslations.php:689
 msgid "That's it, payment accepted!"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:686
+#: ../../src/Translations/StoreTranslations.php:690
 msgid "We are processing your payment. In less than an hour we will send you the result by email."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:687
+#: ../../src/Translations/StoreTranslations.php:691
 msgid "We are processing your payment. In less than 2 days we will send you by email if the payment has been approved or if additional information is needed."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:688
+#: ../../src/Translations/StoreTranslations.php:692
 msgid "Check the card number."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:689
+#: ../../src/Translations/StoreTranslations.php:693
 msgid "Check the expiration date."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:690
+#: ../../src/Translations/StoreTranslations.php:694
 msgid "Check the information provided."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:691
+#: ../../src/Translations/StoreTranslations.php:695
 msgid "Check the informed security code."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:692, ../../src/Translations/StoreTranslations.php:693
+#: ../../src/Translations/StoreTranslations.php:696, ../../src/Translations/StoreTranslations.php:697
 msgid "Your payment cannot be processed."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:694
+#: ../../src/Translations/StoreTranslations.php:698
 msgid "You must authorize payments for your orders."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:695
+#: ../../src/Translations/StoreTranslations.php:699
 msgid "Contact your card issuer to activate it. The phone is on the back of your card."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:696
+#: ../../src/Translations/StoreTranslations.php:700
 msgid "You have already made a payment of this amount. If you have to pay again, use another card or other method of payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:697
+#: ../../src/Translations/StoreTranslations.php:701
 msgid "Your payment was declined. Please select another payment method. It is recommended in cash."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:698
+#: ../../src/Translations/StoreTranslations.php:702
 msgid "Your payment does not have sufficient funds."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:699
+#: ../../src/Translations/StoreTranslations.php:703
 msgid "Payment cannot process the selected fee."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:700
+#: ../../src/Translations/StoreTranslations.php:704
 msgid "You have reached the limit of allowed attempts. Choose another card or other payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:701
+#: ../../src/Translations/StoreTranslations.php:705
 msgid "This payment method cannot process your payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:713, ../../src/Translations/StoreTranslations.php:783
+#: ../../src/Translations/StoreTranslations.php:717, ../../src/Translations/StoreTranslations.php:787
 msgctxt "card checkout"
 msgid "<strong>Your bank needs you to authorize the payment</strong><br>Please call the telephone number on your card or pay with another method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:714, ../../src/Translations/StoreTranslations.php:715
+#: ../../src/Translations/StoreTranslations.php:718, ../../src/Translations/StoreTranslations.php:719
 msgctxt "card checkout"
 msgid "<strong>For safety reasons, your payment was declined</strong><br>We recommended paying with your usual payment method and device for online purchases."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:716, ../../src/Translations/StoreTranslations.php:717, ../../src/Translations/StoreTranslations.php:718, ../../src/Translations/StoreTranslations.php:719
+#: ../../src/Translations/StoreTranslations.php:720, ../../src/Translations/StoreTranslations.php:721, ../../src/Translations/StoreTranslations.php:722, ../../src/Translations/StoreTranslations.php:723
 msgctxt "card checkout"
 msgid "<strong>One or more card details were entered incorrectly</strong><br>Please enter them again as they appear on the card to complete the payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:720
+#: ../../src/Translations/StoreTranslations.php:724
 msgctxt "card checkout"
 msgid "<strong>Your credit card has no available limit</strong><br>Please pay using another card or choose another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:721
+#: ../../src/Translations/StoreTranslations.php:725
 msgctxt "card checkout"
 msgid "<strong>Your debit card has insufficient funds</strong><br>Please pay using another card or choose another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:722, ../../src/Translations/StoreTranslations.php:760
+#: ../../src/Translations/StoreTranslations.php:726, ../../src/Translations/StoreTranslations.php:764
 msgctxt "card checkout"
 msgid "<strong>Your card does not accept the number of installments selected</strong><br>Please choose a different number of installments or use a different payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:723
+#: ../../src/Translations/StoreTranslations.php:727
 msgctxt "card checkout"
 msgid "<strong>You need to activate your card</strong><br>Please contact your bank by calling the number on the back of your card or choose another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:724
+#: ../../src/Translations/StoreTranslations.php:728
 msgctxt "card checkout"
 msgid "<strong>You reached the limit of payment attempts with this card</strong><br>Please pay using another card or choose another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:725
+#: ../../src/Translations/StoreTranslations.php:729
 msgctxt "card checkout"
 msgid "<strong>Your payment was declined because you already paid for this purchase</strong><br>Check your card transactions to verify it."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:726, ../../src/Translations/StoreTranslations.php:727, ../../src/Translations/StoreTranslations.php:728
+#: ../../src/Translations/StoreTranslations.php:730, ../../src/Translations/StoreTranslations.php:731, ../../src/Translations/StoreTranslations.php:732
 msgctxt "card checkout"
 msgid "<strong>The card issuing bank declined the payment</strong><br>We recommended paying with another payment method or contact your bank."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:729
+#: ../../src/Translations/StoreTranslations.php:733
 msgctxt "card checkout"
 msgid "<strong>For safety reasons, the card issuing bank declined the payment</strong><br>We recommended paying with your usual payment method and device for online purchases."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:730
+#: ../../src/Translations/StoreTranslations.php:734
 msgctxt "card checkout"
 msgid "<strong>Your payment was declined because something went wrong</strong><br>We recommended trying again or paying with another method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:731
+#: ../../src/Translations/StoreTranslations.php:735
 msgid "<strong>Yape declined your payment</strong><br>Your payment could not be processed. Please try again or choose another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:732
+#: ../../src/Translations/StoreTranslations.php:736
 msgid "<strong>Yape declined your payment</strong><br>Your payment could not be processed. You can contact Yape to find out why or try again with this or another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:733
+#: ../../src/Translations/StoreTranslations.php:737
 msgid "<strong>Yape declined your payment</strong><br>Your payment was rejected because something went wrong. We recommend trying again or paying with another method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:734
+#: ../../src/Translations/StoreTranslations.php:738
 msgid "<strong>Yape declined your payment</strong><br>This payment exceeds your daily limit for online purchases with Yape. We recommend paying with another method or trying again tomorrow."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:735
+#: ../../src/Translations/StoreTranslations.php:739
 msgid "<strong>Yape declined your payment</strong><br>After three incorrect approval codes, the payment can't be done with Yape for your safety. Pay with another method or try again in 24 hours."
-msgstr ""
-
-#: ../../src/Translations/StoreTranslations.php:747
-msgctxt "card checkout"
-msgid "<strong>Choose the number of installments to complete the payment</strong>"
-msgstr ""
-
-#: ../../src/Translations/StoreTranslations.php:748
-msgctxt "card checkout"
-msgid "<strong>One or more of the buyer details were entered incorrectly</strong><br>Please check the identification number and try again."
-msgstr ""
-
-#: ../../src/Translations/StoreTranslations.php:749, ../../src/Translations/StoreTranslations.php:788
-msgctxt "card checkout"
-msgid "<strong>One or more card details were entered incorrectly</strong><br>Please enter them again exactly as they appear on the card to complete the payment."
-msgstr ""
-
-#: ../../src/Translations/StoreTranslations.php:750, ../../src/Translations/StoreTranslations.php:777
-msgctxt "card checkout"
-msgid "<strong>For safety reasons, the card issuing bank declined the payment</strong><br>We recommend paying with your usual payment method and device for online purchases."
 msgstr ""
 
 #: ../../src/Translations/StoreTranslations.php:751
 msgctxt "card checkout"
-msgid "<strong>The amount to be paid is outside the allowed limit for this payment method</strong><br>Enter an amount within the limits or use another payment method."
+msgid "<strong>Choose the number of installments to complete the payment</strong>"
 msgstr ""
 
 #: ../../src/Translations/StoreTranslations.php:752
 msgctxt "card checkout"
-msgid "<strong>The discount code is not valid</strong><br>Check the code you entered and try again."
+msgid "<strong>One or more of the buyer details were entered incorrectly</strong><br>Please check the identification number and try again."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:753
+#: ../../src/Translations/StoreTranslations.php:753, ../../src/Translations/StoreTranslations.php:792
 msgctxt "card checkout"
-msgid "<strong>The discount amount must be a number</strong><br>Enter a valid value to continue."
+msgid "<strong>One or more card details were entered incorrectly</strong><br>Please enter them again exactly as they appear on the card to complete the payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:754
+#: ../../src/Translations/StoreTranslations.php:754, ../../src/Translations/StoreTranslations.php:781
 msgctxt "card checkout"
-msgid "<strong>Credentials don’t match the environment</strong><br>Enter the correct test or production keys to complete the payment."
+msgid "<strong>For safety reasons, the card issuing bank declined the payment</strong><br>We recommend paying with your usual payment method and device for online purchases."
 msgstr ""
 
 #: ../../src/Translations/StoreTranslations.php:755
 msgctxt "card checkout"
-msgid "<strong>The e-mail is incorrect</strong><br>Make sure to enter it correctly to complete the payment."
+msgid "<strong>The amount to be paid is outside the allowed limit for this payment method</strong><br>Enter an amount within the limits or use another payment method."
 msgstr ""
 
 #: ../../src/Translations/StoreTranslations.php:756
 msgctxt "card checkout"
+msgid "<strong>The discount code is not valid</strong><br>Check the code you entered and try again."
+msgstr ""
+
+#: ../../src/Translations/StoreTranslations.php:757
+msgctxt "card checkout"
+msgid "<strong>The discount amount must be a number</strong><br>Enter a valid value to continue."
+msgstr ""
+
+#: ../../src/Translations/StoreTranslations.php:758
+msgctxt "card checkout"
+msgid "<strong>Credentials don’t match the environment</strong><br>Enter the correct test or production keys to complete the payment."
+msgstr ""
+
+#: ../../src/Translations/StoreTranslations.php:759
+msgctxt "card checkout"
+msgid "<strong>The e-mail is incorrect</strong><br>Make sure to enter it correctly to complete the payment."
+msgstr ""
+
+#: ../../src/Translations/StoreTranslations.php:760
+msgctxt "card checkout"
 msgid "<strong>The e-mail isn't valid for payment</strong><br>Enter another e-mail to complete the payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:757, ../../src/Translations/StoreTranslations.php:785
+#: ../../src/Translations/StoreTranslations.php:761, ../../src/Translations/StoreTranslations.php:789
 msgctxt "card checkout"
 msgid "<strong>The payment method you selected is not available</strong><br>Choose another method to complete your purchase."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:758, ../../src/Translations/StoreTranslations.php:772, ../../src/Translations/StoreTranslations.php:773
+#: ../../src/Translations/StoreTranslations.php:762, ../../src/Translations/StoreTranslations.php:776, ../../src/Translations/StoreTranslations.php:777
 msgctxt "card checkout"
 msgid "<strong>Your payment was declined because something went wrong</strong><br>We recommend trying again or paying with another method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:759, ../../src/Translations/StoreTranslations.php:774
+#: ../../src/Translations/StoreTranslations.php:763, ../../src/Translations/StoreTranslations.php:778
 msgctxt "card checkout"
 msgid "<strong>Your payment was declined by the store</strong><br>Try another payment method or contact the seller."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:775
+#: ../../src/Translations/StoreTranslations.php:779
 msgctxt "card checkout"
 msgid "<strong>Your payment was declined because you already paid for this purchase</strong><br>Please check your card transactions to verify it."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:776
+#: ../../src/Translations/StoreTranslations.php:780
 msgctxt "card checkout"
 msgid "<strong>For safety reasons, your payment was declined</strong><br>We recommend paying with your usual payment method and device for online purchases."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:778
+#: ../../src/Translations/StoreTranslations.php:782
 msgctxt "card checkout"
 msgid "<strong>For safety reasons, your payment was declined</strong><br>We recommend paying with your usual payment method and device for online purchases. "
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:779
+#: ../../src/Translations/StoreTranslations.php:783
 msgctxt "card checkout"
 msgid "<strong>It was not possible to complete the payment</strong><br>Please use another method to complete the purchase."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:780
+#: ../../src/Translations/StoreTranslations.php:784
 msgctxt "card checkout"
 msgid "<strong>Your credit card has no available limit</strong><br>Choose another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:781
+#: ../../src/Translations/StoreTranslations.php:785
 msgctxt "card checkout"
 msgid "<strong>You have to activate your card</strong><br>Please contact your bank by calling the number on the back of your card or choose another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:782
+#: ../../src/Translations/StoreTranslations.php:786
 msgctxt "card checkout"
 msgid "<strong>You reached the limit of payment attempts with this card</strong><br>Please pay with another card or choose another payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:784
+#: ../../src/Translations/StoreTranslations.php:788
 msgctxt "card checkout"
 msgid "<strong>The card issuing bank declined the payment</strong><br>We recommend using another payment method or contacting your bank."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:786
+#: ../../src/Translations/StoreTranslations.php:790
 msgctxt "card checkout"
 msgid "<strong>The test e-mail you entered is not valid</strong><br>Enter a valid email to complete the payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:787
+#: ../../src/Translations/StoreTranslations.php:791
 msgctxt "card checkout"
 msgid "<strong>The email you entered is not valid</strong><br>Enter a valid email to complete the payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:803
+#: ../../src/Translations/StoreTranslations.php:807
 msgctxt "super token"
 msgid "<strong>It wasn't possible to validate the payment</strong><br>Try again in a moment. If the issue persists, please contact the seller for next steps."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:804
+#: ../../src/Translations/StoreTranslations.php:808
 msgctxt "super token"
 msgid "<strong>Your payment was declined due to an error</strong><br>Please try again or use a different payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:805
+#: ../../src/Translations/StoreTranslations.php:809
 msgctxt "super token"
 msgid "<strong>This payment method isn't available</strong><br>Please use a different payment method to complete your purchase."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:806
+#: ../../src/Translations/StoreTranslations.php:810
 msgctxt "super token"
 msgid "<strong>Something went wrong while processing your payment</strong><br>Check if the charge appears on your card. If not, please try again or use a different payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:807
+#: ../../src/Translations/StoreTranslations.php:811
 msgctxt "super token"
 msgid "<strong>It wasn't possible to validate your card</strong><br>Check if you have available credit or use a different payment method."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:808, ../../src/Translations/StoreTranslations.php:809
+#: ../../src/Translations/StoreTranslations.php:812, ../../src/Translations/StoreTranslations.php:813
 msgctxt "super token"
 msgid "<strong>For security reasons, your payment was declined</strong><br>We recommend using your usual payment method and device for online purchases."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:810
+#: ../../src/Translations/StoreTranslations.php:814
 msgctxt "super token"
 msgid "<strong>The purchase amount exceeds the limit for this payment method</strong><br>Please use a different payment method to complete your purchase."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:811
+#: ../../src/Translations/StoreTranslations.php:815
 msgctxt "super token"
 msgid "<strong>Some card details are incorrect</strong><br>Please review the information entered to complete the payment."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:824
+#: ../../src/Translations/StoreTranslations.php:828
 msgctxt "super token"
 msgid "<strong>Your payment session has expired</strong><br>Please try again to complete your purchase."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:839
+#: ../../src/Translations/StoreTranslations.php:843
 msgctxt "card checkout"
 msgid "We could not activate your subscription. Please try again."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:840
+#: ../../src/Translations/StoreTranslations.php:844
 msgid "Recurring payments credential is not configured. Please contact the store."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:841
+#: ../../src/Translations/StoreTranslations.php:845
 msgctxt "card checkout"
 msgid "Card data is incomplete. Please review and try again."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:842
+#: ../../src/Translations/StoreTranslations.php:846
 msgid "Pre-approval access token is not configured."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:843
+#: ../../src/Translations/StoreTranslations.php:847
 msgid "Card data is incomplete."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:853
+#: ../../src/Translations/StoreTranslations.php:857
 msgid "We are taking you to validate the card"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:854
+#: ../../src/Translations/StoreTranslations.php:858
 msgid "with your bank"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:855
+#: ../../src/Translations/StoreTranslations.php:859
 msgid "We need to confirm that you are the cardholder."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:856
+#: ../../src/Translations/StoreTranslations.php:860
 msgid "We are receiving the response from your bank"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:857
+#: ../../src/Translations/StoreTranslations.php:861
 msgid "Complete the bank validation so your payment can be approved"
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:858
+#: ../../src/Translations/StoreTranslations.php:862
 msgid "Please keep this page open. If you close it, you will not be able to resume the validation."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:859
+#: ../../src/Translations/StoreTranslations.php:863
 msgid "<b>For safety reasons, your payment was declined</b><br>We recommend paying with your usual payment method and device for online purchases."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:877, ../../src/Translations/StoreTranslations.php:892
+#: ../../src/Translations/StoreTranslations.php:881, ../../src/Translations/StoreTranslations.php:896
 msgid "We could not process this card. Please try again."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:878
+#: ../../src/Translations/StoreTranslations.php:882
 msgid "Payment was declined by the card issuer."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:879
+#: ../../src/Translations/StoreTranslations.php:883
 msgid "3D Secure authentication failed. Please try another card."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:880, ../../src/Translations/StoreTranslations.php:882, ../../src/Translations/StoreTranslations.php:883, ../../src/Translations/StoreTranslations.php:889, ../../src/Translations/StoreTranslations.php:899
+#: ../../src/Translations/StoreTranslations.php:884, ../../src/Translations/StoreTranslations.php:886, ../../src/Translations/StoreTranslations.php:887, ../../src/Translations/StoreTranslations.php:893, ../../src/Translations/StoreTranslations.php:903
 msgid "A technical error occurred. Please contact support."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:881
+#: ../../src/Translations/StoreTranslations.php:885
 msgid "The card linked to this subscription has expired. Please update the card."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:888
+#: ../../src/Translations/StoreTranslations.php:892
 msgid "We could not save the card. Please try again."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:893
+#: ../../src/Translations/StoreTranslations.php:897
 msgid "We could not complete the operation. Please try another card."
 msgstr ""
 
-#: ../../src/Translations/StoreTranslations.php:896
+#: ../../src/Translations/StoreTranslations.php:900
 msgid "Service temporarily unavailable. Please try again in a moment."
 msgstr ""
 
@@ -3841,25 +3856,31 @@ msgstr ""
 msgid "Mercado Pago: the Smart Pix payment status could not be reconciled automatically. Review the order and its payment in the Mercado Pago panel."
 msgstr ""
 
-#: ../../src/SmartPix/UseCases/SmartPixRefundReconciler.php:92, ../../src/SmartPix/UseCases/SmartPixRefundReconciler.php:276
+#: ../../src/SmartPix/UseCases/SmartPixRefundReconciler.php:93, ../../src/SmartPix/UseCases/SmartPixRefundReconciler.php:277
 msgid "Mercado Pago: payment refunded."
 msgstr ""
 
-#: ../../src/SmartPix/UseCases/SmartPixRefundReconciler.php:124
+#: ../../src/SmartPix/UseCases/SmartPixRefundReconciler.php:125
 msgid "Mercado Pago: partial refund of %s."
 msgstr ""
 
 #. translators: %s: Mercado Pago Order ID
-#: ../../src/SmartPix/Adapters/Notification/SmartPixNotificationLinkage.php:232
+#: ../../src/SmartPix/Adapters/Notification/SmartPixNotificationLinkage.php:231
 msgid "Mercado Pago: a Smart Pix payment (Order %s) was approved after this order was paid with another method. Review it in the Mercado Pago panel and refund it if it is a duplicate."
 msgstr ""
 
 #. translators: %s: Mercado Pago Order ID
-#: ../../src/SmartPix/Adapters/Notification/SmartPixNotificationLinkage.php:240
+#: ../../src/SmartPix/Adapters/Notification/SmartPixNotificationLinkage.php:239
 msgid "Mercado Pago: a Smart Pix payment (Order %s) was approved after another payment method was selected for this order. Review it in the Mercado Pago panel before changing the order."
 msgstr ""
 
 #. translators: %s: Mercado Pago payment id
 #: ../../src/SmartPix/Adapters/WooCommerce/SmartPixLegacyPaymentNotice.php:67
 msgid "Mercado Pago: payment %s was approved on an order with a Smart Pix payment. The order status was not changed; check whether a refund is needed."
+msgstr ""
+
+#. translators: %1$d: WooCommerce refund number, %2$s: refund amount.
+#: src/Hooks/Order.php
+#, php-format
+msgid "Mercado Pago: refund #%1$d confirmed for %2$s."
 msgstr ""

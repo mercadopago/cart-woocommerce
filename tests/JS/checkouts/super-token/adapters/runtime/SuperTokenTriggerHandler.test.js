@@ -213,6 +213,40 @@ describe('SuperTokenTriggerHandler', () => {
     });
   });
 
+  describe('Checkout Pro Fast Payments row detection', () => {
+    const LOADER = '<div class="payment_box payment_method_woo-mercado-pago-basic"><div class="mp-fp-cho-pro-loader"></div></div>';
+
+    it('Given the Mercado Pago radio is checked and its row hosts Fast Payments, When queried, Then the row is active', () => {
+      document.body.innerHTML = `<input id="payment_method_woo-mercado-pago-basic" value="woo-mercado-pago-basic" type="radio" checked />${LOADER}`;
+      const { handler } = build();
+
+      expect(handler.checkoutProFastPaymentsRowIsActive()).toBe(true);
+    });
+
+    it('Given the Blocks Mercado Pago radio is checked inside a Fast Payments block, When queried, Then the row is active', () => {
+      document.body.innerHTML = '<input id="radio-control-wc-payment-method-options-woo-mercado-pago-basic" value="woo-mercado-pago-basic" type="radio" checked />'
+        + '<div class="mp-fp-cho-pro-blocks"><div class="mp-fp-cho-pro-loader"></div></div>';
+      const { handler } = build();
+
+      expect(handler.checkoutProFastPaymentsRowIsActive()).toBe(true);
+    });
+
+    it('Given the Mercado Pago radio is checked without the Fast Payments row, When queried, Then it is not active', () => {
+      document.body.innerHTML = '<input id="payment_method_woo-mercado-pago-basic" value="woo-mercado-pago-basic" type="radio" checked />';
+      const { handler } = build();
+
+      expect(handler.checkoutProFastPaymentsRowIsActive()).toBe(false);
+    });
+
+    it('Given another gateway is selected while the Fast Payments row exists, When queried, Then it is not active', () => {
+      document.body.innerHTML = '<input id="payment_method_woo-mercado-pago-basic" value="woo-mercado-pago-basic" type="radio" />'
+        + `<input id="payment_method_woo-mercado-pago-pix" value="woo-mercado-pago-pix" type="radio" checked />${LOADER}`;
+      const { handler } = build();
+
+      expect(handler.checkoutProFastPaymentsRowIsActive()).toBe(false);
+    });
+  });
+
   describe('lastException', () => {
     it('Given an exception is stored, When queried, Then it is readable and reported as present', () => {
       const { handler } = build();

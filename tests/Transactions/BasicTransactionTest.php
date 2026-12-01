@@ -3,6 +3,7 @@
 namespace MercadoPago\Woocommerce\Tests\Transactions;
 
 use MercadoPago\Woocommerce\Tests\Traits\TransactionMock;
+use MercadoPago\Woocommerce\Tests\Traits\TransactionPayloadFixture;
 use Mockery\MockInterface;
 use PHPUnit\Framework\Constraint\IsType;
 use PHPUnit\Framework\TestCase;
@@ -11,10 +12,12 @@ use MercadoPago\Woocommerce\Transactions\BasicTransaction;
 use MercadoPago\Woocommerce\Entities\Metadata\PaymentMetadata;
 use MercadoPago\Woocommerce\Gateways\BasicGateway;
 use Mockery;
+use WP_Mock;
 
 class BasicTransactionTest extends TestCase
 {
     use TransactionMock;
+    use TransactionPayloadFixture;
 
     private string $transactionClass = BasicTransaction::class;
 
@@ -23,6 +26,97 @@ class BasicTransactionTest extends TestCase
      * @var MockInterface|BasicTransaction
      */
     private $transaction;
+
+    /**
+     * @dataProvider basicConstructorOptionsProvider
+     */
+    public function testConstructorBuildsPreferencePayload(
+        array $fixtureOptions,
+        array $paymentMethods,
+        array $backUrls,
+        ?string $autoReturn,
+        string $checkoutType
+    ): void {
+        $fixture = $this->prepareTransactionPayloadFixture(BasicGateway::class, $fixtureOptions);
+        if ($fixtureOptions['gateway_options']['success_url'] === '') {
+            WP_Mock::userFunction('esc_url')
+                ->with('https://shop.example.test/return?order=101&#038;key=synthetic')
+                ->twice()
+                ->andReturn('https://shop.example.test/sanitized-return?order=101&#038;key=synthetic');
+            WP_Mock::userFunction('esc_url')
+                ->with('https://shop.example.test/cancel?order=101&#038;key=synthetic')
+                ->once()
+                ->andReturn('https://shop.example.test/sanitized-cancel?order=101&#038;key=synthetic');
+        }
+
+        $transaction = new BasicTransaction($fixture['gateway'], $fixture['order']);
+        $payload = $transaction->transaction;
+
+        $this->assertTransactionPayloadItems($payload, 'BRL', true);
+        $this->assertTransactionPayloadMetadata($payload, 'smart', $checkoutType);
+        $this->assertTransactionPreferenceDetails($payload);
+        $this->assertSame('', $payload['metadata']['test_mode']);
+        $this->assertSame($paymentMethods, $payload['payment_methods']);
+        $this->assertSame($backUrls, $payload['back_urls']);
+        $this->assertSame('https://notify.example.test/hooks?wc-api=WC_WooMercadoPago_Basic_Gateway&source_news=ipn', $payload['notification_url']);
+        $this->assertSame(123456, $payload['sponsor_id']);
+        if ($autoReturn === null) {
+            $this->assertArrayNotHasKey('auto_return', $payload);
+        } else {
+            $this->assertSame($autoReturn, $payload['auto_return']);
+        }
+        $this->assertArrayNotHasKey('purpose', $payload);
+    }
+
+    public function basicConstructorOptionsProvider(): array
+    {
+        return [
+            'configured installments, exclusions and return URLs' => [
+                [
+                    'gateway_options' => [
+                        'method' => 'modal',
+                        'installments' => '6',
+                        'auto_return' => 'yes',
+                        'success_url' => 'https://merchant.example.test/success',
+                        'failure_url' => 'https://merchant.example.test/failure',
+                        'pending_url' => 'https://merchant.example.test/pending',
+                    ],
+                    'ex_payments' => ['visa', 'master'],
+                ],
+                [
+                    'excluded_payment_methods' => [['id' => 'visa'], ['id' => 'master']],
+                    'installments' => 6,
+                ],
+                [
+                    'success' => 'https://merchant.example.test/success',
+                    'failure' => 'https://merchant.example.test/failure',
+                    'pending' => 'https://merchant.example.test/pending',
+                ],
+                'approved',
+                'modal',
+            ],
+            'zero installments and sanitized fallback URLs' => [
+                [
+                    'gateway_options' => [
+                        'installments' => '0',
+                        'auto_return' => 'no',
+                        'success_url' => '',
+                        'failure_url' => '',
+                        'pending_url' => '',
+                    ],
+                    'ex_payments' => [],
+                ],
+                ['excluded_payment_methods' => [], 'installments' => 12],
+                [
+                    'success' => 'https://shop.example.test/sanitized-return?order=101&key=synthetic',
+                    'failure' => 'https://shop.example.test/sanitized-cancel?order=101&key=synthetic',
+                    'pending' => 'https://shop.example.test/sanitized-return?order=101&key=synthetic',
+                ],
+                null,
+                'redirect',
+            ],
+        ];
+    }
 
     public function testExtendInternalMetadata(): void
     {

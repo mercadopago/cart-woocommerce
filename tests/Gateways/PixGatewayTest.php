@@ -3234,6 +3234,78 @@ class PixGatewayTest extends TestCase
         $this->gateway->checkPixPaymentStatus();
     }
 
+    /**
+     * An approved conventional Pix on an order owned by Smart Pix is not applied to the order but is
+     * passed to the multiple approved payments metric.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testCheckPixPaymentStatusCountsAnApprovedPixOnAnOrderOwnedBySmartPix(): void
+    {
+        $order = Mockery::mock('WC_Order');
+
+        $this->mockFormWithCustomSetup(function ($mock) {
+            $mock->shouldReceive('sanitizedPostData')->with('nonce')->andReturn('valid-nonce');
+            $mock->shouldReceive('sanitizedPostData')->with('order_id')->andReturn(123);
+            $mock->shouldReceive('sanitizedPostData')->with('order_key')->andReturn('wc_order_correct');
+        });
+
+        \WP_Mock::userFunction('wp_verify_nonce')
+            ->with('valid-nonce', PixGateway::PIX_STATUS_NONCE)
+            ->andReturn(true);
+
+        \WP_Mock::userFunction('wc_get_order')
+            ->with(123)
+            ->andReturn($order);
+
+        $order->shouldReceive('get_order_key')->andReturn('wc_order_correct');
+
+        $this->gateway->mercadopago->orderMetadata
+            ->shouldReceive('getPaymentsIdMeta')
+            ->with($order)
+            ->andReturn('pay-123');
+
+        $response = Mockery::mock(\MercadoPago\Woocommerce\Api\Http\HttpResponse::class);
+        $response->shouldReceive('getStatus')->andReturn(200);
+        $response->shouldReceive('getData')->andReturn(['status' => 'approved']);
+
+        $this->gateway->mercadopago->helpers->requester
+            ->shouldReceive('get')
+            ->with('/v1/payments/pay-123', Mockery::type('array'))
+            ->andReturn($response);
+
+        $this->gateway->orderMeta = Mockery::mock(\MercadoPago\Woocommerce\Hooks\OrderMeta::class);
+        $this->gateway->orderMeta
+            ->shouldReceive('get')
+            ->with($order, 'pix_payment_approved')
+            ->andReturn(false);
+        $this->gateway->orderMeta->shouldNotReceive('update');
+
+        $this->gateway->mercadopago->orderStatus = Mockery::mock(\MercadoPago\Woocommerce\Order\OrderStatus::class);
+        $this->gateway->mercadopago->orderStatus
+            ->shouldReceive('processStatus')
+            ->once()
+            ->with('approved', ['status' => 'approved'], $order, Mockery::type('string'))
+            ->andReturn(false);
+        // Smart Pix order: the approved conventional Pix goes to the multiple approved payments metric.
+        $this->gateway->mercadopago->orderStatus
+            ->shouldReceive('isOwnedBySmartPixOrders')
+            ->once()
+            ->with($order)
+            ->andReturn(true);
+        $this->gateway->mercadopago->orderStatus
+            ->shouldReceive('recordApprovedPaymentsOnSmartPixOrder')
+            ->once()
+            ->with($order, ['status' => 'approved']);
+
+        \WP_Mock::userFunction('wp_send_json_success')
+            ->once()
+            ->with(['status' => 'not_applied', 'message' => 'Payment status was not applied']);
+
+        $this->gateway->checkPixPaymentStatus();
+    }
+
     private function arrangeApprovedStatusPoll(): \Mockery\MockInterface
     {
         $order = Mockery::mock('WC_Order');
