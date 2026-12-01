@@ -69,13 +69,19 @@ final class SmartPixCoreMonitorMetricSink implements SmartPixMetricSink
 
         return new self(
             $environment,
-            is_string($woocommerceVersion) ? $woocommerceVersion : '',
-            is_string($pluginVersion) ? $pluginVersion : '',
+            self::versionString($woocommerceVersion),
+            self::versionString($pluginVersion),
             $context,
             is_string($custId) ? $custId : null,
             is_string($platformUrl) ? $platformUrl : null,
             is_string($platformUrl) ? SmartPixMetricPage::current($platformUrl) : null
         );
+    }
+
+    /** @param mixed $version */
+    private static function versionString($version): string
+    {
+        return is_string($version) ? $version : '';
     }
 
     /** @param array<string, string> $details */

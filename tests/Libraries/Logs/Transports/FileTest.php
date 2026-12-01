@@ -24,7 +24,7 @@ class FileTest extends TestCase
     protected function setUp(): void
     {
         WP_Mock::setUp();
-        $this->logger = Mockery::mock('WC_Logger');
+        $this->logger = Mockery::mock('WC_Logger_Interface');
         WP_Mock::userFunction('wc_get_logger', [
             'times' => 1,
             'return' => $this->logger,

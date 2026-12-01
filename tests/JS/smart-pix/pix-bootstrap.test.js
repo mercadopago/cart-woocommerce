@@ -1,6 +1,6 @@
 const source = '../../../assets/js/checkouts/pix/mp-pix-bootstrap.js';
 const attribute = 'data-mp-smart-pix-bootstrap';
-const enabledClass = 'mp-smart-pix-bootstrap-enabled';
+const watchdogAttribute = 'data-mp-smart-pix-bootstrap-watching';
 
 function mount(busy = null, id = 'mp-checkout-pix-root') {
   const host = document.createElement('div');
@@ -29,7 +29,7 @@ function start() {
 beforeEach(() => {
   jest.useFakeTimers();
   document.body.innerHTML = '';
-  document.documentElement.classList.remove(enabledClass);
+  document.documentElement.removeAttribute(watchdogAttribute);
 });
 
 afterEach(() => {
@@ -38,11 +38,11 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-it('arms the recovery before activating first-paint presentation', () => {
+it('bounds the handoff while preserving conventional Pix and its aria state', () => {
   const host = mount();
   start();
-  expect(document.documentElement.classList.contains(enabledClass)).toBe(true);
-  expect(host.getAttribute('aria-busy')).toBe('true');
+  expect(document.documentElement.hasAttribute(watchdogAttribute)).toBe(true);
+  expect(host.getAttribute('aria-busy')).toBeNull();
   expect(host.getAttribute(attribute)).toBe('pending');
   jest.advanceTimersByTime(29999);
   expect(host.getAttribute(attribute)).toBe('pending');
@@ -55,21 +55,22 @@ it('arms the recovery before activating first-paint presentation', () => {
   expect(host.querySelector('pix-template').hasAttribute('hidden')).toBe(false);
 });
 
-it('discovers PHP fragments and later Blocks mounts before waiting for the bundle', async () => {
+it('watches PHP fragments and later Blocks mounts without marking them busy', async () => {
   start();
   const container = document.createElement('section');
   container.appendChild(mount());
   document.body.appendChild(container);
   await Promise.resolve();
   const host = container.firstElementChild;
-  expect(host.getAttribute('aria-busy')).toBe('true');
+  expect(host.getAttribute('aria-busy')).toBeNull();
   jest.advanceTimersByTime(30000);
   expect(host.getAttribute(attribute)).toBe('fallback');
 });
 
-it.each([null, 'false', 'true'])('hands off to the bundle and restores previous aria-busy=%s', async (busy) => {
+it.each([null, 'false', 'true'])('hands off without taking ownership of aria-busy=%s', async (busy) => {
   const host = mount(busy);
   start();
+  expect(host.getAttribute('aria-busy')).toBe(busy);
   host.setAttribute(attribute, 'complete');
   await Promise.resolve();
   expect(host.getAttribute('aria-busy')).toBe(busy);
@@ -96,7 +97,7 @@ it('cleans detached hosts and arms a new bounded wait if they are inserted again
   expect(host.hasAttribute('aria-busy')).toBe(false);
   document.body.appendChild(host);
   await Promise.resolve();
-  expect(host.getAttribute('aria-busy')).toBe('true');
+  expect(host.getAttribute('aria-busy')).toBeNull();
   jest.advanceTimersByTime(30000);
   expect(host.getAttribute(attribute)).toBe('fallback');
 });
@@ -126,7 +127,7 @@ it('releases pending presentation when leaving', () => {
   window.dispatchEvent(new Event('pagehide'));
   expect(host.getAttribute(attribute)).toBe('fallback');
   expect(host.getAttribute('aria-busy')).toBe('false');
-  expect(document.documentElement.classList.contains(enabledClass)).toBe(false);
+  expect(document.documentElement.hasAttribute(watchdogAttribute)).toBe(false);
   expect(jest.getTimerCount()).toBe(0);
 });
 
@@ -139,8 +140,8 @@ it('recovers observation for new checkout fragments after history-cache restorat
   old.remove();
   const fresh = mount();
   await Promise.resolve();
-  expect(document.documentElement.classList.contains(enabledClass)).toBe(true);
-  expect(fresh.getAttribute('aria-busy')).toBe('true');
+  expect(document.documentElement.hasAttribute(watchdogAttribute)).toBe(true);
+  expect(fresh.getAttribute('aria-busy')).toBeNull();
   jest.advanceTimersByTime(30000);
   expect(fresh.getAttribute(attribute)).toBe('fallback');
 });
@@ -151,7 +152,7 @@ it('keeps conventional Pix available when observation is unsupported', () => {
     global.MutationObserver = undefined;
     const host = mount();
     start();
-    expect(document.documentElement.classList.contains(enabledClass)).toBe(false);
+    expect(document.documentElement.hasAttribute(watchdogAttribute)).toBe(false);
     expect(host.hasAttribute('aria-busy')).toBe(false);
     expect(jest.getTimerCount()).toBe(0);
   } finally {
@@ -159,20 +160,31 @@ it('keeps conventional Pix available when observation is unsupported', () => {
   }
 });
 
-it.each([
-  ['script', 'wc_mercadopago_smart_pix-js'],
-  ['link', 'wc_mercadopago_smart_pix-css'],
-])('shows conventional Pix at once when the Smart Pix %s fails to load', (tagName, id) => {
-  // Given a pending Pix host waiting for the bundle
+it('ends the handoff immediately when the Smart Pix script fails to load', () => {
   const host = mount();
   start();
 
-  // When the Smart Pix asset fails to load
-  failToLoad(tagName, id);
+  failToLoad('script', 'wc_mercadopago_smart_pix-js');
 
-  // Then conventional Pix is released without waiting for the cap
   expect(host.getAttribute(attribute)).toBe('fallback');
   expect(host.hasAttribute('aria-busy')).toBe(false);
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+it('lets the bundle recover a CSS error for present and later hosts', async () => {
+  const host = mount();
+  start();
+  failToLoad('link', 'wc_mercadopago_smart_pix-css');
+  host.remove();
+  const replacement = mount();
+  await Promise.resolve();
+
+  expect(replacement.getAttribute(attribute)).toBe('pending');
+  expect(replacement.hasAttribute('aria-busy')).toBe(false);
+  expect(replacement.hasAttribute('data-mp-smart-pix-fallback-reason')).toBe(false);
+  expect(replacement.querySelector('pix-template').hasAttribute('hidden')).toBe(false);
+  replacement.setAttribute(attribute, 'complete');
+  await Promise.resolve();
   expect(jest.getTimerCount()).toBe(0);
 });
 
@@ -202,9 +214,9 @@ it('tags hosts released by an asset failure with the asset reason', () => {
 });
 
 it('releases a host mounted after an asset failure at once', async () => {
-  // Given the Smart Pix stylesheet already failed to load
+  // Given the Smart Pix script already failed to load
   start();
-  failToLoad('link', 'wc_mercadopago_smart_pix-css');
+  failToLoad('script', 'wc_mercadopago_smart_pix-js');
 
   // When Blocks mounts, or Classic re-renders, the Pix host afterwards
   const host = mount('false');

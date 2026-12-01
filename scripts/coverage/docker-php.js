@@ -4,6 +4,17 @@ const fs = require('fs');
 const path = require('path');
 const { createHash } = require('crypto');
 
+// CLI processes share bytecode on disk. A transferred helper may change within
+// one timestamp tick; remove only its entry, preserving measured source graphs.
+const INVALIDATE_STAGED_BYTECODE = [
+  '$cache=ini_get("opcache.file_cache");if(!$cache || !is_dir($cache))exit(0);',
+  'if(is_link($cache) || (fileperms($cache) & 0077)!==0)throw new RuntimeException("Unsafe compiler cache");',
+  '$file=$argv[1];if(substr($file,0,1)!=="/" || in_array("..",explode("/",$file),true))throw new RuntimeException("Invalid staged path");',
+  '$suffix=$file.".bin";foreach(new RecursiveIteratorIterator(new RecursiveDirectoryIterator($cache,FilesystemIterator::SKIP_DOTS)) as $entry){',
+  'if($entry->isLink())throw new RuntimeException("Compiler cache contains a link");',
+  'if($entry->isFile() && substr($entry->getPathname(),-strlen($suffix))===$suffix && !unlink($entry->getPathname()))throw new RuntimeException("Cannot invalidate staged bytecode");}',
+].join('');
+
 // Optional local-only PHP runtime. Sources keep the snapshot's absolute paths,
 // but execute on the container filesystem rather than a slow host bind mount.
 class DockerPhp {
@@ -23,6 +34,7 @@ class DockerPhp {
       if (this.staged.get(identity) === fingerprint) continue;
       await this.run('docker', ['exec', this.cid, 'mkdir', '-p', path.dirname(file)], this.root);
       await this.run('docker', ['cp', file, `${this.cid}:${file}`], this.root);
+      await this.run('docker', ['exec', '-e', 'XDEBUG_MODE=off', this.cid, 'php', '-d', 'auto_prepend_file=', '-d', 'opcache.enable_cli=0', '-r', INVALIDATE_STAGED_BYTECODE, file], this.root);
       this.staged.set(identity, fingerprint);
     }
   }

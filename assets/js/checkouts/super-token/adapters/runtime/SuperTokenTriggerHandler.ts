@@ -25,6 +25,7 @@
  * swapping them for the metrics adapter's semantic methods is a flip-time change (the active
  * metrics instance today is still the legacy one, which has no semantic methods).
  */
+import { captureTelemetryMetrics } from '@super-token/adapters/platform/checkoutTelemetryContext';
 import { LoadSuperToken } from '@super-token/useCases/LoadSuperToken';
 import type { SuperTokenBlock } from '@super-token/useCases/LoadSuperToken';
 import { FetchAndRenderPaymentMethods } from '@super-token/useCases/FetchAndRenderPaymentMethods';
@@ -107,6 +108,9 @@ const RESTORE_ERROR_MESSAGE = 'mp_super_token_restore_error';
 export class SuperTokenTriggerHandler {
   private readonly CUSTOM_CHECKOUT_BLOCKS_RADIO_SELECTOR = '[value=woo-mercado-pago-custom]';
   private readonly CUSTOM_CHECKOUT_CLASSIC_RADIO_SELECTOR = '#payment_method_woo-mercado-pago-custom';
+  private readonly CHECKOUT_PRO_RADIO_SELECTOR = '[value=woo-mercado-pago-basic]';
+  // Rendered by the server (Classic) and by basic.block.js (Blocks) only where the Mercado Pago row can host Fast Payments.
+  private readonly CHECKOUT_PRO_FAST_PAYMENTS_LOADER_SELECTOR = '.mp-fp-cho-pro-loader';
   private readonly LOADING_ANIMATION_FINISH_DELAY = 500;
   private readonly AVOID_INSTANT_REMOVAL_LOADER_DELAY = 500;
 
@@ -216,6 +220,16 @@ export class SuperTokenTriggerHandler {
     return (this.getCustomCheckoutRadioElement() as HTMLInputElement | null)?.checked;
   }
 
+  /**
+   * The Mercado Pago (Checkout Pro) row is selected and hosts Fast Payments. Its
+   * controller preloads and re-hosts the card row's list while that radio is checked, so the
+   * selected gateway is still the consumer of the render (other gateways stay out).
+   */
+  checkoutProFastPaymentsRowIsActive(): boolean {
+    const radio = document.querySelector<HTMLInputElement>(this.CHECKOUT_PRO_RADIO_SELECTOR);
+    return radio?.checked === true && !!document.querySelector(this.CHECKOUT_PRO_FAST_PAYMENTS_LOADER_SELECTOR);
+  }
+
   resetFlow(): void {
     this.mpSuperTokenAuthenticator.reset();
     // The reset abandons the in-flight load, so the reload that follows cannot be discarded as a repeat.
@@ -230,14 +244,15 @@ export class SuperTokenTriggerHandler {
   }
 
   finalizeResetTail(): void {
+    const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     setTimeout(async () => {
       window.mpCustomCheckoutHandler?.cardForm?.removeLoadSpinner();
       window.mpCustomCheckoutHandler?.eventHandler?.hideCheckoutClassicLoader();
 
       try {
-        await this.restorePreloadedPaymentMethod();
+        await this.restorePreloadedPaymentMethod(metrics);
       } catch (error) {
-        this.mpSuperTokenMetrics.sendMetric(
+        metrics.sendMetric(
           RESTORE_ERROR_METRIC,
           toTelemetryErrorMessage(error, 'unknown'),
           RESTORE_ERROR_MESSAGE,
@@ -254,9 +269,9 @@ export class SuperTokenTriggerHandler {
     }, this.AVOID_INSTANT_REMOVAL_LOADER_DELAY);
   }
 
-  restorePreloadedPaymentMethod(): Promise<void> {
+  restorePreloadedPaymentMethod(metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics)): Promise<void> {
     return this.restorePreloadedUseCase.execute({
-      session: new LegacyRestoreSession(this, this.mpSuperTokenMetrics),
+      session: new LegacyRestoreSession(this, metrics),
     });
   }
 
@@ -278,7 +293,7 @@ export class SuperTokenTriggerHandler {
   fetchAndRenderSuperTokenPaymentMethods(): Promise<void> {
     return this.fetchAndRenderUseCase.execute({
       session: new LegacyTriggerSession(this),
-      metrics: createFetchAndRenderMetrics(this.mpSuperTokenMetrics),
+      metrics: createFetchAndRenderMetrics(captureTelemetryMetrics(this.mpSuperTokenMetrics)),
     });
   }
 
@@ -292,13 +307,13 @@ export class SuperTokenTriggerHandler {
     if (this.cacheMetricsDispatched) return;
 
     this.cacheMetricsDispatched = true;
-    this.mpSuperTokenMetrics.sendStaleCacheMetrics().catch(() => {}); // fire-and-forget: must not delay checkout flow
+    captureTelemetryMetrics(this.mpSuperTokenMetrics).sendStaleCacheMetrics().catch(() => {}); // fire-and-forget: must not delay checkout flow
   }
 
   loadSuperToken(currentAmount: string | null): Promise<void> {
     return this.loadSuperTokenUseCase.execute({
       session: new LegacyLoadOrchestrationSession(this),
-      metrics: createLoadSuperTokenMetrics(this.mpSuperTokenMetrics),
+      metrics: createLoadSuperTokenMetrics(captureTelemetryMetrics(this.mpSuperTokenMetrics)),
       currentAmount,
     });
   }

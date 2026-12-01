@@ -41,6 +41,11 @@ import {
   normalizeBuyerEmail,
 } from '@super-token/core/checkoutSession/BuyerEmail';
 import { SITES_WITHOUT_DECIMAL_AMOUNTS } from '@super-token/core/constants';
+import {
+  captureTelemetryMetrics,
+  getCheckoutTelemetryContext,
+} from '@super-token/adapters/platform/checkoutTelemetryContext';
+import type { CheckoutTelemetryContext } from '@super-token/adapters/platform/checkoutTelemetryContext';
 
 const ACCOUNT_PAYMENT_METHODS_FALLBACK_METRIC = 'super_token_account_payment_methods_fallback';
 
@@ -159,9 +164,10 @@ export class SuperTokenAuthenticator {
     return SITES_WITHOUT_DECIMAL_AMOUNTS.includes(this.siteId);
   }
 
-  async buildAuthenticator(amount: string | null, buyerEmail: string): Promise<RawSdkAuthenticator | null> {
+  async buildAuthenticator(amount: string | null, buyerEmail: string, context?: CheckoutTelemetryContext): Promise<RawSdkAuthenticator | null> {
+    const metrics = captureTelemetryMetrics(this.metrics, context);
     if (amount === null || !this.isNormalizedAmount(amount)) {
-      this.metrics.sendMetric('super_token_skipped_invalid_amount', 'true', '');
+      metrics.sendMetric('super_token_skipped_invalid_amount', 'true', '');
       return null;
     }
 
@@ -181,49 +187,51 @@ export class SuperTokenAuthenticator {
       );
 
       if (!authenticator) {
-        this.metrics.sendMetric('super_token_authenticator_falsy', String(authenticator), `typeof:${typeof authenticator}`);
+        metrics.sendMetric('super_token_authenticator_falsy', String(authenticator), `typeof:${typeof authenticator}`);
         return null;
       }
 
       return authenticator;
     } catch (error) {
-      this.metrics.errorToBuildAuthenticator(error);
+      metrics.errorToBuildAuthenticator(error);
       return null;
     }
   }
 
-  async getSimplifiedAuth(authenticator: RawSdkAuthenticator): Promise<boolean> {
+  async getSimplifiedAuth(authenticator: RawSdkAuthenticator, context?: CheckoutTelemetryContext): Promise<boolean> {
+    const metrics = captureTelemetryMetrics(this.metrics, context);
     try {
       if (!authenticator) {
-        this.metrics.sendMetric('super_token_authenticator_null', 'getSimplifiedAuth', '');
+        metrics.sendMetric('super_token_authenticator_null', 'getSimplifiedAuth', '');
         return false;
       }
 
       return await authenticator.getSimplifiedAuth();
     } catch (error) {
-      this.metrics.errorToGetSimplifiedAuth(error);
+      metrics.errorToGetSimplifiedAuth(error);
       return false;
     }
   }
 
-  async getFastPaymentToken(authenticator: RawSdkAuthenticator): Promise<string | null> {
+  async getFastPaymentToken(authenticator: RawSdkAuthenticator, context?: CheckoutTelemetryContext): Promise<string | null> {
+    const metrics = captureTelemetryMetrics(this.metrics, context);
     try {
       if (!authenticator) {
-        this.metrics.sendMetric('super_token_authenticator_null', 'getFastPaymentToken', '');
+        metrics.sendMetric('super_token_authenticator_null', 'getFastPaymentToken', '');
         return null;
       }
 
       return await authenticator.getFastPaymentToken();
     } catch (error) {
-      this.metrics.errorToGetFastPaymentToken(error);
+      metrics.errorToGetFastPaymentToken(error);
       return null;
     }
   }
 
-  storeAuthorizedPseudotoken(pseudotoken: string): void {
+  storeAuthorizedPseudotoken(pseudotoken: string, context?: CheckoutTelemetryContext): void {
     const element = document.getElementById(this.AUTHORIZED_PSEUDOTOKEN_ELEMENT_ID) as HTMLInputElement | null;
 
-    this.metrics.registerAuthorizedPseudotoken(element ? true : false);
+    captureTelemetryMetrics(this.metrics, context).registerAuthorizedPseudotoken(element ? true : false);
 
     if (element) {
       element.value = pseudotoken;
@@ -239,6 +247,8 @@ export class SuperTokenAuthenticator {
       return Promise.resolve(null);
     }
 
+    const context = getCheckoutTelemetryContext();
+    const metrics = captureTelemetryMetrics(this.metrics, context);
     return this.coordinateAccountPaymentMethodsUseCase.execute({
       amount,
       buyerEmail: normalizedEmail,
@@ -251,8 +261,9 @@ export class SuperTokenAuthenticator {
             this,
             this.paymentMethods,
             () => generation === this.loadGeneration,
+            context,
           ),
-          metrics: this.metrics,
+          metrics,
           amount,
           buyerEmail: normalizedEmail,
           signal,
@@ -275,9 +286,10 @@ export class SuperTokenAuthenticator {
   }
 
   authorizePayment(pseudotoken: string): Promise<void> {
+    const context = getCheckoutTelemetryContext();
     return this.authorizePaymentUseCase.execute({
-      session: new LegacyAuthenticatorSession(this, this.paymentMethods),
-      metrics: this.metrics,
+      session: new LegacyAuthenticatorSession(this, this.paymentMethods, undefined, context),
+      metrics: captureTelemetryMetrics(this.metrics, context),
       pseudotoken,
     });
   }

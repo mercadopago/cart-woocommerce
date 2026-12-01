@@ -4,6 +4,8 @@ import { sendToCoreMonitor } from './coreMonitorPayload';
 import { SUPER_TOKEN_AB_VARIANT_NOT_AVAILABLE } from './constants';
 import type { CoreMonitorPayload } from './coreMonitorPayload';
 import { MelidataAdapter } from './MelidataAdapter';
+import { getCheckoutTelemetryContext } from './checkoutTelemetryContext';
+import type { CheckoutTelemetryContext } from './checkoutTelemetryContext';
 import type { RestoreErrorReason } from '@super-token/useCases/RestorePreloadedPaymentMethod';
 import {
   toTelemetryErrorMessage,
@@ -55,6 +57,18 @@ export class CoreMonitorMetricsAdapter implements MetricsPort {
 
   private readonly resolveSdk: () => RawMpSdkInstance | undefined;
   private readonly melidata: MelidataAdapter;
+  private telemetryContext?: CheckoutTelemetryContext;
+
+  captureTelemetry(context?: CheckoutTelemetryContext): this {
+    const captured = Object.create(this) as this;
+    const snapshot = context ?? this.telemetryContext ?? getCheckoutTelemetryContext();
+    captured.telemetryContext = Object.freeze({
+      checkout_row: snapshot.checkout_row,
+      ab_variant: snapshot.ab_variant === 'cho_pro_A' || snapshot.ab_variant === 'cho_pro_B'
+        ? snapshot.ab_variant : 'not_available',
+    });
+    return captured;
+  }
 
   constructor(
     sdk: RawMpSdkInstance | undefined | (() => RawMpSdkInstance | undefined),
@@ -94,7 +108,7 @@ export class CoreMonitorMetricsAdapter implements MetricsPort {
       sdk_instance_id: this.getSdkInstanceId(),
       cust_id: this.CUST_ID,
       js_version: this.SUPER_TOKEN_JS_VERSION,
-      ab_variant: SUPER_TOKEN_AB_VARIANT_NOT_AVAILABLE,
+      ...(this.telemetryContext ?? getCheckoutTelemetryContext()),
     };
 
     if (errorCode) {
@@ -116,7 +130,13 @@ export class CoreMonitorMetricsAdapter implements MetricsPort {
   }
 
   sendMetric(metricName: string, value: unknown, message: string, errorCode: string | null = null): void {
-    sendToCoreMonitor(metricName, this.buildPayload(value, message, errorCode));
+    const payload = this.buildPayload(value, message, errorCode);
+    const { checkout_row: row, ab_variant: variant, sdk_instance_id: sdkId } = payload.details;
+    const isCheckoutProExperiment = row === 'chopro' || variant === 'cho_pro_A' || variant === 'cho_pro_B';
+    if (isCheckoutProExperiment && sdkId === 'Unknown') {
+      payload.details.sdk_instance_id = 'not_available';
+    }
+    sendToCoreMonitor(metricName, payload);
   }
 
   private normalizeErrorMessage(error: unknown): string {
@@ -176,6 +196,9 @@ export class CoreMonitorMetricsAdapter implements MetricsPort {
       if (secret) message = message.split(secret).join('[REDACTED]');
     });
     const payload = this.buildPayload('1', message.slice(0, 4096));
+    // This shared diagnostic belongs to Smart Pix, not the Super Token row experiment.
+    delete payload.details.checkout_row;
+    payload.details.ab_variant = SUPER_TOKEN_AB_VARIANT_NOT_AVAILABLE;
     payload.details.event = 'eligibility_failed';
     const code = String(fields.errorCode || fields.code || '');
     payload.details.reason = /^[A-Za-z0-9][A-Za-z0-9_./ -]{0,127}$/.test(code)

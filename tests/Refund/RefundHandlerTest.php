@@ -2067,6 +2067,33 @@ class RefundHandlerTest extends TestCase
         $this->refundHandler->processRefund(100.00);
     }
 
+    public function testMissingOrderPreservesPermissionErrorAndNullCheckoutMetric(): void
+    {
+        $this->userCanManageWoocommerce = false;
+        $this->refundHandler = new RefundHandler($this->requester, false, $this->mercadopagoMock);
+        $this->requester->shouldReceive('get', 'post', 'put', 'delete')->never();
+        $this->mercadopagoMock->orderMetadata->shouldNotReceive('getPaymentContract');
+
+        $datadog = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Metrics\Datadog::class);
+        $datadog->shouldReceive('sendEvent')->once()->withArgs(static function (...$args) {
+            return $args === ['woo_refund_error', '0', RefundException::TYPE_NO_PERMISSION, null];
+        });
+        $this->injectDatadogMock($datadog);
+
+        $this->mercadopagoMock->logs->file = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Logs\Transports\File::class);
+        $this->mercadopagoMock->logs->file->shouldReceive('error')->once()
+            ->with('Unexpected refund error: no_permission', 'MercadoPago_RefundHandler');
+
+        try {
+            $this->refundHandler->processRefund(100.00);
+            $this->fail('A missing order must preserve the permission error');
+        } catch (\Exception $actual) {
+            $this->assertSame(\Exception::class, get_class($actual));
+            $this->assertSame(RefundException::TYPE_NO_PERMISSION, $actual->getMessage());
+            $this->assertSame(0, $actual->getCode());
+        }
+    }
+
     public function testUnexpectedMetadataFailureIsRethrownWithoutRefundRequestOrPersistence(): void
     {
         $failure = new \RuntimeException('Metadata read failed', 17);

@@ -6,8 +6,8 @@ use Exception;
 use MercadoPago\Woocommerce\Configs\Seller;
 use MercadoPago\Woocommerce\Exceptions\OrderStatusLockException;
 use MercadoPago\Woocommerce\Exceptions\PixCompletionException;
+use MercadoPago\Woocommerce\Gateways\CustomGateway;
 use MercadoPago\Woocommerce\Gateways\PixGateway;
-use MercadoPago\Woocommerce\Libraries\Singleton\Singleton;
 use MercadoPago\Woocommerce\Order\OrderMetadata;
 use MercadoPago\Woocommerce\Configs\Store;
 use MercadoPago\Woocommerce\Helpers\Cron;
@@ -25,6 +25,7 @@ use MercadoPago\Woocommerce\Translations\StoreTranslations;
 use MercadoPago\Woocommerce\Libraries\Logs\Logs;
 use MercadoPago\Woocommerce\Libraries\Metrics\Datadog;
 use WC_Order;
+use WC_Order_Refund;
 use WP_Post;
 
 if (!defined('ABSPATH')) {
@@ -47,8 +48,6 @@ class Order
 
     private Store $store;
 
-    private Seller $seller;
-
     private Scripts $scripts;
 
     private Url $url;
@@ -61,11 +60,9 @@ class Order
 
     private CurrentUser $currentUser;
 
-    private Requester $requester;
-
     private Logs $logs;
 
-    private Singleton $datadog;
+    private Datadog $datadog;
 
     private ?SmartPixOrderSync $smartPixOrderSync = null;
 
@@ -73,6 +70,8 @@ class Order
      * @const
      */
     private const NONCE_ID = 'MP_ORDER_NONCE';
+
+    private const CONFIRMED_REFUND_NOTE_ID = '_mp_confirmed_refund_note_id';
 
     /**
      * Order constructor
@@ -121,17 +120,17 @@ class Order
         $this->adminTranslations = $adminTranslations;
         $this->storeTranslations = $storeTranslations;
         $this->store             = $store;
-        $this->seller            = $seller;
         $this->scripts           = $scripts;
         $this->url               = $url;
         $this->nonce             = $nonce;
         $this->endpoints         = $endpoints;
         $this->cron              = $cron;
         $this->currentUser       = $currentUser;
-        $this->requester         = $requester;
         $this->logs              = $logs;
         $this->datadog           = Datadog::getInstance();
         $this->smartPixOrderSync = $smartPixOrderSync;
+        // Retain constructor compatibility without storing dependencies this hook no longer uses.
+        unset($seller, $requester);
 
         $this->registerStatusSyncMetaBox();
         $this->registerSyncPendingStatusOrdersAction();
@@ -150,6 +149,45 @@ class Order
         add_filter('woocommerce_gateway_title', [$this, 'adminPaymentMethodTitle'], 20, 2);
         add_action('woocommerce_before_order_object_save', [$this->orderMetadata, 'prepareSmartPixOrderIdCustomField']);
         add_action('woocommerce_order_status_changed', [$this->orderStatus, 'clearPixMediationMarker'], 10, 4);
+        add_action('woocommerce_refund_created', [$this, 'addConfirmedCardRefundNote'], 10, 2);
+    }
+
+    /** @param array<string, mixed> $args Arguments passed to wc_create_refund(). */
+    public function addConfirmedCardRefundNote(int $refundId, array $args): void
+    {
+        if (empty($args['refund_payment'])) {
+            return;
+        }
+
+        try {
+            $refund = wc_get_order($refundId);
+            if (
+                !$refund instanceof WC_Order_Refund || !$refund->get_refunded_payment()
+                || $refund->get_meta(self::CONFIRMED_REFUND_NOTE_ID)
+            ) {
+                return;
+            }
+
+            $order = wc_get_order($refund->get_parent_id());
+            if (!$order instanceof WC_Order || $order->get_payment_method() !== CustomGateway::ID) {
+                return;
+            }
+
+            $amount = wp_strip_all_tags(wc_price($refund->get_amount(), ['currency' => $refund->get_currency()]));
+            $noteId = $order->add_order_note(sprintf(
+                /* translators: %1$d: WooCommerce refund number, %2$s: refund amount. */
+                __('Mercado Pago: refund #%1$d confirmed for %2$s.', 'woocommerce-mercadopago'),
+                $refundId,
+                $amount
+            ));
+
+            if ($noteId > 0) {
+                $refund->update_meta_data(self::CONFIRMED_REFUND_NOTE_ID, $noteId);
+                $refund->save_meta_data();
+            }
+        } catch (\Throwable $failure) {
+            $this->logs->file->error('Could not record the note for confirmed refund #' . $refundId, __CLASS__);
+        }
     }
 
     /**
@@ -788,7 +826,7 @@ class Order
     /**
      * Register/Unregister cron job that sync pending orders
      *
-     * @param string $enabled
+     * @param string $value
      *
      * @return void
      */

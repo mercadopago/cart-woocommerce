@@ -1,0 +1,28 @@
+<?php
+
+/**
+ * A concurrent request can change the cache between reads, including while a lock is acquired.
+ *
+ * @param string $transient
+ * @return mixed
+ * @phpstan-impure
+ */
+function get_transient($transient) {}
+
+/**
+ * The AJAX wp_die handler is filterable and may return; keep explicit stop guards reachable.
+ *
+ * @param mixed $value
+ * @param int|null $status_code
+ * @param int $flags
+ * @phpstan-return void
+ */
+function wp_send_json_error($value = null, $status_code = null, $flags = 0) {}
+
+/**
+ * @param mixed $value
+ * @param int|null $status_code
+ * @param int $flags
+ * @phpstan-return void
+ */
+function wp_send_json_success($value = null, $status_code = null, $flags = 0) {}

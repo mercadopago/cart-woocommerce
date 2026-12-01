@@ -13,6 +13,7 @@ beforeAll(() => {
     window.wp = {
         element: React,
         htmlEntities: { decodeEntities: (value) => value },
+        data: { select: () => ({ hasValidationErrors: () => false }), dispatch: () => ({}) },
     };
     window.wc = {
         wcBlocksRegistry: {
@@ -20,6 +21,7 @@ beforeAll(() => {
         },
         blocksCheckout: { extensionCartUpdate: jest.fn() },
         wcSettings: { getSetting: () => settings },
+        wcBlocksData: { VALIDATION_STORE_KEY: 'validation', CART_STORE_KEY: 'cart' },
     };
     window.IS_REACT_ACT_ENVIRONMENT = true;
     window.sendMetric = jest.fn();
@@ -126,6 +128,30 @@ describe('Pix Block lifecycle contract', () => {
         act(() => document.dispatchEvent(new CustomEvent('mp_smart_pix_bundle_ready')));
         expect(create).toHaveBeenCalledTimes(1);
     });
+    it('keeps the conventional payment observer while checkout is busy and mounts once idle', () => {
+        const view = renderPix({ checkoutStatus: { isIdle: false } });
+        const conventional = view.subscriptions.payment.mock.calls[0][0];
+        const unsubscribe = view.props.eventRegistration.onPaymentSetup.mock.results[0].value;
+        const lifecycle = { mount: jest.fn(), refresh: jest.fn(), destroy: jest.fn() };
+        const create = jest.fn(() => lifecycle);
+        window.mpSmartPixBlocksLifecycle = { create };
+
+        act(() => document.dispatchEvent(new CustomEvent('mp_smart_pix_bundle_ready')));
+
+        expect(create).not.toHaveBeenCalled();
+        expect(unsubscribe).not.toHaveBeenCalled();
+        expect(conventional()).toEqual({
+            type: 'success', meta: { paymentMethodData: { conventional_pix: '1' } },
+        });
+
+        view.rerender({ ...view.props, checkoutStatus: { isIdle: true } });
+
+        expect(unsubscribe).toHaveBeenCalledTimes(1);
+        expect(create).toHaveBeenCalledTimes(1);
+        expect(lifecycle.mount).toHaveBeenCalledTimes(1);
+        view.unmount();
+    });
+
     beforeEach(() => {
         window.mpHiddenInputDataFromBlocksCheckout = { conventional_pix: '1' };
         window.wc.blocksCheckout.extensionCartUpdate.mockClear();

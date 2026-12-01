@@ -438,7 +438,9 @@ class Dependencies
             new \MercadoPago\Woocommerce\SmartPix\Adapters\Persistence\SmartPixEffectOwnership($wpdb),
             $telemetry,
             $this->smartPixNativeEffects,
-            [$this->orderStatus, 'addSmartPixStatusNotes']
+            [$this->orderStatus, 'addSmartPixStatusNotes'],
+            null,
+            [$this->orderStatus, 'recordConfirmedSmartPixApproval']
         );
         $processor = new \MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixMutationProcessor(
             new \MercadoPago\Woocommerce\SmartPix\Adapters\Http\RealSmartPixOrderClient(
@@ -519,7 +521,9 @@ class Dependencies
             new \MercadoPago\Woocommerce\SmartPix\Adapters\Persistence\SmartPixEffectOwnership($wpdb),
             $telemetry,
             $this->smartPixNativeEffects,
-            [$this->orderStatus, 'addSmartPixStatusNotes']
+            [$this->orderStatus, 'addSmartPixStatusNotes'],
+            null,
+            [$this->orderStatus, 'recordConfirmedSmartPixApproval']
         );
         return new \MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixOrderSync(
             $this->orderMetadata,

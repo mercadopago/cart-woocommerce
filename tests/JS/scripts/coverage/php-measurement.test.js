@@ -22,17 +22,43 @@ phpTest('real PHP collector works without node_modules and rejects failed/empty 
     }
     fs.writeFileSync(path.join(fixture, 'src/Api/sample.php'), '<?php\nclass SampleDecision {\n public function decide($value) {\n if ($value) {\n return 2;\n }\n return 0;\n }\n}\n');
     fs.writeFileSync(path.join(fixture, 'tests/SampleDecisionTest.php'), '<?php namespace CoverageFixture; class SampleDecisionTest extends \\PHPUnit\\Framework\\TestCase { public function testRealDecision() { require_once __DIR__ . "/../src/Api/sample.php"; $this->assertSame((int) getenv("COVERAGE_EXPECTED"), (new \\SampleDecision())->decide(true)); } /** @dataProvider values */ public function testWithoutMeasuredCode($value) { $this->assertTrue($value); } public function values() { return [[true], "named case" => [true]]; } }');
+    // SmartPix is in the policy inventory; its directory sentinel remains excluded.
+    fs.mkdirSync(path.join(fixture, 'src/SmartPix'), { recursive: true });
+    fs.mkdirSync(path.join(fixture, 'tests/SmartPix'));
+    fs.writeFileSync(path.join(fixture, 'src/SmartPix/outside.php'), '<?php class OutsidePolicyDecision { public function value() { return 7; } }');
+    fs.writeFileSync(path.join(fixture, 'src/SmartPix/index.php'), '<?php // Directory sentinel.');
+    fs.writeFileSync(path.join(fixture, 'src/Api/untested.php'), '<?php\nclass UntestedPolicyDecision {\n public function value() {\n return 9;\n }\n}\n');
+    fs.writeFileSync(path.join(fixture, 'tests/SmartPix/OutsidePolicyDecisionTest.php'), String.raw`<?php namespace CoverageFixture;
+class OutsidePolicyDecisionTest extends \PHPUnit\Framework\TestCase {
+ public function testOutsidePolicy() { require_once __DIR__ . '/../../src/SmartPix/outside.php'; $this->assertSame(7, (new \OutsidePolicyDecision())->value()); }
+}`);
     const report = path.join(fixture, 'out/report.json');
     const execute = (root = fixture, expected = '2') => spawnSync(process.execPath, [path.join(ROOT, 'scripts/coverage/run.js'), '--root', root, '--language', 'php', '--php-profile', 'generic', '--collect-only', '--output-dir', path.join(fixture, 'out'), '--report-json', report, ...(process.env.COVERAGE_PHP_DOCKER_IMAGE ? ['--php-docker-image', process.env.COVERAGE_PHP_DOCKER_IMAGE] : [])], { cwd: root, env: { ...process.env, COVERAGE_EXPECTED: expected }, encoding: 'utf8', timeout: 60000 });
     let result = execute();
     expect(result.stderr).toBe('');
     expect(result.status).toBe(0);
     const measured = JSON.parse(fs.readFileSync(report));
+    // Candidate and baseline run sequentially through the same external PHP wrapper.
+    // A prior collection's bytecode must neither fail the next probe nor affect fingerprints.
+    const repeated = execute();
+    expect(repeated.stderr).toBe('');
+    expect(repeated.status).toBe(0);
+    const second = JSON.parse(fs.readFileSync(report));
+    expect(second.fingerprints.runtime).toBe(measured.fingerprints.runtime);
+    expect(second.results[0].modules).toEqual(measured.results[0].modules);
+
     expect(measured.runtimes.jest).toBeUndefined();
     expect(measured.runtimes.phpProfile).toBe('generic');
     expect(measured.results[0].phpBootstrap.profile).toBe('generic');
     expect(measured.results[0].phpBootstrap.allowlist).toEqual([]);
     expect(measured.results[0].files[0].path).toBe('src/Api/sample.php');
+    expect(measured.results[0].files.map(file => file.path)).toEqual(['src/Api/sample.php', 'src/Api/untested.php', 'src/SmartPix/outside.php']);
+    expect(measured.results[0].files[1].metrics.lines).toMatchObject({ covered: 0 });
+    expect(measured.results[0].files[1].metrics.lines.total).toBeGreaterThan(0);
+    const executed = JSON.parse(fs.readFileSync(path.join(fixture, 'out/php/executed-tests.json')));
+    expect(executed).toHaveLength(4);
+    expect(executed).toContain(String.raw`CoverageFixture\OutsidePolicyDecisionTest::testOutsidePolicy`);
+
     expect(measured.results[0].modules.global.branches.total).toBeGreaterThan(0);
     expect(measured.results[0].modules.global.branches.covered).toBeLessThan(measured.results[0].modules.global.branches.total);
     result = execute(fixture, '999');

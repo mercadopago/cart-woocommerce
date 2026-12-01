@@ -1,7 +1,8 @@
 # Reuse the repository's PHP 7.4 WordPress test image, outside the merchant runtime.
 ARG PHP_COVERAGE_BASE=e2e-wordpress:latest
 FROM ${PHP_COVERAGE_BASE}
-RUN pecl install xdebug-3.1.6 && docker-php-ext-enable xdebug
+RUN if ! php -r 'exit(phpversion("xdebug") === "3.1.6" ? 0 : 1);'; then pecl install xdebug-3.1.6 && docker-php-ext-enable xdebug; fi
+RUN docker-php-ext-enable opcache
 COPY scripts/coverage/php-filter.php /opt/coverage-filter.php
-RUN printf 'memory_limit=512M\nauto_prepend_file=/opt/coverage-filter.php\n' > /usr/local/etc/php/conf.d/zz-coverage.ini
+RUN mkdir -m 700 /tmp/woocommerce-coverage-opcache && printf 'memory_limit=512M\nauto_prepend_file=/opt/coverage-filter.php\nopcache.enable=1\nopcache.enable_cli=1\nopcache.optimization_level=0\nopcache.file_update_protection=0\nopcache.file_cache=/tmp/woocommerce-coverage-opcache\nopcache.file_cache_consistency_checks=1\n' > /usr/local/etc/php/conf.d/zz-coverage.ini
 ENTRYPOINT ["php"]

@@ -122,7 +122,7 @@ class PaymentMetadata
             sprintf(self::PAYMENT_METHOD_TEMPLATE, $paymentData['payment_method_id'] ?? ''),
             sprintf(self::PAID_TEMPLATE, $paymentData['paid_amount'] ?? 0),
             sprintf(self::COUPON_TEMPLATE, $paymentData['coupon_amount'] ?? 0),
-            sprintf(self::REFUND_TEMPLATE, $refundedAmount ?? 0),
+            sprintf(self::REFUND_TEMPLATE, $refundedAmount),
         ];
 
         return implode(self::FIELD_SEPARATOR, $fields);

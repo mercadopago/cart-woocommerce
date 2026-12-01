@@ -69,8 +69,14 @@ TASK-013 pre-conditions to verify before wiring:
 
 Depends on: `ports/` (implements them). Nothing inward depends on this layer.
 
-PSW-4853: runtime selection/config cookies were removed. Core Monitor emits
-`ab_variant: "not_available"` and retains `js_version` for release identification.
+`sendMetric()` normalizes an unavailable SDK ID to `not_available`
+only for captured CHO Pro context or a confirmed Checkout Pro A/B arm. The public
+SDK getter and shared Smart Pix diagnostic keep their prior contracts. See the
+[correlation inventory](../../../../../../docs/agent/checkout-pro-ab-telemetry.md).
+
+PSW-4853 removed the legacy runtime-selection experiment and its config/cookie
+reader. Without a confirmed Checkout Pro assignment, Core Monitor uses
+`ab_variant: "not_available"`; `js_version` identifies the served runtime.
 
 `ensureSuperTokenCss` checks the existing CDN stylesheet in parallel with composition.
 There is no work in local mode (no loader link). It waits at most five seconds for

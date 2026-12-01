@@ -28,7 +28,7 @@
     "phpcs": "./vendor/bin/phpcs --standard=phpcs.xml src assets templates woocommerce-mercadopago.php",
     "phpcs:security": "./vendor/bin/phpcs -q --standard=phpcs-security.xml --extensions=php src assets templates build i18n woocommerce-mercadopago.php uninstall.php index.php",
     "phpcbf": "./vendor/bin/phpcbf --standard=phpcs.xml src assets templates woocommerce-mercadopago.php tests",
-    "phpstan": "./vendor/bin/phpstan analyse src --memory-limit=1G --generate-baseline=phpstan-baseline.neon",
+    "phpstan": "./vendor/bin/phpstan analyse --memory-limit=2G",
     "rector": "./vendor/bin/rector process",
     "metrics": "./vendor/bin/phpmetrics src --report-html=./code_analysis",
     "metrics:path": "./vendor/bin/phpmetrics --report-html=./code_analysis -d",

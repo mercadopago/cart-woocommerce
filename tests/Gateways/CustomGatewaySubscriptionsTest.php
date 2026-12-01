@@ -664,6 +664,8 @@ class CustomGatewaySubscriptionsTest extends TestCase
             ->andReturn('APP_USR-sub-key');
 
         WP_Mock::userFunction('esc_js')->andReturnArg(0);
+        $this->gateway->mercadopago->sellerConfig
+            ->shouldReceive('getCredentialsPublicKey')->once()->andReturn('standard-public-key');
         WP_Mock::userFunction('wp_add_inline_script')
             ->once()
             ->withArgs(function ($handle, $script, $position) {
@@ -671,7 +673,7 @@ class CustomGatewaySubscriptionsTest extends TestCase
                     && strpos($script, 'APP_USR-sub-key') !== false
                     && strpos($script, 'window.mpSdkInstance = null') !== false
                     && $position === 'after';
-            });
+            })->andReturnTrue();
 
         $this->gateway->overridePublicKeyForSubscriptionCheckout();
         $this->addToAssertionCount(1);
@@ -820,6 +822,8 @@ class CustomGatewaySubscriptionsTest extends TestCase
         WP_Mock::userFunction('wp_dequeue_script')->never();
         WP_Mock::userFunction('wp_deregister_script')->never();
 
+        $this->gateway->mercadopago->hooks->scripts->shouldNotReceive('preserveSmartPixAfterSuperTokenRemoval');
+
         $this->gateway->dequeueSuperTokenForSubscriptionCheckout();
         $this->addToAssertionCount(1);
     }
@@ -850,6 +854,8 @@ class CustomGatewaySubscriptionsTest extends TestCase
         WP_Mock::userFunction('wp_dequeue_script')->never();
         WP_Mock::userFunction('wp_deregister_script')->never();
 
+        $this->gateway->mercadopago->hooks->scripts->shouldNotReceive('preserveSmartPixAfterSuperTokenRemoval');
+
         $this->gateway->dequeueSuperTokenForSubscriptionCheckout();
         $this->addToAssertionCount(1);
     }
@@ -870,6 +876,8 @@ class CustomGatewaySubscriptionsTest extends TestCase
             $dequeued[] = $h;
         });
         WP_Mock::userFunction('wp_deregister_script')->andReturnNull();
+
+        $this->gateway->mercadopago->hooks->scripts->shouldReceive('preserveSmartPixAfterSuperTokenRemoval')->with(true)->once();
 
         $this->gateway->dequeueSuperTokenForSubscriptionCheckout();
 
@@ -898,6 +906,8 @@ class CustomGatewaySubscriptionsTest extends TestCase
         });
         WP_Mock::userFunction('wp_deregister_script')->andReturnNull();
 
+        $this->gateway->mercadopago->hooks->scripts->shouldReceive('preserveSmartPixAfterSuperTokenRemoval')->with(true)->once();
+
         $this->gateway->dequeueSuperTokenForSubscriptionCheckout();
 
         $this->assertContains('wc_mercadopago_supertoken', $dequeued);
@@ -925,6 +935,8 @@ class CustomGatewaySubscriptionsTest extends TestCase
         });
         WP_Mock::userFunction('wp_deregister_script')->andReturnNull();
 
+        $this->gateway->mercadopago->hooks->scripts->shouldReceive('preserveSmartPixAfterSuperTokenRemoval')->with(true)->once();
+
         $this->gateway->dequeueSuperTokenForSubscriptionCheckout();
 
         $this->assertContains('wc_mercadopago_supertoken', $dequeued);
@@ -949,6 +961,8 @@ class CustomGatewaySubscriptionsTest extends TestCase
 
         WP_Mock::userFunction('wp_dequeue_script')->never();
         WP_Mock::userFunction('wp_deregister_script')->never();
+
+        $this->gateway->mercadopago->hooks->scripts->shouldNotReceive('preserveSmartPixAfterSuperTokenRemoval');
 
         $this->gateway->dequeueSuperTokenForSubscriptionCheckout();
         $this->addToAssertionCount(1);

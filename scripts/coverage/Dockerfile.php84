@@ -1,0 +1,6 @@
+# Coverage-only PHP 8.4.28 CLI bookworm; the directed/full PHP 7.4 gate is separate.
+FROM docker.io/library/php@sha256:72510d9d7b82e37d32334cc50aab6c59fa499043775a51d4b636a40149dc8a1f
+RUN docker-php-ext-enable opcache && pecl install xdebug-3.5.0 && docker-php-ext-enable xdebug
+COPY scripts/coverage/php-filter.php /opt/coverage-filter.php
+RUN mkdir -m 700 /tmp/woocommerce-coverage-opcache && printf 'memory_limit=512M\nauto_prepend_file=/opt/coverage-filter.php\nopcache.enable=1\nopcache.enable_cli=1\nopcache.optimization_level=0\nopcache.file_update_protection=0\nopcache.file_cache=/tmp/woocommerce-coverage-opcache\nopcache.file_cache_consistency_checks=1\nxdebug.mode=coverage\n' > /usr/local/etc/php/conf.d/zz-coverage.ini
+ENTRYPOINT ["php"]

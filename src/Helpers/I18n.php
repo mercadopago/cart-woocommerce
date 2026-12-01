@@ -16,8 +16,8 @@ class I18n
 
     public static function boot(AdminTranslations $admin, StoreTranslations $store)
     {
-        static::$admin = $admin;
-        static::$store = $store;
+        self::$admin = $admin;
+        self::$store = $store;
     }
 
     /**
@@ -46,7 +46,7 @@ class I18n
     {
         $keys  = explode('.', $path);
         $first = array_shift($keys);
-        $value = static::$$first;
+        $value = self::$$first;
 
         foreach ($keys as $key) {
             $value = is_array($value) ? $value[$key] : $value->$key;

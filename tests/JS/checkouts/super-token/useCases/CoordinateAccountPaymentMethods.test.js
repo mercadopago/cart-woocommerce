@@ -259,6 +259,30 @@ describe('CoordinateAccountPaymentMethods', () => {
       expect(queued).toHaveBeenCalledTimes(1);
     });
 
+    it('Given an identity waits twenty seconds in the queue, When its thirty-second deadline expires, Then its SDK work has only ten seconds', async () => {
+      let resolveQueued;
+      const onTimeout = jest.fn();
+      const queued = jest.fn(() => new Promise((resolve) => { resolveQueued = resolve; }));
+      const coordinator = new CoordinateAccountPaymentMethods();
+
+      const firstRequest = coordinator.execute(context(jest.fn(neverSettles)));
+      await jest.advanceTimersByTimeAsync(10000);
+      const queuedRequest = coordinator.execute(context(queued, { amount: '200.00', onTimeout }));
+      await jest.advanceTimersByTimeAsync(20000);
+
+      await expect(firstRequest).resolves.toBeNull();
+      expect(queued).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(9999);
+      expect(onTimeout).not.toHaveBeenCalled();
+      await jest.advanceTimersByTimeAsync(1);
+
+      await expect(queuedRequest).resolves.toBeNull();
+      expect(onTimeout).toHaveBeenCalledTimes(1);
+      expect(queued.mock.calls[0][0].aborted).toBe(true);
+      resolveQueued([{ type: 'credit_card' }]);
+      await jest.advanceTimersByTimeAsync(0);
+    });
+
     it('Given the timeout report throws, When the cap expires, Then the waiter still gets null', async () => {
       const onTimeout = jest.fn(() => { throw new Error('telemetry down'); });
       const coordinator = new CoordinateAccountPaymentMethods();

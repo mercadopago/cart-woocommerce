@@ -1,5 +1,23 @@
 <?php
 
+namespace MercadoPago\Woocommerce;
+
+if (!function_exists('MercadoPago\\Woocommerce\\add_action')) {
+    function add_action(string $tag, callable $callback, int $priority = 10, int $acceptedArgs = 1): bool
+    {
+        // Capture the callable handed to WordPress, while retaining WP_Mock's hook checks.
+        if (!empty($GLOBALS['__test_capture_refund_retry']) && $tag === 'mp_reconcile_payment_refund') {
+            $GLOBALS['__test_refund_retry_registrations'][] = [
+                'callback' => $callback,
+                'priority' => $priority,
+                'accepted_args' => $acceptedArgs,
+            ];
+        }
+        \WP_Mock::onActionAdded($tag)->react($callback, $priority, $acceptedArgs);
+        return true;
+    }
+}
+
 namespace MercadoPago\Woocommerce\Tests;
 
 use MercadoPago\Woocommerce\Admin\OnboardingNoticeMetrics;
@@ -12,6 +30,12 @@ use MercadoPago\Woocommerce\Helpers\Nonce;
 use MercadoPago\Woocommerce\Helpers\Notices;
 use MercadoPago\Woocommerce\Hooks;
 use MercadoPago\Woocommerce\Hooks\Endpoints;
+use MercadoPago\Woocommerce\Hooks\OrderMeta;
+use MercadoPago\Woocommerce\Order\OrderMetadata;
+use MercadoPago\Woocommerce\Order\OrderStatus;
+use MercadoPago\Woocommerce\Order\PixStatusRetry;
+use MercadoPago\Woocommerce\SmartPix\Adapters\WooCommerce\SmartPixRepaymentGuard;
+use MercadoPago\Woocommerce\Tests\Mocks\MercadoPagoMock;
 use MercadoPago\Woocommerce\WoocommerceMercadoPago;
 use Mockery;
 use Mockery\MockInterface;
@@ -32,8 +56,144 @@ class WoocommerceMercadoPagoTest extends TestCase
 
     protected function tearDown(): void
     {
+        unset($GLOBALS['__test_capture_refund_retry'], $GLOBALS['__test_refund_retry_registrations']);
         Mockery::close();
         WP_Mock::tearDown();
+    }
+
+    public function testInitRegistersAndExecutesRefundRetryWithAllFourArguments(): void
+    {
+        // Only the construction container is replaced; init() and setProperties() stay real.
+        $dependencies = Mockery::mock('overload:MercadoPago\\Woocommerce\\Dependencies', PluginInitDependenciesFixture::class);
+        $fixture = MercadoPagoMock::getWoocommerceMercadoPagoMock();
+        $fixture->logs->file = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Logs\Transports\File::class);
+        $fixture->pixStatusRetry = Mockery::mock(PixStatusRetry::class);
+        $fixture->smartPixOperations = Mockery::mock(\MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixOrderOperations::class);
+        $fixture->subscriptionsCredentialsValidator = Mockery::mock(\MercadoPago\Woocommerce\Helpers\SubscriptionsCredentialsValidator::class);
+        $fixture->subscriptionsHook = Mockery::mock(\MercadoPago\Woocommerce\Hooks\Subscriptions::class);
+        $fixture->funnel = Mockery::mock(Funnel::class);
+        $fixture->storeTranslations->orderStatus = [];
+        $fixture->storeTranslations->commonMessages = [];
+        $fixture->orderMetadata = new OrderMetadata(new OrderMeta(), $fixture->logs);
+        $fixture->orderStatus = new OrderStatus(
+            $fixture->storeTranslations,
+            $fixture->orderMetadata,
+            $fixture->sellerConfig,
+            $fixture->helpers->requester,
+            $fixture->logs
+        );
+        foreach (array_keys(get_class_vars(PluginInitDependenciesFixture::class)) as $property) {
+            $fixtureProperty = $property === 'countryHelper' ? 'country' : $property;
+            $dependencies->$property = $fixture->$fixtureProperty;
+        }
+
+        $plugin = $this->newPluginWithoutConstructor();
+        WP_Mock::userFunction('is_admin')->twice()->andReturn(false);
+        $fixture->pixStatusRetry->shouldReceive('register')->once();
+        $fixture->helpers->links->shouldReceive('getLinks')->once()->andReturn([
+            'admin_settings_page' => '/settings',
+            'admin_gateways_list' => '/gateways',
+            'docs_integration_introduction' => 'https://docs.test/integration',
+        ]);
+        $fixture->hooks->admin->shouldReceive('registerPluginActionLinks')->once()
+            ->with('woocommerce-mercadopago/woocommerce-mercadopago.php', Mockery::type('array'));
+        if (!extension_loaded('gd')) {
+            $fixture->helpers->notices->shouldReceive('adminNoticeWarning')->once()
+                ->with($fixture->adminTranslations->notices['missing_gd_extensions'], false);
+        }
+        $fixture->country->shouldReceive('isLanguageSupportedByPlugin')->once()->andReturn(true);
+        $fixture->country->shouldReceive('getGatewayOrder')->once()->andReturn([]);
+        $fixture->hooks->scripts->scriptHealthMonitor = Mockery::mock(\MercadoPago\Woocommerce\HealthMonitor\ScriptHealthMonitor::class);
+        $fixture->hooks->scripts->scriptHealthMonitor->shouldReceive('register')->once();
+        $fixture->helpers->actions->shouldReceive('registerActionWhenGatewayIsNotCalled')->once()->with(
+            $fixture->hooks->product,
+            'registerBeforeAddToCartForm',
+            'MercadoPago\\Woocommerce\\Gateways\\CreditsGateway',
+            'renderCreditsBanner'
+        );
+        $fixture->hooks->plugin->shouldReceive('registerEnableCreditsAction')->once()
+            ->with([$fixture->helpers->creditsEnabled, 'enableCreditsAction']);
+        $fixture->hooks->plugin->shouldReceive('executeCreditsAction')->once();
+        $fixture->hooks->plugin->shouldReceive('executePluginLoadedAction')->once();
+        $fixture->helpers->notices->shouldReceive('registerOnboardingNotice')->once()->andReturn(true);
+        $fixture->hooks->plugin->shouldReceive('registerActivatePlugin')->once()->with([$plugin, 'activatePlugin']);
+        $fixture->hooks->gateway->shouldReceive('registerSaveCheckoutSettings')->once();
+        $fixture->hooks->gateway->shouldReceive('registerNativeTogglePaymentMethodsSync')->once();
+        $fixture->storeConfig->shouldReceive('getExecuteActivate')->once()->andReturn(false);
+        $fixture->storeConfig->shouldReceive('getExecuteAfterPluginUpdate')->once()->andReturn(false);
+
+        WP_Mock::expectActionAdded('mp_reconcile_payment_refund', [$fixture->orderStatus, 'retryPaymentRefundReconciliation'], 10, 4);
+        WP_Mock::expectActionAdded('mp_smart_pix_reconcile_order', WP_Mock\Functions::type(\Closure::class), 10, 2);
+        WP_Mock::expectActionAdded('woocommerce_blocks_payment_method_type_registration', WP_Mock\Functions::type(\Closure::class));
+        WP_Mock::expectActionAdded('template_redirect', WP_Mock\Functions::type(\Closure::class), 1);
+        WP_Mock::expectFilterAdded('woocommerce_my_account_my_orders_actions', WP_Mock\Functions::type(\Closure::class), 50, 2);
+        foreach ([
+            'woocommerce_valid_order_statuses_for_payment' => 'filterValidStatusesForPayment',
+            'woocommerce_order_needs_payment' => 'filterNeedsPayment',
+            'woocommerce_get_checkout_payment_url' => 'filterCheckoutPaymentUrl',
+        ] as $hook => $method) {
+            WP_Mock::expectFilterAdded($hook, [WP_Mock\Functions::type(SmartPixRepaymentGuard::class), $method], 20, 2);
+        }
+        WP_Mock::expectActionAdded(
+            'woocommerce_before_checkout_process',
+            [WP_Mock\Functions::type(SmartPixRepaymentGuard::class), 'releaseRejectedOrderFromSession'],
+            20,
+            0
+        );
+        WP_Mock::expectActionAdded(
+            'woocommerce_resume_order',
+            [WP_Mock\Functions::type(SmartPixRepaymentGuard::class), 'stopProcessingOrderResume'],
+            20,
+            1
+        );
+        $GLOBALS['__test_capture_refund_retry'] = true;
+        $GLOBALS['__test_refund_retry_registrations'] = [];
+
+        $plugin->init();
+
+        $this->assertCount(1, $GLOBALS['__test_refund_retry_registrations']);
+        $registration = $GLOBALS['__test_refund_retry_registrations'][0];
+        $this->assertSame($fixture->orderStatus, $plugin->orderStatus);
+        $this->assertSame([$plugin->orderStatus, 'retryPaymentRefundReconciliation'], $registration['callback']);
+        $this->assertSame(10, $registration['priority']);
+        $this->assertSame(4, $registration['accepted_args']);
+
+        $order = Mockery::mock(\WC_Order::class);
+        $order->shouldReceive('read_meta_data')->once()->with(true);
+        $order->shouldReceive('get_meta')->once()->with('_Mercado_Pago_Payment_IDs', true)->andReturn('12345');
+        $order->shouldReceive('get_meta')->once()->with('is_production_mode', true)->andReturn('');
+        $order->shouldReceive('get_id')->once()->andReturn(41);
+        $order->shouldNotReceive('save', 'update_meta_data', 'add_meta_data', 'update_status', 'payment_complete');
+        WP_Mock::userFunction('wc_get_order')->once()->with(41)->andReturn($order);
+        $fixture->sellerConfig->shouldReceive('getCredentialsAccessToken')->once()->andReturn('test-token');
+        $fixture->helpers->requester->shouldReceive('get')->once()
+            ->with('/v1/payments/12345', ['Authorization: Bearer test-token'])
+            ->andThrow(new \RuntimeException('Provider unavailable'));
+        $fixture->logs->file->shouldReceive('error')->once()
+            ->with('Refund reconciliation deferred: RuntimeException', OrderStatus::class);
+        $nextArgs = [41, '12345', '00102', 4];
+        WP_Mock::userFunction('wp_next_scheduled')->once()
+            ->withArgs(static function ($hook, array $args) use ($nextArgs): bool {
+                return $hook === 'mp_reconcile_payment_refund' && $args === $nextArgs;
+            })->andReturn(false);
+        $scheduledAt = null;
+        WP_Mock::userFunction('wp_schedule_single_event')->once()
+            ->withArgs(static function ($timestamp, $hook, array $args) use ($nextArgs): bool {
+                return is_int($timestamp) && $hook === 'mp_reconcile_payment_refund' && $args === $nextArgs;
+            })
+            ->andReturnUsing(static function (int $timestamp) use (&$scheduledAt): bool {
+                $scheduledAt = $timestamp;
+                return true;
+            });
+
+        $before = time();
+        ($registration['callback'])(41, '12345', '00102', 3);
+        $after = time();
+
+        $this->assertNotNull($scheduledAt);
+        $this->assertGreaterThanOrEqual($before + 480, $scheduledAt);
+        $this->assertLessThanOrEqual($after + 480, $scheduledAt);
+        WP_Mock::assertHooksAdded();
     }
 
     /**
@@ -393,4 +553,34 @@ class WoocommerceMercadoPagoTest extends TestCase
 
         $this->assertSame(['activate', 'activation-flag-off', 'seller-contact'], $calls);
     }
+}
+
+/** Public composition slots copied by Mockery's instance overload into new Dependencies(). */
+class PluginInitDependenciesFixture
+{
+    public $woocommerce;
+    public $storeConfig;
+    public $sellerConfig;
+    public $metadataConfig;
+    public $orderBilling;
+    public $orderShipping;
+    public $orderMetadata;
+    public $smartPixOperations;
+    public $smartPixNativeEffects;
+    public $orderStatus;
+    public $pixStatusRetry;
+    public $helpers;
+    public $hooks;
+    public $logs;
+    public $subscriptionsHelper;
+    public $automaticPaymentsClient;
+    public $coreApi;
+    public $settings;
+    public $adminTranslations;
+    public $storeTranslations;
+    public $countryHelper;
+    public $funnel;
+    public $subscriptionsCredentialsValidator;
+    public $subscriptionsHook;
+    public $superTokenPaymentProcessor;
 }

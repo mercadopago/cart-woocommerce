@@ -4870,3 +4870,18 @@ msgstr "Mercado Pago: no se pudo conciliar automáticamente el estado del pago S
 #: src/SmartPix/SmartPixRefundReconciler.php
 msgid "Mercado Pago: partial refund of %s."
 msgstr "Mercado Pago: devolución parcial de %s."
+
+#: src/Translations/StoreTranslations.php
+msgctxt "checkout pro fast payments"
+msgid "Other payment methods"
+msgstr "Otros medios de pago"
+
+#: src/Translations/StoreTranslations.php
+msgctxt "checkout pro fast payments"
+msgid "We'll take you to Mercado Pago to pay."
+msgstr "Vamos a llevarte a Mercado Pago para pagar."
+
+#: src/Translations/StoreTranslations.php
+msgctxt "checkout pro fast payments"
+msgid "Loading your payment methods"
+msgstr "Cargando tus medios de pago"

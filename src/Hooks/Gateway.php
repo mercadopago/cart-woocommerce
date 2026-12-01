@@ -5,6 +5,8 @@ namespace MercadoPago\Woocommerce\Hooks;
 use Exception;
 use MercadoPago\Woocommerce\Configs\Store;
 use MercadoPago\Woocommerce\Gateways\AbstractGateway;
+use MercadoPago\Woocommerce\Gateways\CustomGateway;
+use MercadoPago\Woocommerce\Helpers\Form;
 use MercadoPago\Woocommerce\Helpers\Url;
 use MercadoPago\Woocommerce\Translations\StoreTranslations;
 use MercadoPago\Woocommerce\Funnel\Funnel;
@@ -30,6 +32,8 @@ class Gateway
     private Url $url;
 
     private Funnel $funnel;
+
+    private bool $nativeToggleSyncRegistered = false;
 
     /**
      * Gateway constructor
@@ -118,11 +122,11 @@ class Gateway
                 return $title;
             }
 
-            if (!is_numeric($gateway->discount) || $gateway->discount > 99) {
+            if ($this->isInvalidFeePercentage($gateway->discount)) {
                 return $title;
             }
 
-            if (!is_numeric($gateway->commission) || $gateway->commission > 99) {
+            if ($this->isInvalidFeePercentage($gateway->commission)) {
                 return $title;
             }
 
@@ -140,6 +144,12 @@ class Gateway
 
             return $title;
         }, 10, 2);
+    }
+
+    /** @param mixed $percentage */
+    private function isInvalidFeePercentage($percentage): bool
+    {
+        return !is_numeric($percentage) || $percentage > 99;
     }
 
     /**
@@ -179,8 +189,87 @@ class Gateway
             $sanitizedFields = apply_filters('woocommerce_settings_api_sanitized_fields_' . $gateway->id, $gateway->settings);
 
             $this->options->set($optionKey, $sanitizedFields);
-            $this->funnel->updateStepPaymentMethods();
+            $this->emitPersistedPaymentMethodsSnapshot($gateway);
         });
+    }
+
+    /**
+     * The native toggle emits this global action after its update_option attempt.
+     * Other WooCommerce callers do not share that ordering, so scope it to the handler.
+     */
+    public function registerNativeTogglePaymentMethodsSync(): void
+    {
+        if ($this->nativeToggleSyncRegistered) {
+            return;
+        }
+
+        $this->nativeToggleSyncRegistered = true;
+        add_action('woocommerce_update_options', function () {
+            $gatewayId = $this->getNativeToggleGatewayId();
+            if ($gatewayId === null) {
+                return;
+            }
+
+            // The native handler has already initialized this registry before updating.
+            foreach (WC()->payment_gateways()->payment_gateways() as $gateway) {
+                if ($gateway instanceof AbstractGateway && $this->matchesNativeToggleGateway($gateway, $gatewayId)) {
+                    $this->emitPersistedPaymentMethodsSnapshot($gateway);
+                    return;
+                }
+            }
+        }, 10, 0);
+    }
+
+    /**
+     * Custom's validation filter runs before persistence. Defer only when one of
+     * our UI callbacks will report the final settings; preserve other callers.
+     */
+    public function shouldDeferPaymentMethodsUpdate(AbstractGateway $gateway): bool
+    {
+        if (doing_action('woocommerce_update_options_payment_gateways_' . $gateway->id)) {
+            return true;
+        }
+
+        if (!$this->nativeToggleSyncRegistered) {
+            return false;
+        }
+
+        $gatewayId = $this->getNativeToggleGatewayId();
+        return $gatewayId !== null && $this->matchesNativeToggleGateway($gateway, $gatewayId);
+    }
+
+    private function getNativeToggleGatewayId(): ?string
+    {
+        if (!wp_doing_ajax() || !doing_action('wp_ajax_woocommerce_toggle_gateway_enabled')) {
+            return null;
+        }
+
+        $fields = Form::sanitizedPostFields();
+        if (($fields['action'] ?? null) !== 'woocommerce_toggle_gateway_enabled'
+            || !isset($fields['gateway_id'])
+            || !is_string($fields['gateway_id'])
+        ) {
+            return null;
+        }
+
+        return $fields['gateway_id'];
+    }
+
+    private function matchesNativeToggleGateway(AbstractGateway $gateway, string $gatewayId): bool
+    {
+        return in_array($gatewayId, [$gateway->id, sanitize_title(get_class($gateway))], true);
+    }
+
+    private function emitPersistedPaymentMethodsSnapshot(AbstractGateway $gateway): void
+    {
+        $isSubscriptionEnabled = null;
+        if ($gateway instanceof CustomGateway) {
+            $settings = $this->options->get($gateway->get_option_key(), []);
+            // This metadata describes the configured flag, independently of gateway/WCS availability.
+            $isSubscriptionEnabled = is_array($settings) && ($settings['subscriptions_enabled'] ?? 'no') === 'yes';
+        }
+
+        $this->funnel->updateStepPaymentMethods($isSubscriptionEnabled);
     }
 
     /**

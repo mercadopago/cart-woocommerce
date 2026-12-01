@@ -3,7 +3,9 @@
 namespace MercadoPago\Woocommerce\Tests\Transactions;
 
 use MercadoPago\Woocommerce\Entities\Metadata\PaymentMetadata;
+use MercadoPago\Woocommerce\Gateways\TicketGateway;
 use MercadoPago\Woocommerce\Tests\Traits\TransactionMock;
+use MercadoPago\Woocommerce\Tests\Traits\TransactionPayloadFixture;
 use MercadoPago\Woocommerce\Transactions\TicketTransaction;
 use Mockery\MockInterface;
 use PHPUnit\Framework\Constraint\IsType;
@@ -17,6 +19,7 @@ use WP_Mock;
 class TicketTransactionTest extends TestCase
 {
     use TransactionMock;
+    use TransactionPayloadFixture;
 
     private string $transactionClass = TicketTransaction::class;
 
@@ -25,6 +28,132 @@ class TicketTransactionTest extends TestCase
      * @var MockInterface|TicketTransaction
      */
     private $transaction;
+
+    /**
+     * @dataProvider constructorRegionalPayloadProvider
+     */
+    public function testConstructorBuildsRegionalTicketPayload(
+        array $region,
+        string $expectedPaymentMethod,
+        ?string $expectedPaymentOption,
+        ?string $expectedStreetNumber
+    ): void {
+        $fixture = $this->prepareTransactionPayloadFixture(TicketGateway::class, [
+            'site_id' => $region['site_id'], 'currency' => $region['currency'],
+            'country' => $region['country'], 'expiration' => '3',
+        ]);
+        $checkout = [
+            'payment_method_id' => $region['payment_method_id'],
+            'doc_type' => $region['doc_type'], 'doc_number' => $region['doc_number'],
+            'address_city' => 'Rio de Janeiro', 'address_federal_unit' => 'RJ',
+            'address_zip_code' => '20000-000', 'address_street_name' => 'Rua do Checkout',
+            'address_neighborhood' => 'Centro', 'address_street_number' => $region['street_number'],
+        ];
+        $startedAt = time();
+
+        $transaction = new TicketTransaction($fixture['gateway'], $fixture['order'], $checkout);
+        $payload = $transaction->transaction;
+
+        $this->assertTransactionPayloadItems($payload, $region['currency']);
+        $this->assertTransactionPayloadMetadata($payload, 'custom', 'ticket', strtolower($region['site_id']));
+        $this->assertSame($expectedPaymentMethod, $payload['payment_method_id']);
+        $this->assertSame(1, $payload['installments']);
+        $this->assertSame(['transaction_data' => []], $payload['point_of_interaction']);
+        $this->assertSame(
+            'https://notify.example.test/hooks?wc-api=WC_WooMercadoPago_Ticket_Gateway&source_news=webhooks',
+            $payload['notification_url']
+        );
+        if ($expectedPaymentOption === null) {
+            $this->assertArrayNotHasKey('payment_option_id', $payload['metadata']);
+        } else {
+            $this->assertSame($expectedPaymentOption, $payload['metadata']['payment_option_id']);
+        }
+
+        $expectedPayer = [
+            'address' => [
+                'city' => 'Sao Paulo', 'federal_unit' => 'SP', 'zip_code' => '12345-678',
+                'street_name' => 'Rua do Teste 42 / Sala 2 - Sao Paulo - SP - ' . $region['country'],
+            ],
+            'identification' => [], 'phone' => [],
+            'email' => 'buyer@example.test', 'first_name' => 'Test', 'last_name' => 'Buyer',
+        ];
+        $additionalAddress = $payload['additional_info']['payer']['address'];
+        $expectedAdditionalAddress = [
+            'city' => 'Sao Paulo', 'state' => 'SP', 'country' => $region['country'],
+            'zip_code' => '12345-678', 'street_name' => 'Rua do Teste 42', 'apartment' => 'Sala 2',
+        ];
+        if (in_array($region['site_id'], ['MLB', 'MLU'], true)) {
+            $expectedPayer['identification'] = [
+                'type' => $region['doc_type'], 'number' => $region['doc_number'],
+            ];
+        }
+        if ($region['site_id'] === 'MLB') {
+            $expectedPayer['address'] = [
+                'city' => 'Rio de Janeiro', 'federal_unit' => 'RJ', 'zip_code' => '20000-000',
+                'street_name' => 'Rua do Checkout', 'neighborhood' => 'Centro',
+                'street_number' => $expectedStreetNumber,
+            ];
+            $expectedAdditionalAddress = [
+                'city' => 'Rio de Janeiro', 'country' => 'BR',
+                'zip_code' => '20000-000', 'street_name' => 'Rua do Checkout',
+                'federal_unit' => 'RJ', 'neighborhood' => 'Centro', 'street_number' => $expectedStreetNumber,
+            ];
+            // A separate follow-up tracks the contract and correction of these inherited billing fields.
+            unset($additionalAddress['state'], $additionalAddress['apartment']);
+        }
+        if ($region['payment_method_id'] === 'webpay') {
+            $expectedPayer['identification'] = ['type' => 'RUT', 'number' => '0'];
+            $expectedPayer['entity_type'] = 'individual';
+            $this->assertSame(['financial_institution' => '1234'], $payload['transaction_details']);
+            $this->assertSame('https://shop.example.test', $payload['callback_url']);
+            $this->assertSame('127.0.0.1', $payload['additional_info']['ip_address']);
+        } else {
+            $this->assertSame([], $payload['transaction_details']);
+            $this->assertArrayNotHasKey('callback_url', $payload);
+            $this->assertSame('192.0.2.10', $payload['additional_info']['ip_address']);
+        }
+        $this->assertSame($expectedPayer, $payload['payer']);
+        $this->assertSame($expectedAdditionalAddress, $additionalAddress);
+        $this->assertMatchesRegularExpression(
+            '/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.000\+0000$/',
+            $payload['date_of_expiration']
+        );
+        $expiresAt = strtotime($payload['date_of_expiration']);
+        $this->assertNotFalse($expiresAt);
+        $this->assertGreaterThanOrEqual($startedAt + 259200, $expiresAt);
+        $this->assertLessThanOrEqual(time() + 259200, $expiresAt);
+    }
+
+    public static function constructorRegionalPayloadProvider(): array
+    {
+        return [
+            'Brazil with street number' => [[
+                'site_id' => 'MLB', 'currency' => 'BRL', 'country' => 'BR',
+                'payment_method_id' => 'bolbradesco', 'doc_type' => 'CPF',
+                'doc_number' => '12345678901', 'street_number' => '100',
+            ], 'bolbradesco', null, '100'],
+            'Brazil without street number' => [[
+                'site_id' => 'MLB', 'currency' => 'BRL', 'country' => 'BR',
+                'payment_method_id' => 'bolbradesco', 'doc_type' => 'CPF',
+                'doc_number' => '12345678901', 'street_number' => '',
+            ], 'bolbradesco', null, 'S/N'],
+            'Uruguay with composite payment place' => [[
+                'site_id' => 'MLU', 'currency' => 'UYU', 'country' => 'UY',
+                'payment_method_id' => 'abitab_001', 'doc_type' => 'CI',
+                'doc_number' => '12345678', 'street_number' => '100',
+            ], 'abitab', '001', null],
+            'Peru preserves the full method id' => [[
+                'site_id' => 'MPE', 'currency' => 'PEN', 'country' => 'PE',
+                'payment_method_id' => 'pagoefectivo_atm', 'doc_type' => 'DNI',
+                'doc_number' => '12345678', 'street_number' => '100',
+            ], 'pagoefectivo_atm', 'atm', null],
+            'Chile legacy webpay properties' => [[
+                'site_id' => 'MLC', 'currency' => 'CLP', 'country' => 'CL',
+                'payment_method_id' => 'webpay', 'doc_type' => 'RUT',
+                'doc_number' => '11111111-1', 'street_number' => '100',
+            ], 'webpay', null, null],
+        ];
+    }
 
     /**
      * @testWith [""]

@@ -29,9 +29,21 @@ class BasicBlockTest extends BlockTestCase
         $this->assertTemplateUsed('/public/checkouts/basic-checkout-container.php');
     }
 
+    /**
+     * Without the card gateway (Super Token runtime) the block stays as today.
+     */
+    public function testFastPaymentsIsDisabledInTheBlockParamsWithoutTheCardGateway(): void
+    {
+        $this->assertSame(['enabled' => false], $this->block->getScriptParams()['fast_payments']);
+    }
+
     public function testBasicScriptUsesItsOwnAssetAndWooCommerceDependencies(): void
     {
-        $this->assertScriptContract('wc_mercadopago_basic_blocks', 'basic.block.js', 'basic.block.asset.php');
+        // The validation store (wc-blocks-data-store, wp-data) backs the Fast Payments finalization.
+        $this->assertScriptContract('wc_mercadopago_basic_blocks', 'basic.block.js', 'basic.block.asset.php', [
+            'react', 'wc-blocks-checkout', 'wc-blocks-data-store', 'wc-blocks-registry', 'wc-settings', 'wp-data',
+            'wp-element', 'wp-html-entities',
+        ]);
     }
 
     public function testGatewayWithCredentialsIsActive(): void

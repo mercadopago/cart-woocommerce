@@ -98,7 +98,7 @@ class CurrentUser
      */
     public function userHasRoles(array $roles): bool
     {
-        return is_super_admin($this->getCurrentUser()) || !empty(array_intersect($roles, $this->getCurrentUserRoles()));
+        return is_super_admin($this->getCurrentUser()->ID) || !empty(array_intersect($roles, $this->getCurrentUserRoles()));
     }
 
     /**

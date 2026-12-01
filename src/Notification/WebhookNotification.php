@@ -61,13 +61,15 @@ class WebhookNotification extends AbstractNotification
             if (!isset($data['id']) || !isset($data['topic'])) {
                 $message = 'Mercado Pago request failure';
                 $this->logs->file->error($message, __CLASS__, $data);
-                return $this->setResponse(422, $message);
+                $this->setResponse(422, $message);
+                return;
             }
         }
 
         if ($data['type'] !== 'payment') {
             $message = 'Mercado Pago Invalid Requisition';
-            return $this->setResponse(422, $message);
+            $this->setResponse(422, $message);
+            return;
         }
 
         $payment_id = preg_replace('/\D/', '', $data['data_id']);
@@ -78,7 +80,8 @@ class WebhookNotification extends AbstractNotification
         if ($response->getStatus() !== 200) {
             $message = 'Error when processing received data';
             $this->logs->file->error($message, __CLASS__, (array) $response);
-            return $this->setResponse(422, $message);
+            $this->setResponse(422, $message);
+            return;
         }
 
         $this->handleSuccessfulRequest($response->getData());

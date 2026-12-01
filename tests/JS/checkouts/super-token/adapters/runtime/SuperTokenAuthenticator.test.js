@@ -457,7 +457,7 @@ describe('SuperTokenAuthenticator', () => {
       expect(result).toBeNull();
     });
 
-    describe('when the SDK never settles', () => {
+    describe('when the SDK exceeds its safety cap', () => {
       beforeEach(() => {
         jest.useFakeTimers();
       });
@@ -481,6 +481,65 @@ describe('SuperTokenAuthenticator', () => {
         expect(metrics.sendMetric).toHaveBeenCalledWith('super_token_account_payment_methods_fallback', 'timeout', '');
         expect(metrics.errorToGetAccountPaymentMethods).not.toHaveBeenCalled();
       });
+
+      it.each(['build', 'simplified', 'token', 'methods'])(
+        'Given a timed-out %s request, When a new buyer loads before the late SDK result, Then the new buyer state and cache are preserved',
+        async (phase) => {
+          let resolveLate;
+          const lateResult = new Promise((resolve) => { resolveLate = resolve; });
+          const oldHandle = {
+            getSimplifiedAuth: jest.fn(() => phase === 'simplified' ? lateResult : Promise.resolve(true)),
+            getFastPaymentToken: jest.fn(() => phase === 'token' ? lateResult : Promise.resolve('OLD_FAST')),
+          };
+          const newHandle = {
+            getSimplifiedAuth: jest.fn().mockResolvedValue(true),
+            getFastPaymentToken: jest.fn().mockResolvedValue('NEW_FAST'),
+          };
+          const sdk = {
+            authenticator: jest.fn()
+              .mockImplementationOnce(() => phase === 'build' ? lateResult : Promise.resolve(oldHandle))
+              .mockResolvedValueOnce(newHandle),
+          };
+          const currentMethods = [{ type: 'credit_card', token: 'NEW_METHOD' }];
+          const paymentMethods = {
+            getAccountPaymentMethods: jest.fn((token) => token === 'OLD_FAST' && phase === 'methods'
+              ? lateResult : Promise.resolve({ data: currentMethods })),
+          };
+          const { authenticator, metrics } = build({ sdk, paymentMethods });
+
+          const oldLoad = authenticator.getCoordinatedAccountPaymentMethods('10.00', 'old@example.com');
+          await jest.advanceTimersByTimeAsync(10000);
+          const currentLoad = authenticator.getCoordinatedAccountPaymentMethods('20.00', 'new@example.com');
+          expect(sdk.authenticator).toHaveBeenCalledTimes(1);
+          await jest.advanceTimersByTimeAsync(20000);
+
+          await expect(oldLoad).resolves.toBeNull();
+          await expect(currentLoad).resolves.toEqual(currentMethods);
+          expect(authenticator.getStoredAuthenticator()).toBe(newHandle);
+          expect(authenticator.fastPaymentToken).toBe('NEW_FAST');
+          expect(sdk.authenticator).toHaveBeenCalledTimes(2);
+
+          const oldResults = {
+            build: oldHandle,
+            simplified: true,
+            token: 'OLD_FAST',
+            methods: { data: [{ type: 'credit_card', token: 'OLD_METHOD' }] },
+          };
+          resolveLate(oldResults[phase]);
+          await jest.advanceTimersByTimeAsync(0);
+
+          expect(authenticator.getStoredAuthenticator()).toBe(newHandle);
+          expect(authenticator.fastPaymentToken).toBe('NEW_FAST');
+          expect(authenticator.getEmailUsed()).toBe('new@example.com');
+          expect(authenticator.getAmountUsed()).toBe('20.00');
+          await expect(authenticator.getCoordinatedAccountPaymentMethods('20.00', 'new@example.com'))
+            .resolves.toEqual(currentMethods);
+          expect(sdk.authenticator).toHaveBeenCalledTimes(2);
+          expect(metrics.sendMetric.mock.calls.filter(([name]) => name === 'super_token_account_payment_methods_fallback'))
+            .toEqual([['super_token_account_payment_methods_fallback', 'timeout', '']]);
+          expect(metrics.errorToGetAccountPaymentMethods).not.toHaveBeenCalled();
+        },
+      );
     });
   });
 

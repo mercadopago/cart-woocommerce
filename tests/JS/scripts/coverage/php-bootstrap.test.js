@@ -5,6 +5,7 @@ const { spawnSync } = require('child_process');
 const { phpProfile } = require('../../../../scripts/coverage/php-profile');
 const recipe = require('../../../../scripts/coverage/php-bootstrap.json');
 const ROOT = path.resolve(__dirname, '../../../..');
+const legacyImage = process.env.COVERAGE_PHP_LEGACY_DOCKER_IMAGE;
 
 async function nativeCompilationProof(root, output, runtime) {
   const bootstrapHelper = path.join(ROOT, 'scripts/coverage/php-bootstrap.php');
@@ -76,15 +77,17 @@ foreach (coverageGraphShapes($coverage) as $key => $shape) foreach ($wanted as $
 if (count($shapes) !== 3) throw new RuntimeException('Three real consumer graphs missing');
 echo json_encode(['shapes' => $shapes, 'rawSha256' => hash_file('sha256', $raw), 'metadataKnown' => $metadataKnown, 'reservedAliasesCreated' => $aliases, 'coverageAfter' => xdebug_code_coverage_started(), 'roleNegatives' => $roleNegatives], JSON_THROW_ON_ERROR);
 `);
-  await runtime.stage([bootstrapHelper, graphHelper, context, program]);
-  const reservedNegative = JSON.parse(await runtime.execute([program, root, bootstrapHelper, graphHelper, context, 'reserved-before-loader', 'none', 'none'], {}));
+  await runtime.stage([path.join(ROOT, 'scripts/coverage/php-compilation-context.php'), bootstrapHelper, graphHelper, context, program]);
+  // These recipe regressions intentionally retain the historical compiler that exposed folding.
+  const reservedNegative = JSON.parse(await runtime.execute(['-d', 'opcache.enable_cli=0', program, root, bootstrapHelper, graphHelper, context, 'reserved-before-loader', 'none', 'none'], {}));
   expect(reservedNegative.reservedRejection).toContain('reserved Mockery');
+  // Keep the historical recipe control explicit; stabilized OPcache is covered by the real integration.
   const observations = {};
   for (const mode of ['historical-five', 'current']) {
     observations[mode] = {};
     for (const order of ['consumer-first', 'dependency-first']) {
       const raw = path.join(output, `${mode}-${order}.php`);
-      observations[mode][order] = JSON.parse(await runtime.execute([program, root, bootstrapHelper, graphHelper, context, mode, order, raw], {}));
+      observations[mode][order] = JSON.parse(await runtime.execute(['-d', 'opcache.enable_cli=0', program, root, bootstrapHelper, graphHelper, context, mode, order, raw], {}));
       await runtime.retrieve(raw);
       expect(observations[mode][order].coverageAfter).toBe(false);
       expect(observations[mode][order].roleNegatives).toHaveLength(2);
@@ -114,7 +117,8 @@ echo json_encode(['shapes' => $shapes, 'rawSha256' => hash_file('sha256', $raw),
   console.info('Real compilation context proof:', JSON.stringify({ historicalMismatch: true, currentCompatible: true, methods: Object.keys(current['consumer-first'].shapes), reservedAliases: recipe.reservedClasses, rawHashes: Object.values(observations).flatMap(group => Object.values(group).map(item => item.rawSha256)) }));
 }
 
-async function nativePathProof(root, output) {
+async function nativePathProof(snapshot, output) {
+  const root = fs.realpathSync(snapshot);
   const { DockerPhp } = require('../../../../scripts/coverage/docker-php');
   const { run } = require('../../../../scripts/coverage/process');
   const execute = async (command, args, cwd, env = {}) => (await run(command, args, { cwd, env, timeout: 30000 })).stdout.trim();
@@ -157,6 +161,9 @@ function rejectFunctionalMutation($reference, $file, $name, $kind) {
     if ($kind === 'node') {
         $key = array_key_first($function['branches']);
         ++$function['branches'][$key]['op_end'];
+    } elseif ($kind === 'type') {
+        $key = array_key_first($function['branches']);
+        $function['branches'][$key]['op_start'] = (string) $function['branches'][$key]['op_start'];
     } else {
         $keys = array_keys($function['paths']);
         if (count($keys) < 2) throw new RuntimeException('No actual multi-path target');
@@ -225,6 +232,7 @@ $node = fileNode($global, $source);
 $globalMetrics = counts($node);
 if (array_keys($node->functions()) !== ['CoverageDiagnostic\main'] || $globalMetrics['functions'] !== [1, 1] || $globalMetrics['branches'] !== [3, 3] || $globalMetrics['paths'] !== [2, 2]) throw new RuntimeException('Real named main function was not measured');
 $negative['global-node'] = rejectFunctionalMutation($global, $source, 'CoverageDiagnostic\main', 'node');
+$negative['global-type'] = rejectFunctionalMutation($global, $source, 'CoverageDiagnostic\main', 'type');
 $negative['global-path-id'] = rejectFunctionalMutation($global, $source, 'CoverageDiagnostic\main', 'path-id');
 echo json_encode(['realHitUnion' => $realHits, 'syntheticMainAccepted' => true, 'metricsBothOrders' => $metrics, 'lineHitsBothOrders' => true, 'guardHits' => count($lines[$guards['guardLine']]), 'exitHits' => count($lines[$guards['exitLine']]), 'namedGlobal' => ['name' => array_keys($node->functions())[0], 'metrics' => $globalMetrics], 'negatives' => $negative], JSON_THROW_ON_ERROR);
 `);
@@ -242,7 +250,7 @@ echo json_encode(['realHitUnion' => $realHits, 'syntheticMainAccepted' => true, 
     expect(proof.namedGlobal.metrics.functions).toEqual([1, 1]);
     expect(proof.namedGlobal.metrics.branches).toEqual([3, 3]);
     expect(proof.namedGlobal.metrics.paths).toEqual([2, 2]);
-    expect(Object.keys(proof.negatives)).toEqual(['method-node', 'method-path-id', 'global-node', 'global-path-id']);
+    expect(Object.keys(proof.negatives)).toEqual(['method-node', 'method-path-id', 'global-node', 'global-type', 'global-path-id']);
     for (const message of Object.values(proof.negatives)) expect(message).toContain('graph mismatch');
     for (const [index, file] of [native, tests].entries()) expect(fs.readFileSync(file)).toEqual(originalBytes[index]);
     console.info('Native graph scope proof:', JSON.stringify(proof));
@@ -332,10 +340,10 @@ echo json_encode(['php' => PHP_VERSION, 'xdebug' => phpversion('xdebug'), 'resul
   let observation;
   try {
     await runtime.start();
-    await runtime.stage([helper, program]);
+    await runtime.stage([path.join(ROOT, 'scripts/coverage/php-compilation-context.php'), helper, program]);
     observation = JSON.parse(await execute('docker', ['exec', runtime.cid, 'php', program, root, helper], root));
-    expect(observation.php).toBe('7.4.33');
-    expect(observation.xdebug).toBe('3.1.6');
+    expect(observation.php).toMatch(/^8\.4\./);
+    expect(observation.xdebug).toBe('3.5.0');
     const accepted = Object.entries(observation.results).filter(([, value]) => value.accepted).map(([name]) => name);
     expect(accepted).toEqual(['bare-exit', 'parenthesized-exit', 'strict-types', 'strict-types-parenthesized-exit']);
     expect(observation.results['top-level-execution'].error).toContain('Stmt_Expression at line 3');
@@ -361,8 +369,9 @@ echo json_encode(['php' => PHP_VERSION, 'xdebug' => phpversion('xdebug'), 'resul
 }, 120000);
 
 phpTest('native Woo declarations preserve guards and subprocess coverage, tolerate header comments, and reject a real functional mutation', async () => {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'php-bootstrap-'));
-  const output = fs.mkdtempSync(path.join(os.tmpdir(), 'php-bootstrap-output-'));
+  // Both the collector and its direct native-proof runtime must use one physical identity.
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'php-bootstrap-')));
+  const output = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'php-bootstrap-output-')));
   const policy = require('../../../../coverage-policy.json');
   try {
     for (const group of Object.values(policy.php)) if (group.path !== './') fs.mkdirSync(path.join(root, group.path), { recursive: true });
@@ -429,7 +438,7 @@ phpTest('native Woo declarations preserve guards and subprocess coverage, tolera
   }
 }, 420000);
 
-(process.env.COVERAGE_PHP_DOCKER_IMAGE ? test : test.skip)('Credits copy compilation preserves native graphs and real declaration guards across both orders', async () => {
+(legacyImage ? test : test.skip)('legacy PHP 7.4 compiler control without OPcache preserves Credits declaration guards across both orders', async () => {
   const { DockerPhp } = require('../../../../scripts/coverage/docker-php');
   const { run } = require('../../../../scripts/coverage/process');
   const { sourceInventory } = require('../../../../scripts/coverage/report');
@@ -450,7 +459,7 @@ phpTest('native Woo declarations preserve guards and subprocess coverage, tolera
     commands.push({ command, args, durationMs: result.durationMs });
     return result.stdout.trim();
   };
-  const runtime = new DockerPhp(process.env.COVERAGE_PHP_DOCKER_IMAGE, root, output, execute);
+  const runtime = new DockerPhp(legacyImage, root, output, execute);
   const program = path.join(directory, 'credits-native-proof.php');
   const contextFiles = {};
   const sources = [...recipe.dependencies, ...recipe.closure, ...recipe.interfaces, ...recipe.parents.filter(item => !item.internal)].map(item => item.path);
@@ -526,18 +535,19 @@ $key = $context['root'] . '/src/Gateways/CreditsGateway.php|' . $gateway . '->pr
 echo json_encode(['shape' => coverageGraphShapes($sidecar)[$key], 'functionalHits' => $functionalHits, 'guards' => $guardHits, 'presentationKnown' => $presentationKnown, 'worker' => $worker, 'tests' => $sidecar->getTests(), 'rawSha256' => hash_file('sha256', $raw)], JSON_THROW_ON_ERROR);
 `);
     await runtime.start();
-    await runtime.stage([bootstrapHelper, graphHelper, program, ...Object.values(contextFiles)]);
+    await runtime.stage([path.join(ROOT, 'scripts/coverage/php-compilation-context.php'), bootstrapHelper, graphHelper, program, ...Object.values(contextFiles)]);
     for (const mode of Object.keys(contextFiles)) {
       const owned = path.join(output, mode);
       await execute('docker', ['exec', runtime.cid, 'mkdir', '-p', owned], root);
-      observations[mode] = { declaration: JSON.parse(await runtime.execute([program, root, bootstrapHelper, graphHelper, contextFiles[mode], 'capture', 'none', 'none'], { COVERAGE_SOURCE_ROOT: root })) };
+      // Keep the previous compiler explicit so these negative recipe cases remain discriminating.
+      observations[mode] = { declaration: JSON.parse(await runtime.execute(['-d', 'opcache.enable_cli=0', program, root, bootstrapHelper, graphHelper, contextFiles[mode], 'capture', 'none', 'none'], { COVERAGE_SOURCE_ROOT: root })) };
       await runtime.retrieve(path.join(owned, 'bootstrap-declarations.php'));
       for (const order of ['consumer-first', 'dependency-first']) {
         const raw = path.join(owned, `${order}.php`);
-        observations[mode][order] = JSON.parse(await runtime.execute([program, root, bootstrapHelper, graphHelper, contextFiles[mode], 'worker', order, raw], { COVERAGE_SOURCE_ROOT: root }));
+        observations[mode][order] = JSON.parse(await runtime.execute(['-d', 'opcache.enable_cli=0', program, root, bootstrapHelper, graphHelper, contextFiles[mode], 'worker', order, raw], { COVERAGE_SOURCE_ROOT: root }));
         await runtime.retrieve(raw);
       }
-      observations[mode].comparison = JSON.parse(await runtime.execute([program, root, bootstrapHelper, graphHelper, contextFiles[mode], 'compare', 'none', path.join(owned, 'consumer-first.php'), path.join(owned, 'dependency-first.php')], { COVERAGE_SOURCE_ROOT: root }));
+      observations[mode].comparison = JSON.parse(await runtime.execute(['-d', 'opcache.enable_cli=0', program, root, bootstrapHelper, graphHelper, contextFiles[mode], 'compare', 'none', path.join(owned, 'consumer-first.php'), path.join(owned, 'dependency-first.php')], { COVERAGE_SOURCE_ROOT: root }));
     }
     const historical = observations['historical-thirteen'];
     const current = observations.current;

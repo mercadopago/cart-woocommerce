@@ -15,6 +15,7 @@ export interface CoreMonitorDetails {
   sdk_instance_id?: string;
   js_version?: string | null;
   ab_variant?: string;
+  checkout_row?: string;
   event?: string;
   reason?: string;
 }

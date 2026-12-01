@@ -5,7 +5,7 @@ namespace MercadoPago\Woocommerce\Libraries\Logs\Transports;
 use MercadoPago\Woocommerce\Configs\Store;
 use MercadoPago\Woocommerce\Interfaces\LogInterface;
 use MercadoPago\Woocommerce\Libraries\Logs\LogLevels;
-use WC_Logger;
+use WC_Logger_Interface;
 
 if (!defined('ABSPATH')) {
     exit;
@@ -15,7 +15,7 @@ class File implements LogInterface
 {
     private const ENCODE_FLAGS = JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE;
 
-    private WC_Logger $logger;
+    private WC_Logger_Interface $logger;
 
     private bool $debugMode;
 

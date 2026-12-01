@@ -114,7 +114,7 @@ class Helpers
         $this->url                  = $url;
         $this->intervals            = $intervals;
 
-        static::$instance = $this;
+        self::$instance = $this;
     }
 
     /**
@@ -128,10 +128,10 @@ class Helpers
      */
     public static function get(string $helper)
     {
-        if (!static::$instance) {
+        if (!self::$instance) {
             throw new \UnexpectedValueException("Helpers instance not defined");
         }
 
-        return static::$instance->$helper;
+        return self::$instance->$helper;
     }
 }

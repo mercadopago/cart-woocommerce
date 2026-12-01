@@ -27,6 +27,8 @@ class OrderStatus
 
     private OrderMetadata $orderMetadata;
 
+    private ApprovedPaymentsTracker $approvedPayments;
+
     private Seller $seller;
 
     private Requester $requester;
@@ -58,13 +60,15 @@ class OrderStatus
         Requester $requester,
         Logs $logs,
         ?PixOrderStatusLock $pixLock = null,
-        ?FreshOrderReader $freshOrderReader = null
+        ?FreshOrderReader $freshOrderReader = null,
+        ?ApprovedPaymentsTracker $approvedPayments = null
     ) {
         $this->pixLock          = $pixLock ?? new PixOrderStatusLock();
         $this->freshOrderReader = $freshOrderReader ?? new FreshOrderReader();
         $this->translations   = $storeTranslations->orderStatus;
         $this->commonMessages = $storeTranslations->commonMessages;
         $this->orderMetadata  = $orderMetadata;
+        $this->approvedPayments = $approvedPayments ?? new ApprovedPaymentsTracker($orderMetadata);
         $this->seller         = $seller;
         $this->requester      = $requester;
         $this->logs           = $logs;
@@ -116,6 +120,33 @@ class OrderStatus
     }
 
     /**
+     * Lists a Payments payment approved on an order owned by Smart Pix for the multiple approved payments
+     * metric, whatever the Smart Pix state: it is counted once the Smart Pix approval is confirmed too
+     * (see recordConfirmedSmartPixApproval()). The order is never changed: the legacy flow stays skipped.
+     *
+     * @param mixed $data Payment, merchant order or Core notification payload already fetched.
+     */
+    public function recordApprovedPaymentsOnSmartPixOrder(WC_Order $order, $data): void
+    {
+        $this->approvedPayments->record($order, $data);
+    }
+
+    /**
+     * SmartPixStateApplicator callback for a validated approved attempt, applied now or already applied (for
+     * example when the merchant had marked the order as paid). Lists the Smart Pix approval for the multiple
+     * approved payments metric; never a local status alone, and never changes the order.
+     */
+    public function recordConfirmedSmartPixApproval(int $orderId): void
+    {
+        $order = $orderId > 0 && function_exists('wc_get_order') ? wc_get_order($orderId) : null;
+        if (!$order instanceof WC_Order || !$this->isOwnedBySmartPixOrders($order)) {
+            return;
+        }
+
+        $this->approvedPayments->recordSmartPixApproval($order);
+    }
+
+    /**
      * Process order status
      *
      * @param string $processedStatus
@@ -133,11 +164,15 @@ class OrderStatus
             return false;
         }
 
-        if (!$this->isPixOrder($order)) {
-            return $this->dispatchStatus($processedStatus, $data, $order, $usedGateway, false);
-        }
+        $applied = $this->isPixOrder($order)
+            ? $this->processPixStatus($processedStatus, $data, $order, $usedGateway)
+            : $this->dispatchStatus($processedStatus, $data, $order, $usedGateway, false);
 
-        return $this->processPixStatus($processedStatus, $data, $order, $usedGateway);
+        // Telemetry after the status is applied, for any aggregated status: an IPN merchant order below its
+        // total stays pending while one of its payments is already approved. Only approved payments count.
+        $this->approvedPayments->record($order, $data);
+
+        return $applied;
     }
 
     /**
@@ -377,7 +412,7 @@ class OrderStatus
                 $order
             );
 
-            if (method_exists($order, 'get_status') && $order->get_status() !== 'completed') {
+            if ($order->get_status() !== 'completed') {
                 $order->payment_complete();
                 if ($payment_completed_status !== 'completed') {
                     $order->update_status(self::mapMpStatusToWoocommerceStatus('approved'));
@@ -658,7 +693,7 @@ class OrderStatus
      * @param array $data
      * @param WC_Order $order
      *
-     * @return void
+     * @return bool
      * @throws Exception
      */
     private function refundedFlow(array $data, WC_Order $order): bool
@@ -856,8 +891,7 @@ class OrderStatus
      */
     protected function canUpdateOrderStatus(WC_Order $order): bool
     {
-        return method_exists($order, 'get_status') &&
-            $order->get_status() !== 'completed' &&
+        return $order->get_status() !== 'completed' &&
             $order->get_status() !== 'processing';
     }
 
@@ -884,7 +918,7 @@ class OrderStatus
             $paymentId = implode(',', $payments);
         }
 
-        $order->add_order_note("Mercado Pago: {$this->translations['validate_order_1']} $paymentId {$this->translations['validate_order_1']} $status");
+        $order->add_order_note("Mercado Pago: {$this->translations['validate_order_1']} $paymentId {$this->translations['validate_order_2']} $status");
     }
 
     /**

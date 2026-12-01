@@ -180,6 +180,7 @@ class CoreNotificationTest extends TestCase
 
         $orderStatusMock = Mockery::mock(OrderStatus::class);
         $orderStatusMock->shouldReceive('isOwnedBySmartPixOrders')->once()->with($order)->andReturn(true);
+        $orderStatusMock->shouldReceive('recordApprovedPaymentsOnSmartPixOrder')->once()->with($order, Mockery::any());
         $orderStatusMock->shouldNotReceive('processStatus');
 
         $fileMock = Mockery::mock(File::class);
@@ -277,6 +278,7 @@ class CoreNotificationTest extends TestCase
 
         $orderStatusMock = Mockery::mock(OrderStatus::class);
         $orderStatusMock->shouldReceive('isOwnedBySmartPixOrders')->andReturn(true);
+        $orderStatusMock->shouldReceive('recordApprovedPaymentsOnSmartPixOrder')->once();
 
         $fileMock = Mockery::mock(File::class);
         $fileMock->shouldReceive('info')->once()->with('Starting to process update...', AbstractNotification::class);
@@ -485,6 +487,47 @@ class CoreNotificationTest extends TestCase
 
         // The continue-not-break guarantee is enforced by the two isRefundIdApplied
         // expectations (one per id) verified here; wc_create_refund is asserted never called.
+    }
+
+    /** @dataProvider unmatchedRefundSequences */
+    public function testUnmatchedRefundDoesNotApplyOrReuseAnotherRefund(bool $matchedFirst): void
+    {
+        $payment = ['id' => '123', 'payment_type_id' => 'account_money', 'date' => '2026-11-23 12:00:00', 'refunds' => []];
+        $refunds = [];
+        if ($matchedFirst) {
+            $payment['refunds']['known'] = ['id' => 'known', 'amount' => 5.0];
+            $refunds[] = ['id' => 'known', 'amount' => 5.0];
+        }
+        $refunds[] = ['id' => 'unmatched', 'amount' => 7.0];
+        $data = ['status' => 'refunded', 'refunds_notifying' => $refunds, 'payments_details' => [$payment]];
+        $metaKey = PaymentMetadata::getPaymentMetaKey('123');
+        $savedPayment = PaymentMetadata::formatPaymentMetadata($payment, 5.0);
+
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_status')->once()->andReturn('processing');
+        $order->shouldReceive('get_id')->andReturn(0);
+        $order->shouldReceive('get_meta_data')->andReturn([]);
+        // A prior accumulation can be durable even when applying the refund failed and must retry.
+        $order->shouldReceive('get_meta')->andReturnUsing(static function ($key) use ($metaKey, $savedPayment) {
+            return $key === $metaKey ? $savedPayment : 'done:5';
+        });
+        $order->shouldReceive('update_meta_data')->times(count($refunds))->with($metaKey, $savedPayment);
+        $order->shouldReceive('save')->times(count($refunds));
+
+        $orderStatus = Mockery::mock(OrderStatus::class);
+        $orderStatus->shouldReceive('isRefundIdApplied')->times(count($refunds))->andReturn(false);
+        $orderStatus->shouldReceive('processStatus')->times($matchedFirst ? 1 : 0)
+            ->withArgs(static function ($status, $payload) {
+                return $status === 'refunded' && $payload['current_refund']['id'] === 'known';
+            })->andReturn(false);
+
+        $this->notification->orderStatus = $orderStatus;
+        $this->notification->handleSuccessfulRequestInternal($data, $order);
+    }
+
+    public function unmatchedRefundSequences(): array
+    {
+        return ['only unmatched refund' => [false], 'unmatched after a known refund' => [true]];
     }
 
     /**

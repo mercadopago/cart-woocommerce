@@ -220,6 +220,7 @@ export function composeRuntime(
         entityMetrics,
         bundleParams,
         renderSavedMethods,
+        () => triggerHandler.customCheckoutIsActive() === true || triggerHandler.checkoutProFastPaymentsRowIsActive(),
         emailListener,
         getView(),
       );

@@ -1980,7 +1980,7 @@ class CustomGatewayTest extends TestCase
         // looks up 'buyer_cc_rejected_other_reason' which exists, so it returns that key.
         $this->gateway->mercadopago->storeTranslations->buyerRefusedMessages = [
             'buyer_cc_rejected_other_reason' => $buyerMessage,
-            'buyer_default' => $buyerMessage,
+            'buyer_default' => 'Generic rejection fallback',
         ];
 
         // Mock wp_json_encode to use json_encode
@@ -3822,6 +3822,85 @@ class CustomGatewayTest extends TestCase
         $this->assertSame('mp-subscriptions-group', $result['subscriptions_enabled']['class']);
     }
 
+    /** @dataProvider deferredSubscriptionsValidationProvider */
+    public function testSubscriptionsValidationPreservesItsResultWhileKnownUiSaveDefersReporting(
+        array $fields,
+        ?array $validation,
+        string $expectedFlag,
+        bool $writesNotice,
+        bool $testMode
+    ): void {
+        $this->gateway->mercadopago->hooks->gateway
+            ->shouldReceive('shouldDeferPaymentMethodsUpdate')->once()->with($this->gateway)->andReturn(true);
+        $this->gateway->mercadopago->storeConfig->shouldReceive('isTestMode')->andReturn($testMode);
+        $funnel = Mockery::mock(Funnel::class);
+        $funnel->shouldNotReceive('updateStepPaymentMethods');
+        $this->gateway->mercadopago->funnel = $funnel;
+        $validator = Mockery::mock(SubscriptionsCredentialsValidator::class);
+        if ($validation === null) {
+            $validator->shouldNotReceive('validate');
+        } else {
+            $validator->shouldReceive('validate')->once()->with($testMode ? 'TEST-fixture-token' : 'APP_USR-fixture-token')->andReturn($validation);
+        }
+        $this->gateway->mercadopago->subscriptionsCredentialsValidator = $validator;
+        WP_Mock::userFunction('get_current_user_id')->andReturn(1);
+        WP_Mock::userFunction('__')->andReturnArg(0);
+        // Successful validation clears the existing revoked-credential notice.
+        WP_Mock::userFunction('get_option')->andReturn([]);
+        $notice = null;
+        if ($writesNotice) {
+            WP_Mock::userFunction('set_transient')->once()->andReturnUsing(function ($key, $value, $expiration) use (&$notice): bool {
+                $this->assertSame('mp_subscriptions_save_result_1', $key);
+                $this->assertSame(60, $expiration);
+                $notice = $value;
+                return true;
+            });
+        } else {
+            WP_Mock::userFunction('set_transient')->never();
+        }
+
+        $result = $this->gateway->validateSubscriptionsBeforeSave($fields);
+
+        $expectedFields = $fields;
+        $expectedFields['subscriptions_enabled'] = $expectedFlag;
+        $this->assertSame($expectedFields, $result, 'deferring transport must preserve validation and typed credentials');
+        if ($writesNotice) {
+            $this->assertSame($expectedFlag === 'yes', $notice['valid']);
+        } else {
+            $this->assertNull($notice);
+        }
+    }
+
+    public static function deferredSubscriptionsValidationProvider(): array
+    {
+        return [
+            'toggle off early return' => [
+                ['subscriptions_enabled' => 'no', 'subscriptions_access_token_prod' => 'APP_USR-fixture-token'],
+                null, 'no', false, false,
+            ],
+            'both tokens missing early return' => [
+                ['subscriptions_enabled' => 'yes', 'subscriptions_access_token_prod' => '', 'subscriptions_access_token_test' => ''],
+                null, 'no', true, false,
+            ],
+            'current public key missing early return' => [
+                ['subscriptions_enabled' => 'yes', 'subscriptions_access_token_prod' => 'APP_USR-fixture-token', 'subscriptions_public_key_prod' => ''],
+                null, 'no', true, false,
+            ],
+            'credential validation failed' => [
+                ['subscriptions_enabled' => 'yes', 'subscriptions_access_token_prod' => 'APP_USR-fixture-token', 'subscriptions_public_key_prod' => 'APP_USR-fixture-public-key'],
+                ['valid' => false, 'reason' => 'invalid_token'], 'no', true, false,
+            ],
+            'production credential valid' => [
+                ['subscriptions_enabled' => 'yes', 'subscriptions_access_token_prod' => 'APP_USR-fixture-token', 'subscriptions_public_key_prod' => 'APP_USR-fixture-public-key'],
+                ['valid' => true, 'reason' => 'ok', 'app_id' => '123', 'app_name' => 'Fixture app'], 'yes', true, false,
+            ],
+            'sandbox credential valid' => [
+                ['subscriptions_enabled' => 'yes', 'subscriptions_access_token_test' => 'TEST-fixture-token', 'subscriptions_public_key_test' => 'TEST-fixture-public-key'],
+                ['valid' => true, 'reason' => 'ok', 'app_id' => '456', 'app_name' => 'Fixture sandbox app'], 'yes', true, true,
+            ],
+        ];
+    }
+
     public function testValidateSubscriptionsBeforeSavePassesThroughWhenToggleOff(): void
     {
         $fields = ['subscriptions_enabled' => 'no', 'subscriptions_access_token_prod' => 'tok', 'subscriptions_access_token_test' => ''];
@@ -4493,4 +4572,64 @@ class CustomGatewayTest extends TestCase
         ], $gateway->handleResponseStatus($order, $response));
     }
 
+    /**
+     * isSuperTokenAvailable() mirrors the subscription payment context that dequeues Super Token
+     * (dequeueSuperTokenForSubscriptionCheckout()); Fast Payments in the Checkout Pro row relies on it.
+     *
+     * @testWith [false, false, false, true]
+     *           [true, false, false, false]
+     *           [false, true, false, false]
+     *           [true, false, true, true]
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testIsSuperTokenAvailableMirrorsSubscriptionPaymentContext(
+        bool $cartHasSubscription,
+        bool $isChangePaymentMethod,
+        bool $automaticPaymentsOff,
+        bool $expected
+    ): void {
+        require_once __DIR__ . '/../Mocks/WcsStubs.php';
+        $GLOBALS['__wcs_cart_contains_subscription'] = $cartHasSubscription;
+        $automaticPaymentsOption = $automaticPaymentsOff ? 'yes' : 'no';
+        WP_Mock::userFunction('get_option')
+            ->with('woocommerce_subscriptions_accept_manual_renewals', 'no')
+            ->andReturn($automaticPaymentsOption);
+        WP_Mock::userFunction('get_option')
+            ->with('woocommerce_subscriptions_turn_off_automatic_payments', 'no')
+            ->andReturn($automaticPaymentsOption);
+        $this->gateway->mercadopago->helpers->url
+            ->shouldReceive('validateGetVar')
+            ->with('change_payment_method')
+            ->andReturn($isChangePaymentMethod);
+        WP_Mock::userFunction('get_query_var')->with('order-pay')->andReturn(0);
+
+        $this->assertSame($expected, $this->gateway->isSuperTokenAvailable());
+    }
+
+    /**
+     * Order Pay decides on the order being paid, not on the cart.
+     *
+     * @testWith [true, false]
+     *           [false, true]
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testIsSuperTokenAvailableOnOrderPayFollowsOrderSubscription(bool $orderHasSubscription, bool $expected): void
+    {
+        require_once __DIR__ . '/../Mocks/WcsStubs.php';
+        $GLOBALS['__wcs_cart_contains_subscription'] = !$orderHasSubscription;
+        $GLOBALS['__wcs_order_contains_subscription'] = $orderHasSubscription;
+        WP_Mock::userFunction('get_option')
+            ->with('woocommerce_subscriptions_accept_manual_renewals', 'no')
+            ->andReturn('no');
+        $this->gateway->mercadopago->helpers->url
+            ->shouldReceive('validateGetVar')
+            ->with('change_payment_method')
+            ->andReturn(false);
+        WP_Mock::userFunction('get_query_var')->with('order-pay')->andReturn(99);
+        WP_Mock::userFunction('wc_get_order')->with(99)->andReturn(Mockery::mock(\WC_Order::class));
+
+        $this->assertSame($expected, $this->gateway->isSuperTokenAvailable());
+    }
 }

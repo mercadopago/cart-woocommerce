@@ -43,6 +43,12 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
 
     public float $discount;
 
+    /**
+     * Gateway whose discount/commission describe the orders this gateway processes (the
+     * "Mercado Pago: discount/commission" metadata); null means this gateway.
+     */
+    private ?AbstractGateway $feeDescriptionSource = null;
+
     public int $expirationDate;
 
     public string $checkoutCountry;
@@ -532,6 +538,16 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
     }
 
     /**
+     * Describe the orders processed next with another gateway's discount/commission: the gateway
+     * the order was checked out with, when it hands the order over to this one (Fast Payments in
+     * the Checkout Pro row). The order carries that gateway's fees, not this one's.
+     */
+    public function describeFeesWith(?AbstractGateway $source): void
+    {
+        $this->feeDescriptionSource = $source;
+    }
+
+    /**
      * Process payment and create woocommerce order
      *
      * @param $order_id
@@ -561,8 +577,9 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
                 throw new InvalidCheckoutDataException('missing_credentials_at_payment');
             }
 
-            $discount   = $this->mercadopago->helpers->cart->calculateSubtotalWithDiscount($this);
-            $commission = $this->mercadopago->helpers->cart->calculateSubtotalWithCommission($this);
+            $feeSource  = $this->feeDescriptionSource ?? $this;
+            $discount   = $this->mercadopago->helpers->cart->calculateSubtotalWithDiscount($feeSource);
+            $commission = $this->mercadopago->helpers->cart->calculateSubtotalWithCommission($feeSource);
 
             $isProductionMode = $this->mercadopago->storeConfig->getProductionMode();
 
@@ -580,23 +597,23 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
                 }
             }
 
-            if ($this->discount != 0) {
+            if ($feeSource->discount != 0) {
                 $percentage  = Numbers::getPercentageFromParcialValue($discount, $order->get_total());
                 $translation = $this->mercadopago->storeTranslations->commonCheckout['discount_title'];
-                $feeText     = $this->getFeeText($translation, $percentage, $discount);
+                $feeText     = $this->getFeeText($translation, (string) $percentage, $discount);
 
                 $this->mercadopago->orderMetadata->setDiscountData($order, $feeText);
             }
 
-            if ($this->commission != 0) {
+            if ($feeSource->commission != 0) {
                 $percentage  = Numbers::getPercentageFromParcialValue($commission, $order->get_total());
                 $translation = $this->mercadopago->storeTranslations->commonCheckout['fee_title'];
-                $feeText     = $this->getFeeText($translation, $percentage, $commission);
+                $feeText     = $this->getFeeText($translation, (string) $percentage, $commission);
 
                 $this->mercadopago->orderMetadata->setCommissionData($order, $feeText);
             }
 
-            $this->setCheckoutSessionDataOnSessionHelperByOrderId($order->get_id());
+            $this->setCheckoutSessionDataOnSessionHelperByOrderId((string) $order->get_id());
 
             // Another method supersedes an earlier unanswered Smart Pix attempt: its contract must stop
             // owning this order's notifications and refunds. PixGateway decides per Pix flow.
@@ -610,7 +627,7 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
                 $e,
                 $e->getMessage(),
                 static::LOG_SOURCE,
-                (array) $order ?? [],
+                (array) $order,
                 true
             );
         }
@@ -622,6 +639,12 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
      * @param \WC_Order|\WC_Order_Refund $order
      */
     abstract public function proccessPaymentInternal($order): array;
+
+    /** @param mixed $response */
+    protected function hasPaymentStatus($response): bool
+    {
+        return is_array($response) && array_key_exists('status', $response);
+    }
 
     /**
      * Receive gateway webhook notifications

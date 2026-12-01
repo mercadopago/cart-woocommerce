@@ -732,6 +732,259 @@ class ScriptsTest extends TestCase
     }
 
     /**
+     * @dataProvider subscriptionAssetsProvider
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testSubscriptionCallbackKeepsPixAndOnlyBlocksCardAssets(
+        string $page,
+        bool $card,
+        bool $pix,
+        bool $subscription,
+        bool $automaticOff,
+        bool $localPix,
+        ?bool $localCard = null,
+        string $publicKey = '',
+        bool $changePaymentMethod = false,
+        bool $inlineApplied = true
+    ): void {
+        $localCard = $localCard ?? $localPix;
+        $effects = $this->recordFastPaymentsLifecycle($page, $card, $pix, $localPix, $localCard);
+        $gateway = $this->subscriptionAssetGateway($changePaymentMethod);
+        $GLOBALS['__wcs_cart_contains_subscription'] = $subscription;
+        $GLOBALS['__wcs_order_contains_subscription'] = $subscription;
+        WP_Mock::userFunction('get_option')->with('woocommerce_subscriptions_accept_manual_renewals', 'no')->andReturn('yes');
+        WP_Mock::userFunction('get_option')->with('woocommerce_subscriptions_turn_off_automatic_payments', 'no')->andReturn($automaticOff ? 'yes' : 'no');
+        WP_Mock::userFunction('wc_get_order')->andReturn(Mockery::mock(\WC_Order::class));
+        $gateway->mercadopago->subscriptionsHelper
+            ->shouldReceive('resolvePublicKey')->andReturn($publicKey);
+        $gateway->mercadopago->sellerConfig
+            ->shouldReceive('getCredentialsPublicKey')->andReturn('standard-public-key');
+        WP_Mock::userFunction('esc_js')->andReturnArg(0);
+        $inlineScripts = [];
+        WP_Mock::userFunction('wp_add_inline_script')->andReturnUsing(
+            static function ($handle, $script, $position) use (&$inlineScripts, $effects, $inlineApplied) {
+                $inlineScripts[] = [$handle, $script, $position];
+                return $inlineApplied && isset($effects->queue[$handle]);
+            }
+        );
+        $gateway->overridePublicKeyForSubscriptionCheckout();
+        $gateway->dequeueSuperTokenForSubscriptionCheckout();
+
+        $blocked = ($subscription || $changePaymentMethod) && !$automaticOff;
+        $distinctPixKey = $blocked && $card && $inlineApplied && $publicKey !== '' && $publicKey !== 'standard-public-key';
+        if ($blocked && $publicKey !== '') {
+            $this->assertCount(1, $inlineScripts);
+            $this->assertSame('wc_mercadopago_custom_checkout', $inlineScripts[0][0]);
+            $this->assertSame('after', $inlineScripts[0][2]);
+            $this->assertStringContainsString($publicKey, $inlineScripts[0][1]);
+        } else {
+            $this->assertSame([], $inlineScripts);
+        }
+        if ($blocked) {
+            // A later enqueue/registration must not restore the subscription's card resources.
+            $this->scripts->registerFastPaymentsCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION, ['site_id' => 'MLB']);
+            $this->scripts->enqueueFastPaymentsCheckoutAssets();
+        }
+        if ($distinctPixKey) {
+            $gateway->dequeueSuperTokenForSubscriptionCheckout();
+            $scriptDequeues = array_count_values($effects->dequeuedScripts);
+            $this->assertSame(1, $scriptDequeues['wc_mercadopago_pix_bootstrap'] ?? 0);
+            $this->assertSame(1, $scriptDequeues[Scripts::SMART_PIX_SCRIPT_NAME] ?? 0);
+            $this->assertSame([Scripts::SMART_PIX_STYLE_NAME], $effects->dequeuedStyles);
+
+            $this->scripts->registerSmartPixCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION);
+            $this->scripts->enqueueSmartPixCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION);
+            $this->scripts->registerSmartPixLocalCheckoutAssets();
+            $this->scripts->enqueueSmartPixLocalCheckoutAssets();
+            $this->assertArrayNotHasKey('wc_mercadopago_pix_bootstrap', $effects->queue);
+            $this->assertArrayNotHasKey(Scripts::SMART_PIX_SCRIPT_NAME, $effects->queue);
+            $this->assertArrayNotHasKey(Scripts::SMART_PIX_STYLE_NAME, $effects->styles);
+            $this->assertNotContains(Scripts::SMART_PIX_SCRIPT_NAME, $this->getTrackedScriptHandles());
+            $this->assertNotContains(Scripts::FAST_PAYMENTS_SCRIPT_NAME, $this->getTrackedScriptHandles());
+        }
+        $loaderExpected = ($pix && !$localPix && !$distinctPixKey) || ($card && !$localCard && !$blocked);
+        $this->assertSame($loaderExpected, isset($effects->queue[Scripts::FAST_PAYMENTS_SCRIPT_NAME]));
+        $this->assertSame($card, isset($effects->queue['wc_mercadopago_custom_checkout']));
+        $this->assertSame($card && $localCard && !$blocked, isset($effects->queue['wc_mercadopago_supertoken_refactored']));
+        if ($pix) {
+            $this->assertArrayHasKey('wc_mercadopago_sdk', $effects->queue);
+        }
+        if ($pix && !$distinctPixKey) {
+            $this->assertArrayHasKey('wc_mercadopago_pix_bootstrap', $effects->queue);
+            $handle = $localPix ? Scripts::SMART_PIX_SCRIPT_NAME : Scripts::FAST_PAYMENTS_SCRIPT_NAME;
+            $this->assertArrayHasKey($handle, $effects->queue);
+            $params = $effects->localized[$handle]['wc_mercadopago_smart_pix_params'];
+            $this->assertSame(!$card || $blocked ? 'enabled' : 'disabled', $params['standalone_bridge']);
+            if (!$localPix) {
+                $loader = $effects->localized[$handle]['wc_mercadopago_supertoken_params'];
+                $this->assertSame('production', $loader['environment']);
+                $this->assertSame('enabled', $loader['load_smart_pix']);
+                $this->assertSame($card && !$blocked ? 'enabled' : 'disabled', $loader['load_super_token']);
+                if ($blocked) {
+                    $this->assertArrayNotHasKey(Scripts::FAST_PAYMENTS_BUNDLE_PARAMS_OBJECT, $effects->localized[$handle]);
+                }
+            }
+        }
+    }
+
+    public static function subscriptionAssetsProvider(): array
+    {
+        return [
+            'Classic Pix only' => ['checkout', false, true, true, false, false],
+            'Classic card and Pix' => ['checkout', true, true, true, false, false],
+            'Blocks card and Pix' => ['blocks', true, true, true, false, false],
+            'Order Pay card and Pix' => ['pay', true, true, true, false, false],
+            'subscription without Pix' => ['checkout', true, false, true, false, false],
+            'local Pix only' => ['checkout', false, true, true, false, true],
+            'local card and Pix' => ['checkout', true, true, true, false, true],
+            'local card with CDN Pix fallback' => ['checkout', true, true, true, false, false, true],
+            'ordinary local checkout unchanged' => ['checkout', true, true, false, false, true],
+            'ordinary checkout unchanged' => ['checkout', true, true, false, false, false],
+            'automatic payments off unchanged' => ['checkout', true, true, true, true, false],
+            'Classic distinct key with CDN Pix' => ['checkout', true, true, true, false, false, null, 'subscription-public-key'],
+            'Blocks distinct key with local Pix' => ['blocks', true, true, true, false, true, null, 'subscription-public-key'],
+            'Order Pay subscription distinct key' => ['pay', true, true, true, false, false, null, 'subscription-public-key'],
+            'Order Pay payment-method change distinct key' => ['pay', true, true, false, false, true, null, 'subscription-public-key', true],
+            'local card and CDN Pix with distinct key' => ['checkout', true, true, true, false, false, true, 'subscription-public-key'],
+            'only Pix with subscription credential configured' => ['checkout', false, true, true, false, false, null, 'subscription-public-key'],
+            'same public key keeps Smart Pix' => ['checkout', true, true, true, false, false, null, 'standard-public-key'],
+            'WordPress rejects the override' => ['checkout', true, true, true, false, false, null, 'subscription-public-key', false, false],
+            'configured Pre-approval key with automatic payments off' => ['checkout', true, true, true, true, true, null, 'subscription-public-key'],
+        ];
+    }
+
+    /** @dataProvider healthAssetsProvider */
+    public function testLateHealthCheckOnlyReportsAnActuallyRemovedWordPressScript(bool $localPix, bool $remove, bool $card): void
+    {
+        if (!defined('HOUR_IN_SECONDS')) {
+            define('HOUR_IN_SECONDS', 3600);
+        }
+        $effects = $this->recordFastPaymentsLifecycle('checkout', $card, true, $localPix);
+        $handle = $localPix ? Scripts::SMART_PIX_SCRIPT_NAME : Scripts::FAST_PAYMENTS_SCRIPT_NAME;
+        $this->assertArrayHasKey($handle, $effects->queue);
+        if ($remove) {
+            wp_dequeue_script($handle);
+        }
+        WP_Mock::userFunction('get_transient')->andReturn(false);
+        WP_Mock::userFunction('set_transient')->andReturn(true);
+        $datadog = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Metrics\Datadog::class);
+        $transport = new \ReflectionProperty(ScriptHealthMonitor::class, 'datadog');
+        $transport->setAccessible(true);
+        $transport->setValue($this->scriptHealthMonitor, $datadog);
+        if ($remove) {
+            $datadog->shouldReceive('sendEvent')->once()
+                ->with('mp_script_dequeued_detected', 'true', $handle, null, Mockery::type('array'));
+        } else {
+            $datadog->shouldNotReceive('sendEvent');
+        }
+
+        $check = new \ReflectionMethod(ScriptHealthMonitor::class, 'check');
+        $check->setAccessible(true);
+        $check->invoke($this->scriptHealthMonitor);
+    }
+
+    public static function healthAssetsProvider(): array
+    {
+        return [
+            'CDN Pix only present' => [false, false, false],
+            'CDN card and Pix present' => [false, false, true],
+            'CDN removed' => [false, true, true],
+            'local present' => [true, false, false],
+            'local removed' => [true, true, false],
+        ];
+    }
+
+    private function subscriptionAssetGateway(bool $changePaymentMethod): CustomGateway
+    {
+        require_once __DIR__ . '/../Mocks/WcsStubs.php';
+        $plugin = $GLOBALS['mercadopago'];
+        $plugin->helpers = Mockery::mock(\MercadoPago\Woocommerce\Helpers::class);
+        $plugin->helpers->url = $this->urlMock;
+        $this->urlMock->shouldReceive('validateGetVar')->with('change_payment_method')->andReturn($changePaymentMethod);
+        $plugin->hooks = Mockery::mock(\MercadoPago\Woocommerce\Hooks::class);
+        $plugin->hooks->scripts = $this->scripts;
+        $plugin->subscriptionsHelper = Mockery::mock(\MercadoPago\Woocommerce\Helpers\SubscriptionsHelper::class);
+        // Only gateway construction is bypassed; its actual subscription callback runs.
+        $gateway = (new \ReflectionClass(CustomGateway::class))->newInstanceWithoutConstructor();
+        $gateway->mercadopago = $plugin;
+        return $gateway;
+    }
+
+    private function recordFastPaymentsLifecycle(string $page, bool $card, bool $pix, bool $localPix, ?bool $localCard = null): \stdClass
+    {
+        $localCard = $localCard ?? $localPix;
+        $this->mockPageContext(['is_checkout' => $page !== 'pay', 'is_checkout_pay_page' => $page === 'pay', 'order-pay' => $page === 'pay' ? 123 : 0]);
+        if ($page === 'pay') {
+            $this->mockOrderPayMetricEndpoint('https://store.test/checkout/', 'https://store.test/checkout/order-pay/');
+        }
+        $this->paymentMethodsMock->shouldReceive('getEnabledPaymentMethods')->andReturn($card ? [CustomGateway::ID] : []);
+        $effects = (object) [
+            'queue' => [],
+            'styles' => [],
+            'localized' => [],
+            'dequeuedScripts' => [],
+            'dequeuedStyles' => [],
+        ];
+        WP_Mock::userFunction('wp_enqueue_script')->andReturnUsing(static function ($handle) use ($effects) {
+            $effects->queue[$handle] = true;
+        });
+        WP_Mock::userFunction('wp_localize_script')->andReturnUsing(static function ($handle, $name, $data) use ($effects) {
+            $effects->localized[$handle][$name] = $data;
+            return true;
+        });
+        WP_Mock::userFunction('wp_enqueue_style')->andReturnUsing(static function ($handle) use ($effects) {
+            $effects->styles[$handle] = true;
+        });
+        WP_Mock::userFunction('wp_dequeue_style')->andReturnUsing(static function ($handle) use ($effects) {
+            $effects->dequeuedStyles[] = $handle;
+            unset($effects->styles[$handle]);
+        });
+        WP_Mock::userFunction('wp_dequeue_script')->andReturnUsing(static function ($handle) use ($effects) {
+            $effects->dequeuedScripts[] = $handle;
+            unset($effects->queue[$handle]);
+        });
+        WP_Mock::userFunction('wp_deregister_script')->andReturnUsing(static function ($handle) use ($effects) {
+            unset($effects->localized[$handle]);
+        });
+        WP_Mock::userFunction('wp_script_is')->andReturnUsing(static function ($handle) use ($effects) {
+            return isset($effects->queue[$handle]);
+        });
+        WP_Mock::onHookAdded('wp_enqueue_scripts', 'action')->with(Mockery::type('callable'), 10, 1)->perform(static function () {
+        });
+        $GLOBALS['__test_capture_script_actions'] = true;
+        $GLOBALS['__test_captured_script_actions'] = [];
+        try {
+            $this->scripts->registerCheckoutScript('wc_mercadopago_sdk', '/sdk.js');
+            if ($card) {
+                $this->scripts->registerPaymentFormScript('wc_mercadopago_custom_checkout', '/custom.js');
+                if ($localCard) {
+                    $this->scripts->registerPaymentFormScript('wc_mercadopago_supertoken_refactored', '/refactored.js', ['site_id' => 'MLB'], [], Scripts::FAST_PAYMENTS_BUNDLE_PARAMS_OBJECT);
+                } else {
+                    $this->scripts->registerFastPaymentsCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION, ['site_id' => 'MLB']);
+                }
+            }
+            if ($pix) {
+                $this->expectSmartPixBootstrapPrintedBeforeStyles();
+                if ($localPix) {
+                    $this->scripts->registerSmartPixLocalCheckoutAssets();
+                } else {
+                    $this->scripts->registerSmartPixCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION);
+                }
+            }
+            $actions = $GLOBALS['__test_captured_script_actions'];
+        } finally {
+            unset($GLOBALS['__test_capture_script_actions'], $GLOBALS['__test_captured_script_actions']);
+        }
+        foreach ($actions as $action) {
+            if ($action['tag'] === 'wp_enqueue_scripts' && $action['priority'] === 10) {
+                $action['callback']();
+            }
+        }
+        return $effects;
+    }
+
+    /**
      * @dataProvider smartPixAssetsProvider
      */
     public function testRegisterSmartPixCheckoutAssetsUsesOnlyAllowlistedServerConfiguration(
@@ -739,81 +992,173 @@ class ScriptsTest extends TestCase
         string $expectedScriptUrl,
         string $expectedStyleUrl
     ): void {
-        $this->expectSmartPixBootstrapAssets();
-        WP_Mock::onHookAdded('wp_enqueue_scripts', 'action')
-            ->with(Mockery::type('callable'), 10, 1)
-            ->perform(function () {
-            });
-        WP_Mock::onFilterAdded('style_loader_tag')
-            ->with([$this->scripts, 'addSmartPixStyleCrossOrigin'], 10, 2)
-            ->perform(function () {
-            });
-
         $this->expectSmartPixBootstrapPrintedBeforeStyles();
-        $this->scripts->registerSmartPixCheckoutAssets($environment);
+        $callback = $this->captureAction(function () use ($environment) {
+            $this->scripts->registerSmartPixCheckoutAssets($environment);
+        });
+        $this->mockPageContext(['is_checkout' => true]);
+        $effects = $this->recordWordPressEffects();
 
-        WP_Mock::userFunction('is_view_order_page', ['return' => false]);
-        WP_Mock::userFunction('is_cart', ['return' => false]);
-        WP_Mock::userFunction('is_order_received_page', ['return' => false]);
-        WP_Mock::userFunction('is_checkout_pay_page', ['return' => false]);
-        WP_Mock::userFunction('is_add_payment_method_page', ['return' => false]);
-        WP_Mock::userFunction('is_checkout', ['return' => true]);
-        WP_Mock::userFunction('get_query_var', ['return' => false]);
-        WP_Mock::userFunction('wp_enqueue_style')
-            ->with(Scripts::SMART_PIX_STYLE_NAME, $expectedStyleUrl, [], 'v1')
-            ->once();
-        WP_Mock::userFunction('wp_enqueue_script')
-            ->with(
-                Scripts::SMART_PIX_SCRIPT_NAME,
-                $expectedScriptUrl,
-                ['wc_mercadopago_sdk'],
-                'v1',
-                true
-            )
-            ->once();
-        WP_Mock::userFunction('wp_localize_script')
-            ->with(Scripts::SMART_PIX_SCRIPT_NAME, 'wc_mercadopago_smart_pix_params', [
+        $callback();
+
+        $this->assertSame([
+            ['wc_mercadopago_pix_bootstrap', 'fixture/checkouts/pix/mp-pix-bootstrap.js', [], '1.0.0', false],
+            [Scripts::FAST_PAYMENTS_SCRIPT_NAME, 'fixture/checkouts/super-token-loader.js', ['wc_mercadopago_sdk'], '1.0.0', true],
+        ], $effects->scripts);
+        $this->assertSame([], $effects->styles);
+        $this->assertSame([
+            [Scripts::FAST_PAYMENTS_SCRIPT_NAME, 'wc_mercadopago_supertoken_params', [
+                'environment' => $environment, 'load_super_token' => 'disabled', 'load_smart_pix' => 'enabled',
+            ]],
+            [Scripts::FAST_PAYMENTS_SCRIPT_NAME, 'wc_mercadopago_smart_pix_params', [
                 'site_id' => Country::SITE_ID_MLB,
                 'standalone_bridge' => 'enabled',
                 'platform_id' => MP_PLATFORM_ID,
                 'order_pay_context' => null,
-            ])
-            ->once();
-
-        $this->scripts->enqueueSmartPixCheckoutAssets($environment);
-
-        $this->assertContains(
-            Scripts::SMART_PIX_SCRIPT_NAME,
-            $this->getTrackedScriptHandles()
-        );
+            ]],
+        ], $effects->localized);
+        $this->assertStringNotContainsString($expectedScriptUrl, json_encode($effects->scripts));
+        $this->assertStringNotContainsString($expectedStyleUrl, json_encode($effects->styles));
+        $this->assertSame([Scripts::FAST_PAYMENTS_SCRIPT_NAME], $this->getTrackedScriptHandles());
     }
 
     public function testSmartPixUsesTheSharedBridgeWhenCustomGatewayIsEnabled(): void
     {
         $this->paymentMethodsMock->shouldReceive('getEnabledPaymentMethods')
-            ->once()
-            ->andReturn([CustomGateway::ID]);
-
-        WP_Mock::userFunction('is_view_order_page', ['return' => false]);
-        WP_Mock::userFunction('is_cart', ['return' => false]);
-        WP_Mock::userFunction('is_order_received_page', ['return' => false]);
-        WP_Mock::userFunction('is_checkout_pay_page', ['return' => false]);
-        WP_Mock::userFunction('is_add_payment_method_page', ['return' => false]);
-        WP_Mock::userFunction('is_checkout', ['return' => true]);
-        WP_Mock::userFunction('get_query_var', ['return' => false]);
-        WP_Mock::userFunction('wp_enqueue_style', ['return' => true]);
-        WP_Mock::userFunction('wp_enqueue_script', ['return' => true]);
-        WP_Mock::userFunction('wp_localize_script')
-            ->with(Scripts::SMART_PIX_SCRIPT_NAME, 'wc_mercadopago_smart_pix_params', [
-                'site_id' => Country::SITE_ID_MLB,
-                'standalone_bridge' => 'disabled',
-                'platform_id' => MP_PLATFORM_ID,
-                'order_pay_context' => null,
-            ])
-            ->once();
+            ->once()->andReturn([CustomGateway::ID]);
+        $this->mockPageContext(['is_checkout' => true]);
+        $effects = $this->recordWordPressEffects();
 
         $this->scripts->enqueueSmartPixCheckoutAssets(Scripts::SMART_PIX_ENV_HOMOLOGATION);
-        $this->assertContains(Scripts::SMART_PIX_SCRIPT_NAME, $this->getTrackedScriptHandles());
+
+        $this->assertSame('disabled', $effects->localized[1][2]['standalone_bridge']);
+        $this->assertSame([Scripts::FAST_PAYMENTS_SCRIPT_NAME], $this->getTrackedScriptHandles());
+    }
+
+    /** @dataProvider smartPixOrderPayMetricEndpointProvider */
+    public function testSmartPixLoaderLocalizesOnlyTheCanonicalOrderPayPath(
+        string $checkoutUrl,
+        string $endpointUrl,
+        string $expectedPath,
+        bool $queryOnly = false
+    ): void {
+        $this->mockPageContext([
+            'is_checkout_pay_page' => !$queryOnly,
+            'order-pay' => $queryOnly ? '123' : false,
+        ]);
+        $this->mockOrderPayMetricEndpoint($checkoutUrl, $endpointUrl);
+        WP_Mock::userFunction('wc_get_order')->never();
+        $effects = $this->recordWordPressEffects();
+
+        $previousQuery = $_GET;
+        if ($queryOnly) {
+            $_GET['key'] = 'synthetic-order-key';
+        }
+        try {
+            $this->scripts->enqueueSmartPixCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION);
+        } finally {
+            $_GET = $previousQuery;
+        }
+
+        $this->assertSame(
+            [Scripts::FAST_PAYMENTS_SCRIPT_NAME, 'wc_mercadopago_supertoken_params', [
+                'environment' => Scripts::SMART_PIX_ENV_PRODUCTION,
+                'load_super_token' => 'disabled',
+                'load_smart_pix' => 'enabled',
+                'smart_pix_metric_page_path' => $expectedPath,
+            ]],
+            $effects->localized[0]
+        );
+        $this->assertNull($effects->localized[1][2]['order_pay_context']);
+    }
+
+    public static function smartPixOrderPayMetricEndpointProvider(): array
+    {
+        return [
+            'custom slug with a shop prefix' => [
+                'https://store.test/loja/finalizar/',
+                'https://store.test/loja/finalizar/pagar-pedido/?campaign=tag#checkout',
+                '/loja/finalizar/pagar-pedido/',
+            ],
+            'custom slug recognized only by the WordPress query variable' => [
+                'https://store.test/loja/finalizar/',
+                'https://store.test/loja/finalizar/pagar-pedido/',
+                '/loja/finalizar/pagar-pedido/',
+                true,
+            ],
+            'simple permalink with an endpoint query' => [
+                'https://store.test/index.php?page_id=12',
+                'https://store.test/index.php?page_id=12&pagar-pedido=',
+                '/index.php',
+            ],
+            'simple permalink without a path' => [
+                'https://store.test?page_id=12',
+                'https://store.test?page_id=12&pagar-pedido=',
+                '/',
+            ],
+        ];
+    }
+
+    public function testCardOnlyOrderPayDoesNotLocalizeASmartPixMetricPath(): void
+    {
+        $callback = $this->captureAction(function () {
+            $this->scripts->registerFastPaymentsCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION);
+        });
+        $this->mockPageContext(['is_checkout_pay_page' => true]);
+        WP_Mock::userFunction('wc_get_checkout_url')->never();
+        WP_Mock::userFunction('wc_get_endpoint_url')->never();
+        $effects = $this->recordWordPressEffects();
+
+        $callback();
+
+        $this->assertSame([
+            [Scripts::FAST_PAYMENTS_SCRIPT_NAME, 'wc_mercadopago_supertoken_params', [
+                'environment' => Scripts::SMART_PIX_ENV_PRODUCTION,
+            ]],
+        ], $effects->localized);
+    }
+
+    private function mockOrderPayMetricEndpoint(string $checkoutUrl, string $endpointUrl): void
+    {
+        WP_Mock::userFunction('wc_get_checkout_url')->andReturn($checkoutUrl);
+        WP_Mock::userFunction('wc_get_endpoint_url')
+            ->with('order-pay', '', $checkoutUrl)->andReturn($endpointUrl);
+    }
+
+    /** @dataProvider cdnRegistrationOrderProvider */
+    public function testCardAndPixUseOneLoaderAndPreserveBothParameterSets(bool $pixFirst): void
+    {
+        $this->expectSmartPixBootstrapPrintedBeforeStyles();
+        $callback = $this->captureAction(function () use ($pixFirst) {
+            if ($pixFirst) $this->scripts->registerSmartPixCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION);
+            $this->scripts->registerFastPaymentsCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION, ['site_id' => 'MLB']);
+            if (!$pixFirst) $this->scripts->registerSmartPixCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION);
+        });
+        $this->mockPageContext(['is_checkout' => true]);
+        $effects = $this->recordWordPressEffects();
+
+        $callback();
+
+        $this->assertCount(2, $effects->scripts); // Local presenter plus one shared resource loader.
+        $this->assertSame([
+            [Scripts::FAST_PAYMENTS_SCRIPT_NAME, 'wc_mercadopago_supertoken_params', [
+                'environment' => Scripts::SMART_PIX_ENV_PRODUCTION,
+                'load_super_token' => 'enabled',
+                'load_smart_pix' => 'enabled',
+            ]],
+            [Scripts::FAST_PAYMENTS_SCRIPT_NAME, Scripts::FAST_PAYMENTS_BUNDLE_PARAMS_OBJECT, ['site_id' => 'MLB']],
+            [Scripts::FAST_PAYMENTS_SCRIPT_NAME, 'wc_mercadopago_smart_pix_params', [
+                'site_id' => Country::SITE_ID_MLB,
+                'standalone_bridge' => 'enabled',
+                'platform_id' => MP_PLATFORM_ID,
+                'order_pay_context' => null,
+            ]],
+        ], $effects->localized);
+    }
+
+    public static function cdnRegistrationOrderProvider(): array
+    {
+        return ['Pix first' => [true], 'card first' => [false]];
     }
 
     /**
@@ -833,6 +1178,81 @@ class ScriptsTest extends TestCase
                 'https://http2.mlstatic.com/storage/v1/mercadopago/woocommerce/scripts/smart-pix/v1/smart-pix.bundle.min.css',
             ],
         ];
+    }
+
+    /**
+     * Separate process: the callback is captured by this file's add_action() shim, which another
+     * test file's shim in the same namespace would replace in a shared process.
+     *
+     * @dataProvider checkoutProFastPaymentsAbAssetsProvider
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testCheckoutProFastPaymentsAbBundleUsesOnlyTheServerSelectedCdnUrl(
+        string $environment,
+        string $expectedScriptUrl
+    ): void {
+        $GLOBALS['__test_capture_payment_form_assets'] = true;
+        WP_Mock::onHookAdded('wp_enqueue_scripts', 'action')
+            ->with(Mockery::type('callable'), 10, 1)
+            ->perform(function () {
+            });
+        $this->scripts->registerCheckoutProFastPaymentsAbAssets($environment);
+        $callbacks = $GLOBALS['__test_payment_form_asset_callbacks'] ?? [];
+        $this->assertCount(1, $callbacks);
+
+        WP_Mock::userFunction('is_view_order_page', ['return' => false]);
+        WP_Mock::userFunction('is_order_received_page', ['return' => false]);
+        WP_Mock::userFunction('is_checkout', ['return' => true]);
+        WP_Mock::userFunction('is_checkout_pay_page', ['return' => false]);
+        WP_Mock::userFunction('get_query_var', ['return' => false]);
+        WP_Mock::userFunction('wp_enqueue_script')
+            ->with(Scripts::CHECKOUT_PRO_FAST_PAYMENTS_AB_SCRIPT_NAME, $expectedScriptUrl, [], 'v1', true)
+            ->once();
+
+        // The registered wp_enqueue_scripts callback enqueues the bundle.
+        ($callbacks[0])();
+
+        $this->assertContains(Scripts::CHECKOUT_PRO_FAST_PAYMENTS_AB_SCRIPT_NAME, $this->getTrackedScriptHandles());
+    }
+
+    /**
+     * @return array<string, array{string, string}>
+     */
+    public static function checkoutProFastPaymentsAbAssetsProvider(): array
+    {
+        return [
+            'homologation' => [
+                Scripts::SMART_PIX_ENV_HOMOLOGATION,
+                'https://http2.mlstatic.com/storage/homol/mercadopago/woocommerce/scripts/cho-pro-fast-payments/v1/cho-pro-fast-payments.bundle.min.js',
+            ],
+            'production' => [
+                Scripts::SMART_PIX_ENV_PRODUCTION,
+                'https://http2.mlstatic.com/storage/v1/mercadopago/woocommerce/scripts/cho-pro-fast-payments/v1/cho-pro-fast-payments.bundle.min.js',
+            ],
+        ];
+    }
+
+    public function testCheckoutProFastPaymentsAbBundleRejectsUnknownEnvironment(): void
+    {
+        WP_Mock::userFunction('wp_enqueue_script')->never();
+
+        $this->scripts->registerCheckoutProFastPaymentsAbAssets('https://attacker.example/bundle.js');
+        $this->scripts->enqueueCheckoutProFastPaymentsAbAssets('https://attacker.example/bundle.js');
+
+        $this->assertSame([], $this->getTrackedScriptHandles());
+    }
+
+    public function testCheckoutProFastPaymentsAbBundleIsNotEnqueuedOutsideThePaymentForm(): void
+    {
+        WP_Mock::userFunction('is_view_order_page', ['return' => false]);
+        WP_Mock::userFunction('is_order_received_page', ['return' => true]);
+        WP_Mock::userFunction('is_checkout', ['return' => true]);
+        WP_Mock::userFunction('wp_enqueue_script')->never();
+
+        $this->scripts->enqueueCheckoutProFastPaymentsAbAssets(Scripts::SMART_PIX_ENV_PRODUCTION);
+
+        $this->assertSame([], $this->getTrackedScriptHandles());
     }
 
     public function testRegisterSmartPixCheckoutAssetsRejectsUnknownEnvironment(): void
@@ -932,10 +1352,6 @@ class ScriptsTest extends TestCase
 
     public function testRegisteredSmartPixCallbackSkipsPagesWithoutPayments(): void
     {
-        WP_Mock::onFilterAdded('style_loader_tag')
-            ->with([$this->scripts, 'addSmartPixStyleCrossOrigin'], 10, 2)
-            ->perform(function () {
-            });
         $this->expectSmartPixBootstrapPrintedBeforeStyles();
         $callback = $this->captureAction(function () {
             $this->scripts->registerSmartPixCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION);
@@ -975,11 +1391,14 @@ class ScriptsTest extends TestCase
     public function testSmartPixCdnAssetsLoadOnlyWhereThePaymentFormRenders(array $context, bool $expected): void
     {
         $this->mockPageContext($context);
+        if (!empty($context['is_checkout_pay_page']) || !empty($context['order-pay'])) {
+            $this->mockOrderPayMetricEndpoint('https://store.test/checkout/', 'https://store.test/checkout/order-pay/');
+        }
         $effects = $this->recordWordPressEffects();
 
         $this->scripts->enqueueSmartPixCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION);
 
-        $this->assertSmartPixAssetsEnqueued($expected, $effects);
+        $this->assertSmartPixAssetsEnqueued($expected, $effects, true);
     }
 
     /**
@@ -995,16 +1414,19 @@ class ScriptsTest extends TestCase
         $this->assertSmartPixAssetsEnqueued($expected, $effects);
     }
 
-    private function assertSmartPixAssetsEnqueued(bool $expected, \stdClass $effects): void
+    private function assertSmartPixAssetsEnqueued(bool $expected, \stdClass $effects, bool $cdn = false): void
     {
-        $handles = ['wc_mercadopago_pix_bootstrap', Scripts::SMART_PIX_SCRIPT_NAME];
+        $handles = ['wc_mercadopago_pix_bootstrap', $cdn ? Scripts::FAST_PAYMENTS_SCRIPT_NAME : Scripts::SMART_PIX_SCRIPT_NAME];
+        $styles = $cdn ? [] : [Scripts::SMART_PIX_STYLE_NAME];
+        $localized = $cdn ? [Scripts::FAST_PAYMENTS_SCRIPT_NAME, Scripts::FAST_PAYMENTS_SCRIPT_NAME] : [Scripts::SMART_PIX_SCRIPT_NAME];
+        $tracked = $cdn ? [Scripts::FAST_PAYMENTS_SCRIPT_NAME] : [Scripts::SMART_PIX_SCRIPT_NAME];
         $this->assertSame($expected ? $handles : [], array_column($effects->scripts, 0));
-        $this->assertSame($expected ? $handles : [], array_column($effects->styles, 0));
+        $this->assertSame($expected ? $styles : [], array_column($effects->styles, 0));
         $this->assertSame(
-            $expected ? [Scripts::SMART_PIX_SCRIPT_NAME] : [],
+            $expected ? $localized : [],
             array_column($effects->localized, 0)
         );
-        $this->assertSame($expected ? [Scripts::SMART_PIX_SCRIPT_NAME] : [], $this->getTrackedScriptHandles());
+        $this->assertSame($expected ? $tracked : [], $this->getTrackedScriptHandles());
     }
 
     public function testSmartPixLocalAssetsAreAvailableOnlyWhenBothBuiltFilesExist(): void
@@ -1099,8 +1521,6 @@ class ScriptsTest extends TestCase
 
     private function expectSmartPixBootstrapAssets(): void
     {
-        WP_Mock::userFunction('wp_enqueue_style')
-            ->once()->with('wc_mercadopago_pix_bootstrap', 'fixture/checkouts/mp-pix-bootstrap.css', [], '1.0.0');
         WP_Mock::userFunction('wp_enqueue_script')
             ->once()->with('wc_mercadopago_pix_bootstrap', 'fixture/checkouts/pix/mp-pix-bootstrap.js', [], '1.0.0', false);
     }

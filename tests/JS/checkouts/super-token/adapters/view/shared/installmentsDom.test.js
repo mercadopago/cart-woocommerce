@@ -6,10 +6,12 @@ const {
   setInstallmentsErrorState,
   installmentsWasSelected,
   syncCardInstallments,
+  readCardInstallments,
+  visibleInstallmentsValue,
 } = require('@super-token/adapters/view/shared/installmentsDom');
 const { SHARED_STYLES } = require('@super-token/adapters/view/shared/styles');
 const { paymentMethodIdentifier } = require('@super-token/core/checkoutSession/PaymentMethodClassifier');
-const { creditCard } = require('../../../core/fixtures');
+const { creditCard, debitCard, consumerCredits } = require('../../../core/fixtures');
 
 describe('installmentsDom', () => {
   afterEach(() => {
@@ -108,12 +110,63 @@ describe('installmentsDom', () => {
       field.id = 'cardInstallments';
       document.body.appendChild(field);
 
-      syncCardInstallments('6');
+      syncCardInstallments('6', 'change');
       expect(field.value).toBe('6');
+      expect(readCardInstallments()).toEqual({ value: '6', source: 'change' });
     });
 
     it('Given no #cardInstallments field, When synced, Then it is a safe no-op', () => {
-      expect(() => syncCardInstallments('6')).not.toThrow();
+      expect(() => syncCardInstallments('6', 'selection')).not.toThrow();
+    });
+  });
+
+  describe('readCardInstallments', () => {
+    it('Given a field never written by Super Token, When read, Then the source is none', () => {
+      document.body.innerHTML = '<input type="hidden" id="cardInstallments" value="1" />';
+
+      expect(readCardInstallments()).toEqual({ value: '1', source: 'none' });
+    });
+
+    it('Given no field, When read, Then the value is null', () => {
+      expect(readCardInstallments()).toEqual({ value: null, source: 'none' });
+    });
+  });
+
+  describe('visibleInstallmentsValue', () => {
+    const rowWithSelect = (pm, values, selected) => {
+      const row = document.createElement('div');
+      const select = document.createElement('select');
+      select.id = installmentsSelectId(pm);
+      values.forEach((value) => {
+        const option = document.createElement('option');
+        option.value = value;
+        select.appendChild(option);
+      });
+      select.value = selected;
+      row.appendChild(select);
+      return row;
+    };
+
+    it('Given a credit card row with 12x selected, When read, Then it returns 12', () => {
+      const pm = creditCard();
+
+      expect(visibleInstallmentsValue(rowWithSelect(pm, ['1', '12'], '12'), pm)).toBe('12');
+    });
+
+    it('Given a consumer credits row with a choice, When read, Then it returns the integer value', () => {
+      const pm = consumerCredits();
+
+      expect(visibleInstallmentsValue(rowWithSelect(pm, ['', '06'], '06'), pm)).toBe('6');
+    });
+
+    it('Given a row with an empty choice, When read, Then it returns null', () => {
+      const pm = consumerCredits();
+
+      expect(visibleInstallmentsValue(rowWithSelect(pm, ['', '3'], ''), pm)).toBeNull();
+    });
+
+    it('Given a row without an installments select, When read, Then it returns the default 1', () => {
+      expect(visibleInstallmentsValue(document.createElement('div'), debitCard())).toBe('1');
     });
   });
 });

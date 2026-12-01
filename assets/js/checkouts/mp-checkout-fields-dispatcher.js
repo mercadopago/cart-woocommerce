@@ -27,6 +27,7 @@ class MPCheckoutFieldsDispatcher {
      *                                                          Recebe o evento original como parâmetro
      * @param {boolean} [options.isUsingCardForm=false] - Indica se está usando campos do CardForm do SDK
      * @param {boolean} [options.onlyDispatch=false] - Se true, apenas dispara o evento sem adicionar listener
+     * @param {Object} [options.detail] - Contexto opcional da interação, sem conteúdo do campo.
      * 
      * @fires CustomEvent#mp_checkout_field_{dispatchEventName} - Evento customizado disparado
      */
@@ -41,7 +42,7 @@ class MPCheckoutFieldsDispatcher {
         }
     ) {
         if (options.onlyDispatch) {
-            document.dispatchEvent(new CustomEvent(`${MPCheckoutFieldsDispatcher.EVENT_NAME_PREFIX}${dispatchEventName}`));
+            document.dispatchEvent(new CustomEvent(`${MPCheckoutFieldsDispatcher.EVENT_NAME_PREFIX}${dispatchEventName}`, { detail: options.detail }));
             return;
         }
 
@@ -51,7 +52,7 @@ class MPCheckoutFieldsDispatcher {
                     return;
                 }
 
-                document.dispatchEvent(new CustomEvent(`${MPCheckoutFieldsDispatcher.EVENT_NAME_PREFIX}${dispatchEventName}`));
+                document.dispatchEvent(new CustomEvent(`${MPCheckoutFieldsDispatcher.EVENT_NAME_PREFIX}${dispatchEventName}`, { detail: options.detail }));
             });
 
             return;
@@ -62,7 +63,7 @@ class MPCheckoutFieldsDispatcher {
                 return;
             }
 
-            document.dispatchEvent(new CustomEvent(`${MPCheckoutFieldsDispatcher.EVENT_NAME_PREFIX}${dispatchEventName}`));
+            document.dispatchEvent(new CustomEvent(`${MPCheckoutFieldsDispatcher.EVENT_NAME_PREFIX}${dispatchEventName}`, { detail: options.detail }));
         });
     }
 }

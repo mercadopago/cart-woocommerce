@@ -35,6 +35,8 @@ export interface FinalizationPaymentMethods {
   getActivePaymentMethod(): PaymentMethod | null;
   isSelectedPaymentMethodValid(): boolean;
   validateInstallmentSelection(): boolean;
+  /** Telemetry only; optional so a caller-supplied subset without it still finalizes. */
+  reportInstallmentsMismatch?(): void;
   updateSecurityCode(): Promise<void>;
   unmountCardForm(): void;
 }
@@ -79,6 +81,9 @@ export class FinalizeSuperTokenPayment {
       if (!paymentMethods.validateInstallmentSelection()) {
         return { status: 'validation_error' };
       }
+      // Observe only: the checkouts snapshot the posted fields before this call, so a write here
+      // would make the attempt obsolete and block the payment.
+      paymentMethods.reportInstallmentsMismatch?.();
 
       if (isOrderPayPage) {
         paymentMethods.unmountCardForm();

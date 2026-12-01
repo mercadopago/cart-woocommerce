@@ -95,12 +95,14 @@ abstract class AbstractNotification implements NotificationInterface
                 $this->setResponse(422, $message);
             }
 
-            // Smart Pix Orders state is applied only by its own receiver; acknowledge the
-            // legacy notification without metadata writes or status effects.
+            // Smart Pix Orders state is applied only by its own receiver; acknowledge the legacy
+            // notification without status effects. Only the extra-payment traces below are written.
             if ($this->orderStatus->isOwnedBySmartPixOrders($order)) {
                 $this->logs->file->info('Legacy notification ignored for a Smart Pix Orders contract', __CLASS__);
                 // Keep a trace of an approved payment of another method without changing the order.
                 $this->smartPixLegacyPaymentNotice()->record($order, $data, 'notification');
+                // Lists it for the multiple approved payments metric; counted with the confirmed Smart Pix approval.
+                $this->orderStatus->recordApprovedPaymentsOnSmartPixOrder($order, $data);
                 $this->setResponse(200, 'Notification ignored');
                 return;
             }

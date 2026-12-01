@@ -305,11 +305,91 @@ class SmartPixStateApplicatorTest extends TestCase
             ->once()->globally()->ordered()->andReturn(['outcome' => 'completed', 'owner' => null]);
         $ownership->shouldNotReceive('releaseReserved');
         $ownership->shouldNotReceive('markUncertain');
-        $applicator = new SmartPixStateApplicator($metadata, new SmartPixStateReducer(), $seller, $ownership);
+        $observed = [];
+        $applicator = new SmartPixStateApplicator(
+            $metadata,
+            new SmartPixStateReducer(),
+            $seller,
+            $ownership,
+            null,
+            null,
+            null,
+            null,
+            static function (int $orderId) use (&$observed): void {
+                $observed[] = $orderId;
+            }
+        );
         $this->assertSame(
             ['outcome' => 'applied', 'reason' => 'native_paid_state_verified', 'status' => 'processing'],
             $applicator->apply(321, 'attempt_fixture_query_success_001', $response)
         );
+        $this->assertSame(
+            ['outcome' => 'no_change', 'reason' => 'approval_already_applied', 'status' => 'processing'],
+            $applicator->apply(321, 'attempt_fixture_query_success_001', $response)
+        );
+        // The validated approval is observed when applied and when already applied (idempotent there).
+        $this->assertSame([321, 321], $observed);
+    }
+
+    public function testApprovalOnAnOrderTheMerchantMarkedPaidIsObservedWithoutNotesOrEffects(): void
+    {
+        // The merchant marked the order as paid while the attempt was pending; the
+        // approval then arrives as no_change / approval_already_applied and never reaches the notes callback.
+        $response = $this->response('approved');
+        $metadata = Mockery::mock(OrderMetadata::class);
+        $seller = Mockery::mock(Seller::class);
+        $seller->shouldReceive('getSiteId')->andReturn('MLB');
+        $markedPaid = $this->orderSnapshot($metadata, $response, 'processing', true);
+        $this->forbidEffects($markedPaid);
+        WP_Mock::userFunction('wc_get_order', ['args' => [321], 'times' => 1, 'return' => $markedPaid]);
+        $notes = 0;
+        $observed = [];
+        $applicator = new SmartPixStateApplicator(
+            $metadata,
+            new SmartPixStateReducer(),
+            $seller,
+            $this->ownership(),
+            null,
+            null,
+            static function () use (&$notes): void {
+                $notes++;
+            },
+            null,
+            static function (int $orderId) use (&$observed): void {
+                $observed[] = $orderId;
+            }
+        );
+
+        $result = $applicator->apply(321, 'attempt_fixture_query_success_001', $response);
+
+        $this->assertSame(['outcome' => 'no_change', 'reason' => 'approval_already_applied', 'status' => 'processing'], $result);
+        $this->assertSame(0, $notes);
+        $this->assertSame([321], $observed);
+    }
+
+    public function testApprovalObserverFailureNeverChangesTheResult(): void
+    {
+        $response = $this->response('approved');
+        $metadata = Mockery::mock(OrderMetadata::class);
+        $seller = Mockery::mock(Seller::class);
+        $seller->shouldReceive('getSiteId')->andReturn('MLB');
+        $markedPaid = $this->orderSnapshot($metadata, $response, 'processing', true);
+        $this->forbidEffects($markedPaid);
+        WP_Mock::userFunction('wc_get_order', ['args' => [321], 'times' => 1, 'return' => $markedPaid]);
+        $applicator = new SmartPixStateApplicator(
+            $metadata,
+            new SmartPixStateReducer(),
+            $seller,
+            $this->ownership(),
+            null,
+            null,
+            null,
+            null,
+            static function (): void {
+                throw new \RuntimeException('metric store down');
+            }
+        );
+
         $this->assertSame(
             ['outcome' => 'no_change', 'reason' => 'approval_already_applied', 'status' => 'processing'],
             $applicator->apply(321, 'attempt_fixture_query_success_001', $response)
@@ -332,9 +412,22 @@ class SmartPixStateApplicatorTest extends TestCase
         }
         $persisted->shouldNotReceive('update_status');
         WP_Mock::userFunction('wc_get_order', ['args' => [321], 'times' => 2, 'return_in_order' => [$pending, $persisted]]);
-        $result = (new SmartPixStateApplicator($metadata, new SmartPixStateReducer(), $seller, $this->ownership()))
-            ->apply(321, 'attempt_fixture_query_success_001', $response);
+        $observed = 0;
+        $result = (new SmartPixStateApplicator(
+            $metadata,
+            new SmartPixStateReducer(),
+            $seller,
+            $this->ownership(),
+            null,
+            null,
+            null,
+            null,
+            static function () use (&$observed): void {
+                $observed++;
+            }
+        ))->apply(321, 'attempt_fixture_query_success_001', $response);
         $this->assertSame(['outcome' => 'applied', 'reason' => 'native_unpaid_status_verified', 'status' => 'failed'], $result);
+        $this->assertSame(0, $observed, 'a rejection is never observed as an approval');
     }
 
     public function testQueriedFailedOrderMarksStoreOrderFailedOnceThroughOwnership(): void

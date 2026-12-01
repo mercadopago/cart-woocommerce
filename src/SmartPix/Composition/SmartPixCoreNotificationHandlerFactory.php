@@ -68,7 +68,9 @@ final class SmartPixCoreNotificationHandlerFactory
             $wpdb,
             SmartPixTelemetry::fromPlugin($mercadopago, $metricContext),
             $mercadopago->smartPixNativeEffects,
-            [$mercadopago->orderStatus, 'addSmartPixStatusNotes']
+            [$mercadopago->orderStatus, 'addSmartPixStatusNotes'],
+            null,
+            [$mercadopago->orderStatus, 'recordConfirmedSmartPixApproval']
         );
     }
 
@@ -81,12 +83,13 @@ final class SmartPixCoreNotificationHandlerFactory
         ?SmartPixTelemetry $telemetry = null,
         ?SmartPixNativeEffects $nativeEffects = null,
         ?callable $recordNotes = null,
-        ?Closure $terminalObserved = null
+        ?Closure $terminalObserved = null,
+        ?callable $recordApproval = null
     ): SmartPixCoreNotificationHandler {
         $telemetry = $telemetry ?? new SmartPixTelemetry();
         $source = SmartPixNotificationReceiver::SOURCE;
         $orderClient = new RealSmartPixOrderClient($httpClient, $seller, $store, $telemetry, $source);
-        $applicator = self::applicator($seller, $metadata, $database, $telemetry, $nativeEffects, $recordNotes);
+        $applicator = self::applicator($seller, $metadata, $database, $telemetry, $nativeEffects, $recordNotes, $recordApproval);
         $reconciliation = self::createReconciliation(
             $httpClient,
             $seller,
@@ -136,7 +139,8 @@ final class SmartPixCoreNotificationHandlerFactory
             $wpdb,
             SmartPixTelemetry::fromPlugin($mercadopago, $metricContext),
             $mercadopago->smartPixNativeEffects,
-            [$mercadopago->orderStatus, 'addSmartPixStatusNotes']
+            [$mercadopago->orderStatus, 'addSmartPixStatusNotes'],
+            [$mercadopago->orderStatus, 'recordConfirmedSmartPixApproval']
         );
     }
 
@@ -148,14 +152,15 @@ final class SmartPixCoreNotificationHandlerFactory
         wpdb $database,
         ?SmartPixTelemetry $telemetry = null,
         ?SmartPixNativeEffects $nativeEffects = null,
-        ?callable $recordNotes = null
+        ?callable $recordNotes = null,
+        ?callable $recordApproval = null
     ): SmartPixReconciliation {
         $telemetry = $telemetry ?? new SmartPixTelemetry();
         $orderClient = new RealSmartPixOrderClient($httpClient, $seller, $store, $telemetry);
 
         return new SmartPixReconciliation(
             new SmartPixOrderQuery($orderClient, $metadata, $seller, $telemetry),
-            self::applicator($seller, $metadata, $database, $telemetry, $nativeEffects, $recordNotes),
+            self::applicator($seller, $metadata, $database, $telemetry, $nativeEffects, $recordNotes, $recordApproval),
             $metadata,
             $telemetry
         );
@@ -167,7 +172,8 @@ final class SmartPixCoreNotificationHandlerFactory
         wpdb $database,
         SmartPixTelemetry $telemetry,
         ?SmartPixNativeEffects $nativeEffects,
-        ?callable $recordNotes
+        ?callable $recordNotes,
+        ?callable $recordApproval = null
     ): SmartPixStateApplicator {
         return new SmartPixStateApplicator(
             $metadata,
@@ -176,7 +182,9 @@ final class SmartPixCoreNotificationHandlerFactory
             new SmartPixEffectOwnership($database),
             $telemetry,
             $nativeEffects,
-            $recordNotes
+            $recordNotes,
+            null,
+            $recordApproval
         );
     }
 }

@@ -135,6 +135,9 @@ class OrderMetadata
 
     public const APPLIED_REFUND_IDS = '_mp_applied_refund_ids';
 
+    /** One row per approved payment ({id, type}); rows are only added, never rewritten. */
+    public const APPROVED_PAYMENT = '_mp_approved_payment';
+
     private OrderMeta $orderMeta;
 
     private Logs $logs;
@@ -1136,7 +1139,7 @@ class OrderMetadata
         $transactionAmount = isset($data['transaction_amount']) ? (float) $data['transaction_amount'] : 0.0;
 
         $this->setInstallmentsData($order, $installments);
-        $this->setTransactionDetailsData($order, $installmentAmount);
+        $this->setTransactionDetailsData($order, (string) $installmentAmount);
         $this->setTransactionAmountData($order, $transactionAmount);
         $this->setTotalPaidAmountData($order, $totalPaidAmount);
         $this->updatePaymentsOrderMetadata($order, $data);
@@ -1198,6 +1201,79 @@ class OrderMetadata
         }
 
         return array_values(array_map('strval', $decoded));
+    }
+
+    /**
+     * Approved payments recorded for the order, in insertion order (the database row id).
+     *
+     * One meta row per payment. When concurrent deliveries stored the same id twice, the first row wins. Rows
+     * that are not a valid {id, type} pair are ignored.
+     *
+     * @param WC_Order $order
+     *
+     * @return array<int, array{id: string, type: string}>
+     */
+    public function getApprovedPayments(WC_Order $order): array
+    {
+        $payments = [];
+        foreach ($this->orderMeta->getAllByInsertion($order, self::APPROVED_PAYMENT) as $value) {
+            if (
+                !is_array($value)
+                || !isset($value['id'], $value['type'])
+                || !is_string($value['id'])
+                || !is_string($value['type'])
+                || isset($payments[$value['id']])
+            ) {
+                continue;
+            }
+            $payments[$value['id']] = ['id' => $value['id'], 'type' => $value['type']];
+        }
+
+        return array_values($payments);
+    }
+
+    /**
+     * Record an approved payment as its own meta row and return every approved payment of the order.
+     *
+     * Rows are only added, never rewritten, so two notifications that arrive together can never replace each
+     * other's payment, with or without a lock. The list is read from the database after the insert: of two
+     * concurrent writers, the later one always sees both rows. Nothing is added when the id is already listed.
+     *
+     * Returns null when nothing could be recorded: the write failed (logged) or the store cannot add the row
+     * without a full order save (HPOS before WooCommerce 8.8). Never throws.
+     *
+     * @param WC_Order $order
+     * @param string $paymentId
+     * @param string $paymentType payment_type_id from Mercado Pago, or 'unknown'
+     *
+     * @return array<int, array{id: string, type: string}>|null
+     */
+    public function recordApprovedPayment(WC_Order $order, string $paymentId, string $paymentType): ?array
+    {
+        try {
+            $order->read_meta_data(true);
+            foreach ($this->getApprovedPayments($order) as $entry) {
+                if ($entry['id'] === $paymentId) {
+                    return $this->getApprovedPayments($order);
+                }
+            }
+
+            // Internal bookkeeping: only the new row, never a full order save (no woocommerce_update_order).
+            if (!$this->orderMeta->addWithoutOrderSave($order, self::APPROVED_PAYMENT, ['id' => $paymentId, 'type' => $paymentType])) {
+                return null;
+            }
+
+            $order->read_meta_data(true);
+
+            return $this->getApprovedPayments($order);
+        } catch (\Throwable $e) {
+            $this->logs->file->error(
+                'Failed to persist approved payment ' . $paymentId . ' for order ' . $order->get_id()
+                . ': ' . $e->getMessage(),
+                __CLASS__
+            );
+            return null;
+        }
     }
 
     /**
@@ -1656,7 +1732,7 @@ class OrderMetadata
             $installmentAmount = (float) $data['transaction_details']['installment_amount'];
 
             $this->setInstallmentsData($order, $installments);
-            $this->setTransactionDetailsData($order, $installmentAmount);
+            $this->setTransactionDetailsData($order, (string) $installmentAmount);
         }
 
         $totalPaidAmount   = (float) $data['transaction_details']['total_paid_amount'];

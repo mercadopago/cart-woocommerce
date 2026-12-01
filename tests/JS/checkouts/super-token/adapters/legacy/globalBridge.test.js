@@ -1,5 +1,6 @@
 const {
   FAST_PAYMENTS_BRIDGE_READY_EVENT,
+  getCheckoutFieldsDispatcher,
   publish,
   publishErrorCodes,
   publishFinalizers,
@@ -26,6 +27,21 @@ const superTokenKeys = () =>
 
 const fastPaymentsKeys = () =>
   Object.keys(window).filter((key) => key.startsWith('mpFastPayments')).sort();
+
+describe('checkout fields dispatcher compatibility', () => {
+  afterEach(() => { delete window.MPCheckoutFieldsDispatcher; });
+
+  it('handles an absent classic script without throwing', () => {
+    delete window.MPCheckoutFieldsDispatcher;
+    expect(getCheckoutFieldsDispatcher()).toBeUndefined();
+  });
+
+  it('preserves the Window port when provided by an integrator', () => {
+    const dispatcher = { addEventListenerDispatcher: jest.fn() };
+    window.MPCheckoutFieldsDispatcher = dispatcher;
+    expect(getCheckoutFieldsDispatcher()).toBe(dispatcher);
+  });
+});
 
 describe('super-token/legacy/globalBridge publish', () => {
   beforeEach(() => {

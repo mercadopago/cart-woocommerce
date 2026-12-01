@@ -6,6 +6,7 @@
  * The legacy classes remain state-holders with a delegate+fallback casca; the fallback keeps stores
  * safe if a seam fails. These sessions shrink as the primitives are ported into the tree.
  */
+import { captureTelemetryMetrics } from '@super-token/adapters/platform/checkoutTelemetryContext';
 import { FinalizeSuperTokenPayment } from '@super-token/useCases/FinalizeSuperTokenPayment';
 import { SelectSavedPaymentMethod } from '@super-token/useCases/SelectSavedPaymentMethod';
 import type { SelectionMetrics } from '@super-token/useCases/SelectSavedPaymentMethod';
@@ -108,12 +109,12 @@ function finalizeBlocks(input: Omit<BlocksCheckoutDeps, 'finalize'>): Promise<Bl
 // reads them (replaces the legacy shared/v2.1 validators). Metrics are read from the live
 // window.mpSuperTokenMetrics singleton at call time — keeping window.* at the composition edge.
 function resolveCheckoutValidationSeam(response: unknown): CheckoutValidationVerdict {
-  const metrics = window.mpSuperTokenMetrics as unknown as CheckoutValidationMetrics | undefined;
+  const metrics = captureTelemetryMetrics(window.mpSuperTokenMetrics as unknown as CheckoutValidationMetrics | undefined);
   return resolveCheckoutValidation(response, metrics);
 }
 
 function hasWooCommerceValidationErrorsSeam(): boolean {
-  const metrics = window.mpSuperTokenMetrics as unknown as WooCommerceValidationMetrics | undefined;
+  const metrics = captureTelemetryMetrics(window.mpSuperTokenMetrics as unknown as WooCommerceValidationMetrics | undefined);
   return hasWooCommerceValidationErrors(metrics);
 }
 
@@ -131,9 +132,9 @@ function selectSavedPaymentMethod(
   paymentMethodElement: HTMLElement,
 ): Promise<void> {
   const controller = window.mpSuperTokenPaymentMethods as unknown as LegacyPaymentMethodsController;
-  const metrics = window.mpSuperTokenMetrics as unknown as SelectionMetrics;
+  const metrics = captureTelemetryMetrics(window.mpSuperTokenMetrics as unknown as SelectionMetrics);
   return selectUseCase.execute({
-    session: new LegacySelectionSession(controller),
+    session: new LegacySelectionSession(controller, paymentMethodElement),
     metrics,
     paymentMethod,
     paymentMethodElement,
@@ -179,7 +180,7 @@ function getCoordinatedAccountPaymentMethods(
   }
 
   const paymentMethods = window.mpSuperTokenPaymentMethods as unknown as LegacyAccountPaymentMethodsSource;
-  const metrics = window.mpSuperTokenMetrics as unknown as AuthenticatorMetrics;
+  const metrics = captureTelemetryMetrics(window.mpSuperTokenMetrics as unknown as AuthenticatorMetrics);
   if (!authenticator || !paymentMethods || !metrics) {
     return Promise.resolve(null);
   }
@@ -225,7 +226,7 @@ const authorizePaymentUseCase = new AuthorizePayment();
 function authorizePayment(pseudotoken: string): Promise<void> {
   const authenticator = window.mpSuperTokenAuthenticator as unknown as LegacyAuthenticator;
   const paymentMethods = window.mpSuperTokenPaymentMethods as unknown as LegacyAccountPaymentMethodsSource;
-  const metrics = window.mpSuperTokenMetrics as unknown as AuthorizePaymentMetrics;
+  const metrics = captureTelemetryMetrics(window.mpSuperTokenMetrics as unknown as AuthorizePaymentMetrics);
   return authorizePaymentUseCase.execute({
     session: new LegacyAuthenticatorSession(authenticator, paymentMethods),
     metrics,
@@ -245,7 +246,7 @@ const fetchAndRenderUseCase = new FetchAndRenderPaymentMethods();
 // and the e-mail gate while the state stays legacy.
 function fetchAndRenderPaymentMethods(): Promise<void> {
   const triggerHandler = window.mpSuperTokenTriggerHandler as unknown as LegacyLoadTriggerHandler;
-  const metrics = window.mpSuperTokenMetrics as unknown as LegacyLoadMetrics;
+  const metrics = captureTelemetryMetrics(window.mpSuperTokenMetrics as unknown as LegacyLoadMetrics);
   return fetchAndRenderUseCase.execute({
     session: new LegacyTriggerSession(triggerHandler),
     metrics: createFetchAndRenderMetrics(metrics),
@@ -264,7 +265,7 @@ const loadSuperTokenUseCase = new LoadSuperToken();
 // stays legacy.
 function loadSuperToken(currentAmount: string): Promise<void> {
   const triggerHandler = window.mpSuperTokenTriggerHandler as unknown as LegacyLoadOrchestrationTriggerHandler;
-  const metrics = window.mpSuperTokenMetrics as unknown as LegacyLoadOrchestrationMetrics;
+  const metrics = captureTelemetryMetrics(window.mpSuperTokenMetrics as unknown as LegacyLoadOrchestrationMetrics);
   return loadSuperTokenUseCase.execute({
     session: new LegacyLoadOrchestrationSession(triggerHandler),
     metrics: createLoadSuperTokenMetrics(metrics),
@@ -320,7 +321,7 @@ const handleErrorUseCase = new HandleError();
 // the error session so the use case drives the *order* and the display branch while the
 // primitives keep coming from the legacy instances — the scaffold that shrinks as they are ported.
 function handleError(exception: unknown): string {
-  const metrics = window.mpSuperTokenMetrics as unknown as LegacyErrorMetrics;
+  const metrics = captureTelemetryMetrics(window.mpSuperTokenMetrics as unknown as LegacyErrorMetrics);
   const controller = window.mpSuperTokenPaymentMethods as unknown as LegacyErrorPaymentMethods;
   return handleErrorUseCase.execute({
     session: new LegacyErrorHandlerSession(metrics, controller),
@@ -339,7 +340,7 @@ const restorePreloadedUseCase = new RestorePreloadedPaymentMethod();
 // coming from the legacy — the scaffold that shrinks as they are ported into the tree.
 function restorePreloadedPaymentMethod(): Promise<void> {
   const triggerHandler = window.mpSuperTokenTriggerHandler as unknown as LegacyRestoreTriggerHandler;
-  const metrics = window.mpSuperTokenMetrics as unknown as LegacyRestoreMetrics;
+  const metrics = captureTelemetryMetrics(window.mpSuperTokenMetrics as unknown as LegacyRestoreMetrics);
   return restorePreloadedUseCase.execute({
     session: new LegacyRestoreSession(triggerHandler, metrics),
   });

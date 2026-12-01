@@ -6,7 +6,6 @@ use Automattic\WooCommerce\Blocks\Payments\Integrations\AbstractPaymentMethodTyp
 use Exception;
 use MercadoPago\Woocommerce\Gateways\AbstractGateway;
 use MercadoPago\Woocommerce\Helpers\Paths;
-use MercadoPago\Woocommerce\Interfaces\MercadoPagoGatewayInterface;
 use MercadoPago\Woocommerce\Interfaces\MercadoPagoPaymentBlockInterface;
 use MercadoPago\Woocommerce\WoocommerceMercadoPago;
 
@@ -33,7 +32,7 @@ abstract class AbstractBlock extends AbstractPaymentMethodType implements Mercad
     protected WoocommerceMercadoPago $mercadopago;
 
     /**
-     * @var MercadoPagoGatewayInterface|AbstractGateway|null
+     * @var AbstractGateway|null
      */
     protected $gateway;
 
@@ -249,7 +248,7 @@ abstract class AbstractBlock extends AbstractPaymentMethodType implements Mercad
     /**
      * Get amount and currency
      *
-     * @param string $key 'amount' or 'currency' to get just one value
+     * @param string|null $gateway_id
      *
      * @return array|float|null
      */

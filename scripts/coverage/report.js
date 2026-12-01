@@ -50,18 +50,34 @@ function modulesFor(files, groups) {
   ]));
 }
 
-function enforce(result, groups, policy = { [result.language]: groups }) {
+function assessFloors(result, groups, policy = { [result.language]: groups }) {
   validatePolicy(policy);
-  const errors = [];
+  const violations = [];
   for (const [name, group] of Object.entries(groups)) {
+    if (!result.modules?.[name]) throw new Error(`Coverage omitted module ${name}.`);
     for (const [key, floor] of Object.entries(group.floors)) {
-      const { floorBasisPoints } = resolveTolerance(policy, result.language, name, key);
+      const tolerance = resolveTolerance(policy, result.language, name, key);
       const actual = result.modules[name][key];
-      if (!meetsFloor(actual, floor, floorBasisPoints)) {
-        errors.push(`${result.language}/${result.variant || 'default'} ${name}.${key}: ${actual.pct ?? 'n/a'} < ${effectiveFloorPercent(floor, floorBasisPoints) ?? 'empty'} (floor margin ${floorBasisPoints / 100} pp)`);
+      if (!meetsFloor(actual, floor, tolerance.floorBasisPoints)) {
+        violations.push({
+          language: result.language,
+          variant: result.variant ?? null,
+          module: name,
+          metric: key,
+          actual: { ...actual },
+          floor: typeof floor === 'number' ? floor : { ...floor },
+          tolerance,
+          effectiveMinimumPercent: effectiveFloorPercent(floor, tolerance.floorBasisPoints),
+        });
       }
     }
   }
+  return violations;
+}
+
+function enforce(result, groups, policy = { [result.language]: groups }) {
+  const errors = assessFloors(result, groups, policy).map(finding =>
+    `${finding.language}/${finding.variant || 'default'} ${finding.module}.${finding.metric}: ${finding.actual.pct ?? 'n/a'} < ${finding.effectiveMinimumPercent ?? 'empty'} (floor margin ${finding.tolerance.floorBasisPoints / 100} pp)`);
   if (errors.length) throw new Error(`Coverage thresholds failed:\n${errors.join('\n')}`);
 }
 
@@ -111,4 +127,4 @@ function hashFiles(root, filenames) {
   return hash.digest('hex');
 }
 
-module.exports = { METRICS, metric, relativeSource, normalizeJs, summarize, modulesFor, enforce, validateFiles, sourceInventory, validateInventory, hashFiles };
+module.exports = { METRICS, metric, relativeSource, normalizeJs, summarize, modulesFor, assessFloors, enforce, validateFiles, sourceInventory, validateInventory, hashFiles };

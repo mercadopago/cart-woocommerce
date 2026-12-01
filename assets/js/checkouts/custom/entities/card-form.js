@@ -562,6 +562,16 @@ class MPCardForm {
         return window.melidataReady;
     }
 
+    suppressSuperTokenLoadingTelemetry() {
+        const form = document.querySelector('form#order_review') || document.querySelector('form.checkout');
+        const selectedMethod = form?.querySelector('input[name="payment_method"]:checked');
+        // The card handler can run before CHO Pro updates the presentation marker.
+        if (selectedMethod?.value === 'woo-mercado-pago-custom') return false;
+        const host = document.querySelector('div.payment_box.payment_method_woo-mercado-pago-custom[data-mp-fast-payments-presentation], [data-fp-cho-pro-host] > [data-mp-fast-payments-presentation]');
+        const presentation = host?.getAttribute('data-mp-fast-payments-presentation');
+        return presentation === 'pending' || presentation === 'super_token_cho_pro' || presentation === 'cho_pro';
+    }
+
     createLoadSpinner() {
         if (this.isLoading) return;
 
@@ -569,6 +579,8 @@ class MPCardForm {
         const loadSpinner = document.querySelector('.mp-checkout-custom-load');
 
         this.isLoading = true;
+        const loadingTelemetry = { suppressed: this.suppressSuperTokenLoadingTelemetry() };
+        this.loadingTelemetry = loadingTelemetry;
         customContainer?.classList.add('mp-hidden');
         customContainer?.classList.add('mp-display-none');
         loadSpinner?.classList.remove('mp-hidden');
@@ -579,6 +591,7 @@ class MPCardForm {
 
         this.getMelidataReadyPromise()
           .then(() => {
+            if (loadingTelemetry.suppressed) return;
             if (!melidataWasReady) {
               const durationInSeconds = Math.round((Date.now() - dateNowInMilliseconds) / 10) / 100;
               sendMetric(durationInSeconds, 'time in seconds waiting for melidata client at loading start', 'mp_custom_checkout_melidata_load_start_delay');
@@ -619,11 +632,17 @@ class MPCardForm {
           onTransitionEnd();
         }, 800);
 
+        const loadingTelemetry = this.loadingTelemetry;
+        const suppressTelemetry = loadingTelemetry?.suppressed || (!loadingTelemetry && this.suppressSuperTokenLoadingTelemetry());
+        this.loadingTelemetry = null;
+        if (suppressTelemetry) return;
+
         const dateNowInMilliseconds = Date.now();
         const melidataWasReady = !!window.melidata;
 
         this.getMelidataReadyPromise()
           .then(() => {
+            if (loadingTelemetry?.suppressed) return;
             if (!melidataWasReady) {
               const durationInSeconds = Math.round((Date.now() - dateNowInMilliseconds) / 10) / 100;
               sendMetric(durationInSeconds, 'time in seconds waiting for melidata client at loading end', 'mp_custom_checkout_melidata_load_end_delay');

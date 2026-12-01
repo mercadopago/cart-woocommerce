@@ -13,6 +13,7 @@
 
 import type { AuthenticatorSession } from '@super-token/useCases/GetAccountPaymentMethods';
 import type { AuthorizeSession } from '@super-token/useCases/AuthorizePayment';
+import type { CheckoutTelemetryContext } from '@super-token/adapters/platform/checkoutTelemetryContext';
 import type {
   AccountPaymentMethod,
   RawSdkAuthenticator,
@@ -29,13 +30,13 @@ const AUTHORIZE_PAYMENT_SDK_METHOD = 'authorizePayment';
  * SDK authenticator is an opaque handle threaded between these primitives.
  */
 export interface LegacyAuthenticator {
-  buildAuthenticator(amount: string, buyerEmail: string): Promise<RawSdkAuthenticator | null>;
+  buildAuthenticator(amount: string, buyerEmail: string, context?: CheckoutTelemetryContext): Promise<RawSdkAuthenticator | null>;
   storeAuthenticator(authenticator: RawSdkAuthenticator): void;
-  getSimplifiedAuth(authenticator: RawSdkAuthenticator): Promise<boolean>;
-  getFastPaymentToken(authenticator: RawSdkAuthenticator): Promise<string | null>;
+  getSimplifiedAuth(authenticator: RawSdkAuthenticator, context?: CheckoutTelemetryContext): Promise<boolean>;
+  getFastPaymentToken(authenticator: RawSdkAuthenticator, context?: CheckoutTelemetryContext): Promise<string | null>;
   storeFastPaymentToken(token: string): void;
   getStoredAuthenticator(): RawSdkAuthenticator | null;
-  storeAuthorizedPseudotoken(pseudotoken: string): void;
+  storeAuthorizedPseudotoken(pseudotoken: string, context?: CheckoutTelemetryContext): void;
   getCoordinatedAccountPaymentMethods?(
     amount: string | null,
     buyerEmail: string,
@@ -52,6 +53,7 @@ export class LegacyAuthenticatorSession implements AuthenticatorSession, Authori
     private readonly authenticator: LegacyAuthenticator,
     private readonly paymentMethods: LegacyAccountPaymentMethodsSource,
     private readonly isCurrent: () => boolean = () => true,
+    private readonly telemetryContext?: CheckoutTelemetryContext,
   ) {}
 
   isCurrentLoad(): boolean {
@@ -59,7 +61,9 @@ export class LegacyAuthenticatorSession implements AuthenticatorSession, Authori
   }
 
   buildAuthenticator(amount: string, buyerEmail: string): Promise<RawSdkAuthenticator | null> {
-    return this.authenticator.buildAuthenticator(amount, buyerEmail);
+    return this.telemetryContext
+      ? this.authenticator.buildAuthenticator(amount, buyerEmail, this.telemetryContext)
+      : this.authenticator.buildAuthenticator(amount, buyerEmail);
   }
 
   storeAuthenticator(authenticator: RawSdkAuthenticator): void {
@@ -67,7 +71,9 @@ export class LegacyAuthenticatorSession implements AuthenticatorSession, Authori
   }
 
   getSimplifiedAuth(authenticator: RawSdkAuthenticator): Promise<boolean> {
-    return this.authenticator.getSimplifiedAuth(authenticator);
+    return this.telemetryContext
+      ? this.authenticator.getSimplifiedAuth(authenticator, this.telemetryContext)
+      : this.authenticator.getSimplifiedAuth(authenticator);
   }
 
   notifyBehaviorTrackingInit(): void {
@@ -75,7 +81,9 @@ export class LegacyAuthenticatorSession implements AuthenticatorSession, Authori
   }
 
   getFastPaymentToken(authenticator: RawSdkAuthenticator): Promise<string | null> {
-    return this.authenticator.getFastPaymentToken(authenticator);
+    return this.telemetryContext
+      ? this.authenticator.getFastPaymentToken(authenticator, this.telemetryContext)
+      : this.authenticator.getFastPaymentToken(authenticator);
   }
 
   storeFastPaymentToken(token: string): void {
@@ -96,6 +104,10 @@ export class LegacyAuthenticatorSession implements AuthenticatorSession, Authori
   }
 
   storeAuthorizedPseudotoken(pseudotoken: string): void {
-    this.authenticator.storeAuthorizedPseudotoken(pseudotoken);
+    if (this.telemetryContext) {
+      this.authenticator.storeAuthorizedPseudotoken(pseudotoken, this.telemetryContext);
+    } else {
+      this.authenticator.storeAuthorizedPseudotoken(pseudotoken);
+    }
   }
 }

@@ -6,8 +6,18 @@ import type {
   SmartTransferPaymentMethod,
 } from '@super-token/types/external-globals';
 import type { CheckoutValidationVerdict } from '@super-token/adapters/validation/checkoutValidationResolver';
+import {
+  getCheckoutTelemetryContext,
+  setCheckoutTelemetryContext,
+} from '@super-token/adapters/platform/checkoutTelemetryContext';
 
 export const FAST_PAYMENTS_BRIDGE_READY_EVENT = 'mp_fast_payments_bridge_ready';
+
+/** The classic script declares a lexical class, which is not a Window property. */
+export function getCheckoutFieldsDispatcher(): Window['MPCheckoutFieldsDispatcher'] {
+  return window.MPCheckoutFieldsDispatcher
+    ?? (typeof MPCheckoutFieldsDispatcher !== 'undefined' ? MPCheckoutFieldsDispatcher : undefined);
+}
 
 function notifyFastPaymentsReady(): void {
   const EventConstructor = window.CustomEvent;
@@ -28,6 +38,8 @@ function notifyFastPaymentsReady(): void {
  * external consumer depends on `window.mpSuperToken*` — no fixed date.
  */
 export function publish(instances: SuperTokenInstances): void {
+  window.mpFastPaymentsGetTelemetryContext = getCheckoutTelemetryContext;
+  window.mpFastPaymentsSetTelemetryContext = setCheckoutTelemetryContext;
   window.mpSuperTokenTriggerHandler = instances.triggerHandler;
   window.mpSuperTokenAuthenticator = instances.authenticator;
   window.mpSuperTokenPaymentMethods = instances.paymentMethods;

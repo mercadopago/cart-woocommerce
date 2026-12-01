@@ -23,6 +23,12 @@ Consumers receive only validation and the `smart_transfer` projection, never the
 response or direct access to the authenticator session.
 Do not remove generation checks, ESC/CVV handling or event-handler dependency injection.
 
+Saved-method and CVV interaction origins come from their DOM host, independently
+of the page metrics context. Selection includes the existing DOM ID for the coordinated
+Melidata client; CHO Pro uses `chopro_` IDs for select/place-order and
+`chopro_super_token_cvv_filled` only for the CVV fill input. Custom stays compatible.
+The dispatcher bridge supports both its classic lexical class and a Window port.
+
 ## Compatibility
 
 `resolveLegacyPresentationCopy.ts` fills only missing/blank presentation strings introduced
@@ -58,10 +64,16 @@ plugin release. Plugins still using local scripts cannot be migrated through CDN
 The transitional CSS retains v2 selectors for independently cached old JS; it does not
 restore a v2 implementation. Browser cache combinations still require visual homologation.
 
-Runtime JS and CSS stamp: `1.2.14`; this is separate from the plugin/package release version.
-The new runtime sends Datadog `ab_variant: "not_available"`; `js_version` identifies its
-code. External Melidata collection and old loader events can still reflect old cookies
+Runtime JS and CSS stamp: `1.2.15`; this is separate from the plugin/package release version.
+The runtime sends Datadog row and confirmed CHO Pro assignment; absent
+assignment remains `ab_variant: "not_available"`, while `js_version` identifies its code. External Melidata collection and old loader events can still reflect old cookies
 or lack a version. Do not reinterpret them as proof of which UI rendered.
+
+The interactive view confirms an already active option through the DOM-only
+`mp_super_token_payment_method_confirmed` event. The compatible Melidata client
+deduplicates it using live selection context; older clients ignore it. It carries
+the selection's row/element ID and formatted method, never a token, and does not
+trigger the financial preparation listener for normal selection.
 
 ## Validation
 
@@ -87,10 +99,19 @@ NGINX route. Future A/B winners are promoted to `v1/`; only challengers get new 
 
 The runtime safeguards CDN CSS with `ensureSuperTokenCss`: five seconds for the original
 link, one versioned corrective link in the same folder and five seconds for its result.
-The build emits the stamp as a CSS string (`--mp-super-token-loader-version:"1.2.14"`),
+The build emits the stamp as a CSS string (`--mp-super-token-loader-version:"1.2.15"`),
 so WebKit does not serialize a multi-dot numeric token sequence with `/**/` separators.
 The reader removes paired string quotes or those empty separators in legacy unquoted
 values, then compares the complete version. Comments inside a string stay literal.
 The metric value is the found stamp, `empty` or `timeout`; `fixed` requires the new stamp
 after load. Messages include the original folder: `fixed folder:v1` or
 `fix_failed folder:v2.1`, for example. Composition and rendering never await it.
+
+## Row telemetry
+
+The optional bridge supplies the caller's `checkout_row` label without a value
+allowlist or coercion, plus confirmed `ab_variant` (`cho_pro_A` / `cho_pro_B`).
+Metrics capture immutable operation snapshots before asynchronous work; they never
+select a view from cookies. Classic/Order Pay/Blocks transport assignment to payment
+result telemetry without changing the financial payload. See the row telemetry contract
+in `docs/agent/contracts.md` for presentation/loading events and old-client compatibility.

@@ -1,5 +1,17 @@
 <?php
 
+namespace MercadoPago\Woocommerce\Helpers;
+
+if (!function_exists(__NAMESPACE__ . '\\add_action')) {
+    function add_action($tag, $callback, $priority = 10, $acceptedArgs = 1)
+    {
+        if (!empty($GLOBALS['__test_capture_generic_notice']) && $tag === 'admin_notices') {
+            $GLOBALS['__test_generic_notice_callback'] = $callback;
+        }
+        return \add_action($tag, $callback, $priority, $acceptedArgs);
+    }
+}
+
 namespace MercadoPago\Woocommerce\Tests\Helpers;
 
 use Closure;
@@ -147,6 +159,34 @@ class NoticesTest extends TestCase
         WP_Mock::expectActionAdded('admin_notices', Closure::class);
 
         $this->assertNull($this->notices->adminNoticeError(random()->word()));
+    }
+
+    public function testGenericNoticeCallbackRendersItsCapturedMessageAndType(): void
+    {
+        WP_Mock::expectActionAdded('admin_notices', Closure::class);
+        $this->url->shouldReceive('getImageAsset')->once()->with('minilogo')->andReturn('https://shop.example.test/logo.svg');
+        WP_Mock::userFunction('esc_attr')->andReturnUsing('htmlspecialchars');
+        WP_Mock::userFunction('esc_url')->once()->with('https://shop.example.test/logo.svg')->andReturn('https://shop.example.test/logo.svg');
+        WP_Mock::userFunction('wp_kses_post')->once()->with('Regression notice message')->andReturn('Rendered safe message');
+
+        $GLOBALS['__test_capture_generic_notice'] = true;
+        try {
+            $this->notices->adminNoticeError('Regression notice message');
+            $callback = $GLOBALS['__test_generic_notice_callback'];
+        } finally {
+            unset($GLOBALS['__test_capture_generic_notice'], $GLOBALS['__test_generic_notice_callback']);
+        }
+        ob_start();
+        try {
+            $callback();
+            $markup = ob_get_contents();
+        } finally {
+            ob_end_clean();
+        }
+
+        $this->assertStringContainsString('notice-error', $markup);
+        $this->assertStringContainsString('Rendered safe message', $markup);
+        $this->assertStringContainsString('https://shop.example.test/logo.svg', $markup);
     }
 
     /** @dataProvider noticeScreens */

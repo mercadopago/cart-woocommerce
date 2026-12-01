@@ -689,9 +689,25 @@ class TicketGatewayTest extends TestCase
 
         $result = $this->gateway->buildPaycashPaymentString();
 
-        // With single place, array_pop returns that place, and implode with empty array returns empty string
-        // So result should be empty string concatenated with the place
-        $this->assertIsString($result);
+        $this->assertSame('Place 1', $result);
+    }
+
+    /** @dataProvider missingPaycashPlaces */
+    public function testBuildPaycashPaymentStringWithoutPlacesReturnsEmptyString(array $methods): void
+    {
+        $this->gateway->mercadopago->sellerConfig = Mockery::mock(Seller::class)
+            ->shouldReceive('getCheckoutTicketPaymentMethods')->once()->andReturn($methods)->getMock();
+
+        $this->assertSame('', $this->gateway->buildPaycashPaymentString());
+    }
+
+    public function missingPaycashPlaces(): array
+    {
+        return [
+            'no methods' => [[]],
+            'another method' => [[['id' => 'oxxo']]],
+            'empty Paycash' => [[['id' => 'paycash', 'payment_places' => []]]],
+        ];
     }
 
 

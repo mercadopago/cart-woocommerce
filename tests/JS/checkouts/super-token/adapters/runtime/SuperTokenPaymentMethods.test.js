@@ -1,4 +1,16 @@
 const { SuperTokenPaymentMethods } = require('@super-token/adapters/runtime/SuperTokenPaymentMethods');
+const { SuperTokenTriggerHandler } = require('@super-token/adapters/runtime/SuperTokenTriggerHandler');
+const { SuperTokenEmailListener } = require('@super-token/adapters/runtime/SuperTokenEmailListener');
+const { SuperTokenDebounce } = require('@super-token/adapters/runtime/SuperTokenDebounce');
+const { CoreMonitorMetricsAdapter } = require('@super-token/adapters/platform/CoreMonitorMetricsAdapter');
+const { setCheckoutTelemetryContext } = require('@super-token/adapters/platform/checkoutTelemetryContext');
+const { LegacyRenderSession } = require('@super-token/adapters/session/LegacyRenderSession');
+const { buildInteractiveRow } = require('@super-token/adapters/view/shared/interactiveRow');
+const { buildCardRow } = require('@super-token/adapters/view/shared/cardRow');
+const { syncCardInstallments } = require('@super-token/adapters/view/shared/installmentsDom');
+const { buildViewDeps } = require('../view/fixtures');
+const { loadFile } = require('../../../../helpers/load-file');
+const path = require('path');
 
 const buildParams = (overrides = {}) => ({
   yellow_wallet_path: 'yellow_wallet.png',
@@ -161,8 +173,9 @@ const build = ({
   renderSavedMethods = jest.fn(),
   emailListener = buildEmailListener(),
   variantView = buildVariantView(),
+  isCheckoutActive = () => true,
 } = {}) => {
-  const controller = new SuperTokenPaymentMethods(sdk, metrics, params, renderSavedMethods, emailListener, variantView);
+  const controller = new SuperTokenPaymentMethods(sdk, metrics, params, renderSavedMethods, isCheckoutActive, emailListener, variantView);
   return { controller, sdk, metrics, params, renderSavedMethods, emailListener, variantView };
 };
 
@@ -204,6 +217,162 @@ describe('SuperTokenPaymentMethods', () => {
     delete window.MPCheckoutFieldsDispatcher;
     delete window.sendMetric;
     delete window.mpCustomCheckoutHandler;
+    delete window.mpFastPaymentsGetTelemetryContext;
+  });
+
+  describe('inactive card checkout regression', () => {
+    beforeEach(() => jest.useFakeTimers());
+    afterEach(() => jest.useRealTimers());
+
+    const setupFlow = (surface, initialEmail = '') => {
+      const form = document.createElement('form');
+      if (surface === 'order_pay') form.id = 'order_review';
+      else form.name = 'checkout';
+      form.innerHTML = `
+        <input id="billing_email" type="email">
+        <input type="radio" name="payment_method" id="payment_method_woo-mercado-pago-custom"
+          value="woo-mercado-pago-custom" checked>
+        <input type="radio" name="payment_method" id="payment_method_woo-mercado-pago-pix"
+          value="woo-mercado-pago-pix">
+        <div class="payment_box payment_method_woo-mercado-pago-custom">
+          <input id="mp_checkout_type" value="custom">
+        </div>`;
+      document.body.append(form);
+      const email = form.querySelector('#billing_email');
+      email.value = initialEmail;
+      const card = form.querySelector('#payment_method_woo-mercado-pago-custom');
+      const pix = form.querySelector('#payment_method_woo-mercado-pago-pix');
+      const root = form.querySelector('.payment_box');
+      if (surface === 'blocks') {
+        card.id = 'radio-control-wc-payment-method-options-woo-mercado-pago-custom';
+        root.id = `${card.id}__content`;
+        root.className = '';
+      }
+      // Only the jQuery/platform boundary is substituted. The actual listener, debounce,
+      // reset, load-generation guard and presentation controller execute together.
+      const listener = new SuperTokenEmailListener(new SuperTokenDebounce(), (target) => ({
+        val: () => document.querySelector(target)?.value,
+        on: (event, selector, callback) => {
+          const delegated = (inputEvent) => {
+            if (inputEvent.target.matches(selector)) callback(inputEvent);
+          };
+          form.addEventListener(event, delegated);
+        },
+      }));
+      let handler;
+      const metrics = buildMetrics({ sendStaleCacheMetrics: jest.fn().mockResolvedValue(undefined) });
+      const { controller } = build({
+        metrics,
+        emailListener: listener,
+        isCheckoutActive: () => handler.customCheckoutIsActive() === true,
+        renderSavedMethods: (container, methods) => {
+          methods.forEach((method) => {
+            const row = document.createElement('article');
+            row.tabIndex = 0;
+            row.className = 'mp-super-token-payment-method';
+            row.textContent = method.name;
+            container.append(row);
+          });
+        },
+      });
+      const authenticator = {
+        getAmountUsed: () => null,
+        getEmailUsed: () => null,
+        formatAmount: (amount) => amount,
+        reset: jest.fn(),
+        setSuperTokenValidation: jest.fn(),
+        getAccountPaymentMethods: jest.fn().mockResolvedValue([creditCard({ name: 'Current buyer card' })]),
+      };
+      handler = new SuperTokenTriggerHandler(
+        authenticator, listener, controller, { handleError: jest.fn() }, metrics, '',
+      );
+      const selectPix = () => {
+        pix.checked = true;
+        root.style.display = 'none';
+        email.focus();
+      };
+      const selectCard = async () => {
+        card.checked = true;
+        root.style.display = 'block';
+        await handler.loadSuperToken('10.00');
+      };
+      return { handler, controller, authenticator, email, card, pix, root, selectPix, selectCard };
+    };
+
+    it.each(['classic', 'order_pay', 'blocks'])(
+      'Given card without e-mail then Pix in %s, When e-mail is typed, Then only the active gateway is presented and returning to card uses the current methods',
+      async (surface) => {
+        const flow = setupFlow(surface);
+        await flow.handler.loadSuperToken('10.00');
+        expect(flow.authenticator.getAccountPaymentMethods).not.toHaveBeenCalled();
+        flow.selectPix();
+        flow.email.value = 'current@example.com';
+        flow.email.dispatchEvent(new Event('input', { bubbles: true }));
+        await jest.advanceTimersByTimeAsync(3000);
+
+        expect(flow.pix.checked).toBe(true);
+        expect(flow.card.checked).toBe(false);
+        expect(flow.root.style.display).toBe('none');
+        expect(flow.root.querySelector('article')).toBeNull();
+        expect(flow.root.classList.contains('mp-super-token-payment-methods-list')).toBe(false);
+        expect(document.activeElement).toBe(flow.email);
+        expect(flow.controller.getStoredPaymentMethods()[0].name).toBe('Current buyer card');
+        expect(flow.authenticator.setSuperTokenValidation).toHaveBeenCalledWith(false);
+
+        await flow.selectCard();
+
+        expect(flow.root.querySelector('article').textContent).toBe('Current buyer card');
+        expect(document.activeElement).toBe(flow.root.querySelector('article'));
+        expect(flow.authenticator.getAccountPaymentMethods).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it('Given an in-flight card fetch, When Pix is selected before it completes, Then the late response cannot render or focus the card box', async () => {
+      const flow = setupFlow('classic', 'current@example.com');
+      let complete;
+      flow.authenticator.getAccountPaymentMethods.mockReturnValue(new Promise((resolve) => { complete = resolve; }));
+      const pending = flow.handler.loadSuperToken('10.00');
+      flow.selectPix();
+
+      complete([creditCard()]);
+      await pending;
+
+      expect(flow.root.querySelector('article')).toBeNull();
+      expect(document.activeElement).toBe(flow.email);
+      expect(flow.pix.checked).toBe(true);
+      await flow.selectCard();
+      expect(flow.root.querySelector('article')).not.toBeNull();
+    });
+
+    it('Given methods from a previous buyer, When e-mail changes with Pix active, Then old methods are cleared and only the new buyer appears on returning', async () => {
+      const flow = setupFlow('classic', 'previous@example.com');
+      flow.authenticator.getAccountPaymentMethods.mockResolvedValueOnce([creditCard({ name: 'Previous buyer card' })]);
+      await flow.handler.loadSuperToken('10.00');
+      expect(flow.root.textContent).toContain('Previous buyer card');
+      flow.selectPix();
+      flow.email.value = 'current@example.com';
+      flow.email.dispatchEvent(new Event('input', { bubbles: true }));
+      await jest.advanceTimersByTimeAsync(3000);
+
+      expect(flow.root.textContent).not.toContain('Previous buyer card');
+      expect(flow.root.querySelector('article')).toBeNull();
+      expect(document.activeElement).toBe(flow.email);
+      expect(flow.authenticator.reset).toHaveBeenCalled();
+      expect(flow.authenticator.getAccountPaymentMethods).toHaveBeenLastCalledWith('10.00', 'current@example.com');
+      await flow.selectCard();
+      expect(flow.root.textContent).toContain('Current buyer card');
+      expect(flow.root.textContent).not.toContain('Previous buyer card');
+    });
+
+    it('Given an already rendered but inactive card box, When focus is requested, Then the current input keeps focus', () => {
+      const flow = setupFlow('classic');
+      const row = document.createElement('article');
+      row.tabIndex = 0;
+      flow.root.append(row);
+      flow.selectPix();
+      flow.controller.focusFirstPaymentMethod();
+      expect(document.activeElement).toBe(flow.email);
+    });
   });
 
   describe('state accessors', () => {
@@ -446,6 +615,75 @@ describe('SuperTokenPaymentMethods', () => {
       document.body.appendChild(element);
       return element;
     };
+
+    it.each(['click', 'Enter', 'Space'])('confirms the active method in its new row on %s without repeating payment selection', async (gesture) => {
+      const { controller, metrics } = build();
+      const method = accountMoney();
+      renderSelectableMethod(method, controller).remove();
+      const row = buildInteractiveRow(method, buildViewDeps(), {
+        mercadoPagoCreditCard: () => null, accountMoneyRowClasses: () => [],
+      }, new LegacyRenderSession(controller));
+      const custom = document.createElement('div');
+      const pro = document.createElement('div');
+      pro.className = 'mp-fp-cho-pro-host';
+      custom.append(row);
+      document.body.append(custom, pro);
+      const selected = [];
+      const confirmed = [];
+      const onSelected = (event) => selected.push(event.detail);
+      const onConfirmed = (event) => confirmed.push(event.detail);
+      document.addEventListener('mp_super_token_payment_method_selected', onSelected);
+      document.addEventListener('mp_super_token_payment_method_confirmed', onConfirmed);
+      try {
+        row.click();
+        await Promise.resolve();
+        expect(selected).toHaveLength(1);
+        expect(selected[0].checkout_row).toBe('chocustom');
+        pro.append(row);
+        if (gesture === 'click') row.click();
+        else row.dispatchEvent(new KeyboardEvent('keydown', { code: gesture, key: gesture === 'Enter' ? 'Enter' : ' ', cancelable: true }));
+        await Promise.resolve();
+        expect(confirmed).toEqual([{
+          payment_method: 'account_money', checkout_row: 'chopro', payment_method_element_id: row.id,
+        }]);
+        expect(selected).toHaveLength(1);
+        expect(metrics.registerSelectPaymentMethod).toHaveBeenCalledTimes(1);
+        expect(document.getElementById('cardTokenId').value).toBe(method.token);
+
+        await controller.onSelectSuperTokenPaymentMethod(row, method);
+        controller.selectLastPaymentMethodChoosen();
+        expect(confirmed).toHaveLength(1);
+        expect(selected).toHaveLength(1);
+      } finally {
+        document.removeEventListener('mp_super_token_payment_method_selected', onSelected);
+        document.removeEventListener('mp_super_token_payment_method_confirmed', onConfirmed);
+      }
+    });
+
+    it.each(['chopro', 'chocustom'])('emits the real option owner (%s) and full method suffix despite opposite page context', async (row) => {
+      const { controller } = build();
+      const method = creditCard({ has_esc: false, security_code_settings: { mode: 'optional', length: 3 } });
+      const element = renderSelectableMethod(method, controller);
+      const host = document.createElement('div');
+      if (row === 'chopro') host.className = 'mp-fp-cho-pro-host';
+      document.body.appendChild(host);
+      host.appendChild(element);
+      window.mpFastPaymentsGetTelemetryContext = () => ({ checkout_row: row === 'chopro' ? 'chocustom' : 'chopro' });
+      const events = [];
+      const listener = (event) => events.push(event.detail);
+      document.addEventListener('mp_super_token_payment_method_selected', listener);
+      try {
+        await controller.onSelectSuperTokenPaymentMethod(element, method);
+        expect(events).toEqual([{
+          payment_method: 'visa credit_card 1234',
+          checkout_row: row,
+          payment_method_element_id: element.id,
+        }]);
+        expect(element.getAttribute('aria-selected')).toBe('true');
+      } finally {
+        document.removeEventListener('mp_super_token_payment_method_selected', listener);
+      }
+    });
 
     it('Given an unselected method, When selected, Then the use case runs the selection sequence over the instance', async () => {
       const { controller, metrics } = build();
@@ -851,6 +1089,90 @@ describe('SuperTokenPaymentMethods', () => {
       `;
     };
 
+    it('attributes a CVV interaction to the connected field after rehosting, while late mount results keep their original context', () => {
+      const previousFetch = global.fetch;
+      global.fetch = jest.fn().mockResolvedValue({});
+      const field = buildSdkField();
+      const sdk = buildSdk({ fields: { create: jest.fn(() => field), createCardToken: jest.fn() } });
+      const params = buildParams({ plugin_version: '8.10.3', platform_version: '10.3.0', cust_id: 'fixture' });
+      const metrics = new CoreMonitorMetricsAdapter(sdk, '1.2.14', params);
+      const { controller } = build({ sdk, params, metrics });
+      const card = creditCard();
+      renderCvvContainer(card.token);
+      const container = document.body.firstElementChild;
+      const proHost = document.createElement('div');
+      proHost.className = 'mp-fp-cho-pro-host';
+      document.body.appendChild(proHost);
+      proHost.appendChild(container);
+      setCheckoutTelemetryContext({ checkout_row: 'chopro', ab_variant: 'cho_pro_B' });
+      const payloads = (name) => global.fetch.mock.calls
+        .filter(([url]) => url.endsWith(`/${name}`))
+        .map(([, options]) => JSON.parse(options.body).details);
+      try {
+        controller.mountSecurityCodeField(card);
+        jest.advanceTimersByTime(200);
+        document.body.appendChild(container);
+        // Deliberately keep the page row contrary to the field's actual owner.
+        setCheckoutTelemetryContext({ checkout_row: 'chopro', ab_variant: 'cho_pro_A' });
+        field.handlers.validityChange({ errorMessages: [] });
+        expect(payloads('super_token_cvv_filled')).toEqual([
+          expect.objectContaining({ checkout_row: 'chocustom', ab_variant: 'cho_pro_A' }),
+        ]);
+
+        field.handlers.ready();
+        expect(payloads('super_token_cvv_field_ready')).toEqual([
+          expect.objectContaining({ checkout_row: 'chopro', ab_variant: 'cho_pro_B' }),
+        ]);
+        container.remove();
+        setCheckoutTelemetryContext({ checkout_row: 'chocustom', ab_variant: 'cho_pro_A' });
+        field.handlers.validityChange({ errorMessages: [] });
+        expect(payloads('super_token_cvv_filled').at(-1)).toMatchObject({ checkout_row: 'chopro', ab_variant: 'cho_pro_B' });
+      } finally {
+        global.fetch = previousFetch;
+        setCheckoutTelemetryContext({ checkout_row: 'chocustom', ab_variant: 'not_available' });
+      }
+    });
+
+    it.each(['chopro', 'chocustom'])('dispatches real CVV events for %s, following connected rehosting and preserving detached origin', (row) => {
+      const field = buildSdkField();
+      const sdk = buildSdk({ fields: { create: jest.fn(() => field), createCardToken: jest.fn() } });
+      const { controller } = build({ sdk });
+      const card = creditCard();
+      renderCvvContainer(card.token);
+      const container = document.body.firstElementChild;
+      const host = document.createElement('div');
+      if (row === 'chopro') host.className = 'mp-fp-cho-pro-host';
+      document.body.appendChild(host);
+      host.appendChild(container);
+      window.MPCheckoutFieldsDispatcher = loadFile(
+        path.resolve(process.cwd(), 'assets/js/checkouts/mp-checkout-fields-dispatcher.js'),
+        'MPCheckoutFieldsDispatcher',
+      );
+      const events = [];
+      const listener = (event) => events.push(event.detail);
+      document.addEventListener('mp_checkout_field_super_token_cvv_filled', listener);
+      try {
+        controller.mountSecurityCodeField(card);
+        jest.advanceTimersByTime(200);
+        field.handlers.validityChange({ errorMessages: [{ cause: 'invalid' }] });
+        expect(events).toEqual([]);
+        field.handlers.validityChange({ errorMessages: [] });
+
+        host.classList.toggle('mp-fp-cho-pro-host');
+        field.handlers.validityChange({ errorMessages: [] });
+        host.remove();
+        field.handlers.validityChange({ errorMessages: [] });
+
+        expect(events).toEqual([
+          { checkout_row: row },
+          { checkout_row: row === 'chopro' ? 'chocustom' : 'chopro' },
+          { checkout_row: row },
+        ]);
+      } finally {
+        document.removeEventListener('mp_checkout_field_super_token_cvv_filled', listener);
+      }
+    });
+
     it('Given a CVV-required card, When mounted, Then it wires the SDK field and stores the ready instance', () => {
       const field = buildSdkField();
       const sdk = buildSdk({ fields: { create: jest.fn(() => field), createCardToken: jest.fn() } });
@@ -887,7 +1209,7 @@ describe('SuperTokenPaymentMethods', () => {
 
   describe('excludeRecaptchaFromPreValidation', () => {
     it('Given a checkout form with a captcha, When the spy runs on a non-submit serialize, Then it disables the field around serialization', () => {
-      document.body.innerHTML = '<form class="checkout"><input name="g-recaptcha-response" value="tok" /></form>';
+      document.body.innerHTML = '<form class="checkout"><input name="payment_method" type="radio" value="woo-mercado-pago-custom" checked><input name="g-recaptcha-response" value="tok" /></form>';
       const originalSerialize = jest.fn(function () {
         return 'serialized';
       });
@@ -904,6 +1226,42 @@ describe('SuperTokenPaymentMethods', () => {
       expect(metrics.captchaFieldToggledOnPreValidation).toHaveBeenCalledWith('disabled', 'g-recaptcha-response');
       expect(metrics.captchaFieldToggledOnPreValidation).toHaveBeenCalledWith('enabled', 'g-recaptcha-response');
       expect(form.querySelector('[name="g-recaptcha-response"]').disabled).toBe(false);
+    });
+
+    it('preserves the real Pix CAPTCHA after the card installed its serializer wrapper', () => {
+      document.body.innerHTML = '<form class="checkout"><input name="payment_method" type="radio" value="woo-mercado-pago-custom" checked><input name="g-recaptcha-response" value="captcha-fixture"></form>';
+      const form = document.querySelector('form');
+      window.jQuery = { fn: { serialize() { return new URLSearchParams(new FormData(this[0])).toString(); } } };
+      const { controller } = build();
+      controller.excludeRecaptchaFromPreValidation();
+      window.mpEventHandler = { mercado_pago_submit: false };
+      expect(new URLSearchParams(window.jQuery.fn.serialize.call([form])).has('g-recaptcha-response')).toBe(false);
+      form.elements.payment_method.value = 'woo-mercado-pago-pix';
+      expect(new URLSearchParams(window.jQuery.fn.serialize.call([form])).get('g-recaptcha-response')).toBe('captcha-fixture');
+      form.elements.payment_method.value = 'woo-mercado-pago-custom';
+      window.mpEventHandler.mercado_pago_submit = true;
+      expect(new URLSearchParams(window.jQuery.fn.serialize.call([form])).get('g-recaptcha-response')).toBe('captcha-fixture');
+    });
+
+    // Cross-version contract (docs/agent/contracts.md, "Captcha serialize marker"): plugin versions
+    // that strip the captcha from the pre-validation body themselves mark jQuery.fn.serialize before
+    // the runtime loads; the CDN runtime, shared by every installed version, must then stay out.
+    it('Given serialize already marked by the plugin, When hideSuperTokenError runs, Then serialize is not replaced and no toggle metric is sent', () => {
+      document.body.innerHTML = '<form class="checkout"><input name="g-recaptcha-response" value="tok" /></form>';
+      const markedSerialize = jest.fn(function () {
+        return 'serialized';
+      });
+      markedSerialize.__mpRecaptchaSpy = true;
+      window.jQuery = { fn: { serialize: markedSerialize } };
+      const { controller, metrics } = build();
+
+      controller.hideSuperTokenError();
+      window.jQuery.fn.serialize.apply([document.querySelector('form.checkout')], []);
+
+      expect(window.jQuery.fn.serialize).toBe(markedSerialize);
+      expect(document.querySelector('[name="g-recaptcha-response"]').disabled).toBe(false);
+      expect(metrics.captchaFieldToggledOnPreValidation).not.toHaveBeenCalled();
+      expect(metrics.errorToExcludeRecaptchaFromPreValidation).not.toHaveBeenCalled();
     });
 
     it('Given jQuery.fn.serialize is unavailable, When invoked, Then it reports the unavailable metric', () => {
@@ -1477,6 +1835,244 @@ describe('SuperTokenPaymentMethods', () => {
       expect(() => controller.validateInstallmentSelection()).toThrow('boom');
       expect(metrics.sendMetric).toHaveBeenCalledWith('error_to_validate_installment_selection', 'true', 'boom');
       expect(forceErrors).toHaveBeenCalled();
+    });
+  });
+
+  describe('installments of the selected saved method', () => {
+    const rowPresentation = { mercadoPagoCreditCard: () => null, accountMoneyRowClasses: () => [] };
+    const rowSession = () => ({
+      onSelectPaymentMethod: jest.fn(),
+      updateInstallmentsTaxInfo: jest.fn(),
+      installmentSelected: jest.fn(),
+      reportInstallmentDispatcherMissing: jest.fn(),
+    });
+    const installmentOptions = (paymentMethod) => paymentMethod.installments.map((item) => ({
+      value: `${item.installments}`,
+      title: `${item.installments}x`,
+      hasBankInterestDisclaimer: false,
+    }));
+    const withInstallments = (overrides) => creditCard({
+      has_esc: false,
+      security_code_settings: { mode: 'optional', length: 3 },
+      installments: [1, 3, 12].map((count) => ({
+        installments: count,
+        installment_amount: 100 / count,
+        installment_rate: 0,
+        installment_rate_collector: ['MERCADOPAGO'],
+        total_amount: 100,
+        labels: [],
+      })),
+      ...overrides,
+    });
+    const cardA = () => withInstallments({ id: 'visa', token: 'tok_a', card: { card_number: { last_four_digits: '1111' } } });
+    const cardB = () => withInstallments({ id: 'master', token: 'tok_b', card: { card_number: { last_four_digits: '2222' } } });
+
+    const renderCheckout = () => {
+      document.body.innerHTML = `
+        <input id="mp_checkout_type" value="custom" />
+        <input id="paymentMethodId" />
+        <input id="paymentTypeId" />
+        <input id="cardTokenId" />
+        <input type="hidden" id="cardInstallments" value="1" />
+      `;
+    };
+    const renderCardRow = (card) => {
+      const row = buildCardRow(card, buildViewDeps(), rowPresentation, rowSession(), installmentOptions);
+      document.body.appendChild(row);
+      return row;
+    };
+    const renderPlainRow = (controller, paymentMethod) => {
+      const element = document.createElement('article');
+      element.id = controller.paymentMethodIdentifier(paymentMethod);
+      document.body.appendChild(element);
+      return element;
+    };
+    const chooseInstallments = (row, value) => {
+      const select = row.querySelector('select');
+      select.value = value;
+      select.dispatchEvent(new Event('change'));
+    };
+    const posted = () => document.getElementById('cardInstallments').value;
+
+    it('Given 12x on card A and 3x on card B, When the buyer switches A → B → A, Then the posted installments follow the active card', async () => {
+      const { controller } = build();
+      renderCheckout();
+      const a = cardA();
+      const b = cardB();
+      const rowA = renderCardRow(a);
+      const rowB = renderCardRow(b);
+
+      await controller.onSelectSuperTokenPaymentMethod(rowA, a);
+      chooseInstallments(rowA, '12');
+      expect(posted()).toBe('12');
+
+      await controller.onSelectSuperTokenPaymentMethod(rowB, b);
+      expect(posted()).toBe('1');
+
+      chooseInstallments(rowB, '3');
+      await controller.onSelectSuperTokenPaymentMethod(rowA, a);
+      expect(posted()).toBe('12');
+      expect(document.getElementById('cardTokenId').value).toBe('tok_a');
+    });
+
+    it('Given 12x on a credit card, When the buyer selects a debit card, Then the posted installments return to 1', async () => {
+      const { controller } = build();
+      renderCheckout();
+      const a = cardA();
+      const debit = creditCard({
+        id: 'debvisa', token: 'tok_d', type: 'debit_card', has_esc: false,
+        security_code_settings: { mode: 'optional', length: 3 }, card: { card_number: { last_four_digits: '3333' } },
+      });
+      const rowA = renderCardRow(a);
+      const debitRow = renderPlainRow(controller, debit);
+
+      await controller.onSelectSuperTokenPaymentMethod(rowA, a);
+      chooseInstallments(rowA, '12');
+      await controller.onSelectSuperTokenPaymentMethod(debitRow, debit);
+
+      expect(posted()).toBe('1');
+    });
+
+    it('Given a row whose installments select has no choice, When selected, Then the posted installments are not changed', async () => {
+      const { controller } = build();
+      renderCheckout();
+      const credits = { id: 'consumer_credits', token: 'tok_cc', type: 'digital_currency' };
+      const row = renderPlainRow(controller, credits);
+      const select = document.createElement('select');
+      select.id = `mp-super-token-installments-select-${controller.paymentMethodIdentifier(credits)}`;
+      select.appendChild(document.createElement('option'));
+      row.appendChild(select);
+      document.getElementById('cardInstallments').value = '6';
+
+      await controller.onSelectSuperTokenPaymentMethod(row, credits);
+
+      expect(posted()).toBe('6');
+    });
+
+    const renderCreditsRow = (controller, credits, values, selected) => {
+      const row = renderPlainRow(controller, credits);
+      const select = document.createElement('select');
+      select.id = `mp-super-token-installments-select-${controller.paymentMethodIdentifier(credits)}`;
+      values.forEach((value) => {
+        const option = document.createElement('option');
+        option.value = value;
+        select.appendChild(option);
+      });
+      select.value = selected;
+      row.appendChild(select);
+      return row;
+    };
+    const credits = () => ({ id: 'consumer_credits', token: 'tok_cc', type: 'digital_currency' });
+
+    it('Given 12x on card A and credits already on 06, When the buyer selects credits, Then the posted installments become 6', async () => {
+      const { controller } = build();
+      renderCheckout();
+      const a = cardA();
+      const rowA = renderCardRow(a);
+      const method = credits();
+      const creditsRow = renderCreditsRow(controller, method, ['', '03', '06'], '06');
+
+      await controller.onSelectSuperTokenPaymentMethod(rowA, a);
+      chooseInstallments(rowA, '12');
+      await controller.onSelectSuperTokenPaymentMethod(creditsRow, method);
+
+      expect(posted()).toBe('6');
+    });
+
+    describe('reportInstallmentsMismatch', () => {
+      const activate = async (controller, card, row) => {
+        controller.storePaymentMethodsInMemory([cardA(), cardB()]);
+        await controller.onSelectSuperTokenPaymentMethod(row, card);
+      };
+
+      it('Given posted installments that differ from the active row, When reported, Then it sends true with the diagnostic details', async () => {
+        const { controller, metrics } = build();
+        renderCheckout();
+        const a = cardA();
+        const rowA = renderCardRow(a);
+        await activate(controller, a, rowA);
+        chooseInstallments(rowA, '12');
+        syncCardInstallments('3', 'change');
+
+        controller.reportInstallmentsMismatch();
+
+        expect(metrics.sendMetric).toHaveBeenCalledWith(
+          'super_token_installments_mismatch',
+          'true',
+          'sent=3;visible=12;type=credit_card;brand=visa;last_write=change;methods=2',
+        );
+      });
+
+      it('Given posted installments equal to the active row, When reported, Then it sends false and does not change the field', async () => {
+        const { controller, metrics } = build();
+        renderCheckout();
+        const b = cardB();
+        const rowB = renderCardRow(b);
+        await activate(controller, b, rowB);
+
+        controller.reportInstallmentsMismatch();
+
+        expect(metrics.sendMetric).toHaveBeenCalledWith(
+          'super_token_installments_mismatch',
+          'false',
+          'sent=1;visible=1;type=credit_card;brand=master;last_write=selection;methods=2',
+        );
+        expect(posted()).toBe('1');
+      });
+
+      it('Given credits whose posted installments differ from the active row, When reported, Then it sends true typed digital_currency', async () => {
+        const { controller, metrics } = build();
+        renderCheckout();
+        const method = credits();
+        const creditsRow = renderCreditsRow(controller, method, ['', '03', '06'], '06');
+        controller.storePaymentMethodsInMemory([cardA(), method]);
+        await controller.onSelectSuperTokenPaymentMethod(creditsRow, method);
+        syncCardInstallments('3', 'change');
+
+        controller.reportInstallmentsMismatch();
+
+        expect(metrics.sendMetric).toHaveBeenCalledWith(
+          'super_token_installments_mismatch',
+          'true',
+          'sent=3;visible=6;type=digital_currency;brand=consumer_credits;last_write=change;methods=2',
+        );
+      });
+
+      it('Given an active credit card row without an installments select, When reported, Then no metric is sent', async () => {
+        // The selection posts the default 1 for such a row; reporting it would count visible=1 for a credit card.
+        const { controller, metrics } = build();
+        renderCheckout();
+        const card = cardA();
+        await controller.onSelectSuperTokenPaymentMethod(renderPlainRow(controller, card), card);
+
+        controller.reportInstallmentsMismatch();
+
+        expect(posted()).toBe('1');
+        expect(metrics.sendMetric).not.toHaveBeenCalledWith('super_token_installments_mismatch', expect.anything(), expect.anything());
+      });
+
+      it('Given an active method without installments, When reported, Then no metric is sent', async () => {
+        const { controller, metrics } = build();
+        renderCheckout();
+        const method = accountMoney();
+        await controller.onSelectSuperTokenPaymentMethod(renderPlainRow(controller, method), method);
+
+        controller.reportInstallmentsMismatch();
+
+        expect(metrics.sendMetric).not.toHaveBeenCalledWith('super_token_installments_mismatch', expect.anything(), expect.anything());
+      });
+
+      it('Given the metrics adapter throws, When reported, Then the error does not escape', async () => {
+        const { controller, metrics } = build();
+        renderCheckout();
+        const a = cardA();
+        await activate(controller, a, renderCardRow(a));
+        metrics.sendMetric.mockImplementation(() => {
+          throw new Error('metrics down');
+        });
+
+        expect(() => controller.reportInstallmentsMismatch()).not.toThrow();
+      });
     });
   });
 

@@ -2,6 +2,7 @@
 // Development-only export of a locally generated PHPUnit coverage artifact, PHP 7.4 compatible.
 require $argv[1] . '/vendor/autoload.php';
 require_once __DIR__ . '/php-shapes.php';
+require_once __DIR__ . '/php-compilation-context.php';
 function coverageTestIds($filename)
 {
     $ids = [];
@@ -20,6 +21,20 @@ if ($argv[2] === '--inventory') {
     echo json_encode(coverageTestIds($argv[3]), JSON_THROW_ON_ERROR);
     exit(0);
 }
+$contextFile = getenv('COVERAGE_BOOTSTRAP_CONTEXT');
+if (!$contextFile) {
+    throw new RuntimeException('PHP coverage bootstrap profile receipt is required');
+}
+$context = json_decode(file_get_contents($contextFile), true, 512, JSON_THROW_ON_ERROR);
+$testInventory = getenv('COVERAGE_TEST_INVENTORY');
+if ($testInventory) {
+    foreach (simplexml_load_file($testInventory)->testCaseClass as $class) {
+        if ((string) $class['name'] === 'MercadoPago\\Woocommerce\\Tests\\Exceptions\\DirectAccessGuardTest' && !isset($context['guardDelegation'])) {
+            throw new RuntimeException('PHP coverage guard testcase compilation delegation context is missing');
+        }
+    }
+}
+$compilation = coverageCompilationExportReceipts($context);
 $coverage = require $argv[2];
 if (!$coverage instanceof \SebastianBergmann\CodeCoverage\CodeCoverage) {
     throw new RuntimeException('Invalid PHPUnit coverage artifact');
@@ -35,16 +50,12 @@ foreach (array_slice($argv, 4) as $artifact) {
     $coverage->merge($part);
     unset($part);
 }
-$contextFile = getenv('COVERAGE_BOOTSTRAP_CONTEXT');
-if (!$contextFile) {
-    throw new RuntimeException('PHP coverage bootstrap profile receipt is required');
-}
-$context = json_decode(file_get_contents($contextFile), true, 512, JSON_THROW_ON_ERROR);
+unset($knownGraphs);
 $recipe = json_decode(file_get_contents(__DIR__ . '/php-bootstrap.json'), true, 512, JSON_THROW_ON_ERROR);
 if ($context['recipe'] !== $recipe || $context['recipeSha256'] !== hash_file('sha256', __DIR__ . '/php-bootstrap.json')) {
     throw new RuntimeException('PHP coverage bootstrap recipe identity changed');
 }
-$bootstrapSummary = ['schemaVersion' => 1, 'profile' => $context['profile'], 'recipeSha256' => $context['recipeSha256'], 'allowlist' => [], 'contextId' => null, 'receipts' => []];
+$bootstrapSummary = ['schemaVersion' => 1, 'profile' => $context['profile'], 'recipeSha256' => $context['recipeSha256'], 'allowlist' => [], 'contextId' => null, 'receipts' => [], 'compilation' => $compilation];
 if ($context['profile'] === 'woo') {
     $declarationFile = $context['directory'] . '/bootstrap-receipts/declarations.json';
     $declaration = json_decode(file_get_contents($declarationFile), true, 512, JSON_THROW_ON_ERROR);

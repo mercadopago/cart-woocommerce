@@ -108,6 +108,55 @@ describe('FinalizeSuperTokenPayment', () => {
       expect(paymentMethods.updateSecurityCode).not.toHaveBeenCalled();
       expect(authenticator.authorizePayment).not.toHaveBeenCalled();
     });
+
+    it('Given incomplete installments, When executed, Then the installments mismatch is not reported', async () => {
+      const paymentMethods = buildPaymentMethods({
+        validateInstallmentSelection: jest.fn(() => false),
+        reportInstallmentsMismatch: jest.fn(),
+      });
+
+      await new FinalizeSuperTokenPayment().execute({
+        paymentMethods,
+        authenticator: buildAuthenticator(),
+        isOrderPayPage: false,
+      });
+
+      expect(paymentMethods.reportInstallmentsMismatch).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('installments mismatch telemetry', () => {
+    it('Given valid installments, When executed, Then the mismatch is reported once, after validation and before authorizing', async () => {
+      const calls = [];
+      const paymentMethods = buildPaymentMethods({
+        validateInstallmentSelection: jest.fn(() => calls.push('validate') > 0),
+        reportInstallmentsMismatch: jest.fn(() => calls.push('report')),
+      });
+      const authenticator = buildAuthenticator({
+        authorizePayment: jest.fn(() => {
+          calls.push('authorize');
+          return Promise.resolve();
+        }),
+      });
+
+      const result = await new FinalizeSuperTokenPayment().execute({ paymentMethods, authenticator, isOrderPayPage: false });
+
+      expect(result).toEqual({ status: 'success' });
+      expect(calls).toEqual(['validate', 'report', 'authorize']);
+    });
+
+    it('Given payment methods without the telemetry hook, When executed, Then the finalization still succeeds', async () => {
+      const paymentMethods = buildPaymentMethods();
+      delete paymentMethods.reportInstallmentsMismatch;
+
+      const result = await new FinalizeSuperTokenPayment().execute({
+        paymentMethods,
+        authenticator: buildAuthenticator(),
+        isOrderPayPage: false,
+      });
+
+      expect(result).toEqual({ status: 'success' });
+    });
   });
 
   describe('error classification — update-security-code and authorize errors (including user-cancelled) are recoverable; anything else is unrecoverable', () => {

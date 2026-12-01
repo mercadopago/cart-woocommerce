@@ -29,12 +29,16 @@ export interface CustomCheckoutParams {
 }
 
 declare global {
+  const MPCheckoutFieldsDispatcher: Window['MPCheckoutFieldsDispatcher'];
+
   interface Window {
     mpSuperTokenTriggerHandler?: SuperTokenTriggerHandler;
     mpSuperTokenAuthenticator?: SuperTokenAuthenticator;
     mpSuperTokenPaymentMethods?: SuperTokenPaymentMethods;
     mpSuperTokenMetrics?: SuperTokenMetrics;
     mpSuperTokenErrorHandler?: SuperTokenErrorHandler;
+    mpFastPaymentsGetTelemetryContext?: typeof import('../adapters/platform/checkoutTelemetryContext').getCheckoutTelemetryContext;
+    mpFastPaymentsSetTelemetryContext?: typeof import('../adapters/platform/checkoutTelemetryContext').setCheckoutTelemetryContext;
 
     // Refactored finalization entry points the legacy checkout consumers delegate to,
     // published once by the bundle entrypoint (bootstrap.ts) via globalBridge.
@@ -152,7 +156,7 @@ declare global {
         element: null,
         event: string,
         name: string,
-        options: { onlyDispatch: boolean },
+        options: { onlyDispatch: boolean; detail?: { checkout_row: string } },
       ): void;
     };
     sendMetric?: (name: string, value: string, message: string) => void;

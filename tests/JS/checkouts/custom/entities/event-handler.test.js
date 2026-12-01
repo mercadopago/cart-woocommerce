@@ -393,6 +393,7 @@ describe('MPEventHandler - validateCheckoutThenContinue', () => {
       };
       handler.getCheckoutForm = jest.fn().mockReturnValue({
         serialize: () => 'billing_postcode=12345',
+        serializeArray: () => [{ name: 'billing_postcode', value: '12345' }],
         length: 1,
         prepend: jest.fn(),
       });
@@ -405,6 +406,109 @@ describe('MPEventHandler - validateCheckoutThenContinue', () => {
       delete global.fetch;
       delete window.wc_mercadopago_checkout_update_params;
       delete window.mpResolveCheckoutValidation;
+    });
+
+    describe('single-use captcha (PR #1517 review)', () => {
+      const { loadJQuery } = require('../../basic/checkout-pro-fast-payments-fixture');
+
+      function mountCheckoutWithCaptcha() {
+        const form = document.createElement('form');
+        form.className = 'checkout';
+        [
+          ['billing_first_name', 'synthetic buyer'],
+          ['billing_note', 'line 1\nline 2 & more'],
+          ['g-recaptcha-response', 'synthetic-recaptcha'],
+          ['h-captcha-response', 'synthetic-hcaptcha'],
+          ['cf-turnstile-response', 'synthetic-turnstile'],
+          ['billing_postcode', '01310-100'],
+        ].forEach(([name, value]) => {
+          const input = document.createElement(name === 'billing_note' ? 'textarea' : 'input');
+          input.name = name;
+          input.value = value;
+          form.append(input);
+        });
+        document.body.replaceChildren(form);
+        return form;
+      }
+
+      it('Given a checkout form with captcha tokens, When it is serialized for the pre-validation, Then the tokens are left out and every other field is encoded as jQuery 3 .serialize() does', () => {
+        const form = mountCheckoutWithCaptcha();
+        const realJQuery = loadJQuery();
+        handler.getCheckoutForm = () => realJQuery(form);
+
+        const body = handler.serializeCheckoutForValidation();
+
+        expect(body).not.toMatch(/recaptcha|hcaptcha|turnstile/);
+        form.querySelectorAll('[name$="-response"]').forEach((captcha) => captcha.remove());
+        expect(body).toBe(realJQuery(form).serialize());
+        expect(body).toBe('billing_first_name=synthetic%20buyer&billing_note=line%201%0D%0Aline%202%20%26%20more&billing_postcode=01310-100');
+      });
+
+      it('Given a checkout form with a captcha, When the pre-validation request is sent, Then its body has no captcha token', async () => {
+        const form = mountCheckoutWithCaptcha();
+        const realJQuery = loadJQuery();
+        handler.getCheckoutForm = () => realJQuery(form);
+        window.mpResolveCheckoutValidation = jest.fn().mockReturnValue({ action: 'PROCEED' });
+        global.fetch = jest.fn().mockResolvedValue({ json: () => Promise.resolve({ success: true, data: { valid: true, errors: [] } }) });
+
+        handler.validateCheckoutThenContinue({ preventDefault: jest.fn() }, onValid);
+        await flush();
+
+        expect(global.fetch.mock.calls[0][1].body).not.toMatch(/-response=/);
+        expect(global.fetch.mock.calls[0][1].body).toContain('billing_postcode=01310-100');
+        expect(onValid).toHaveBeenCalledTimes(1);
+      });
+
+      it('Given captcha tokens are left out of the pre-validation, When the body is built, Then the runtime metric reports each field name and never a token', () => {
+        const form = mountCheckoutWithCaptcha();
+        const realJQuery = loadJQuery();
+        handler.getCheckoutForm = () => realJQuery(form);
+        const metrics = { captchaFieldToggledOnPreValidation: jest.fn() };
+        handler.setSuperTokenDependencies({
+          triggerHandler: {}, authenticator: {}, paymentMethods: {}, metrics, errorHandler: {},
+        });
+
+        handler.serializeCheckoutForValidation();
+
+        expect(metrics.captchaFieldToggledOnPreValidation.mock.calls).toEqual([
+          ['disabled', 'g-recaptcha-response'],
+          ['disabled', 'h-captcha-response'],
+          ['disabled', 'cf-turnstile-response'],
+        ]);
+        expect(JSON.stringify(metrics.captchaFieldToggledOnPreValidation.mock.calls)).not.toMatch(/synthetic-/);
+      });
+
+      it('Given the metric fails or the runtime is absent, When the body is built, Then the captcha is still left out', () => {
+        const form = mountCheckoutWithCaptcha();
+        const realJQuery = loadJQuery();
+        handler.getCheckoutForm = () => realJQuery(form);
+        handler.setSuperTokenDependencies({
+          triggerHandler: {}, authenticator: {}, paymentMethods: {}, errorHandler: {},
+          metrics: { captchaFieldToggledOnPreValidation: jest.fn(() => { throw new Error('synthetic metric failure'); }) },
+        });
+
+        expect(handler.serializeCheckoutForValidation()).not.toMatch(/-response=/);
+        handler.mpSuperTokenMetrics = null;
+        expect(handler.serializeCheckoutForValidation()).not.toMatch(/-response=/);
+      });
+
+      it('Given the page jQuery, When the handler marks it, Then the runtime captcha spy is told to stay out, and an installed spy is left as is', () => {
+        const previous = window.jQuery;
+        const serialize = function serialize() {};
+        window.jQuery = { fn: { serialize } };
+        MPEventHandler.markCaptchaSerializeHandled();
+        expect(serialize.__mpRecaptchaSpy).toBe(true);
+
+        const installedSpy = function patchedSerialize() {};
+        installedSpy.__mpRecaptchaSpy = true;
+        window.jQuery = { fn: { serialize: installedSpy } };
+        MPEventHandler.markCaptchaSerializeHandled();
+        expect(window.jQuery.fn.serialize).toBe(installedSpy);
+
+        delete window.jQuery;
+        expect(() => MPEventHandler.markCaptchaSerializeHandled()).not.toThrow();
+        window.jQuery = previous;
+      });
     });
 
     it('Given the resolver returns PROCEED, When the form validation resolves, Then should fetch once, call onValid and preventDefault', async () => {

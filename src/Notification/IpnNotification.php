@@ -19,6 +19,9 @@ class IpnNotification extends AbstractNotification
 {
     public Requester $requester;
 
+    /** @var array<string, string> Last valid payment_type_id seen for each payment in this notification, by id. */
+    private array $fetchedPaymentTypes = [];
+
     /**
      * IpnNotification constructor
      *
@@ -57,12 +60,14 @@ class IpnNotification extends AbstractNotification
         if (!isset($data['id']) || ! isset($data['topic'])) {
             $message = 'No ID or TOPIC param in Request IPN';
             $this->logs->file->error($message, __CLASS__, $data);
-            return $this->setResponse(422, $message);
+            $this->setResponse(422, $message);
+            return;
         }
 
         if ($data['topic'] !== 'merchant_order') {
             $message = 'Discarded notification. This notification is already processed as webhook-payment';
-            return $this->setResponse(200, $message);
+            $this->setResponse(200, $message);
+            return;
         }
 
         $merchantOrderId = preg_replace('/\D/', '', $data['id']);
@@ -73,7 +78,8 @@ class IpnNotification extends AbstractNotification
         if ($response->getStatus() !== 200) {
             $message = 'IPN merchant order not found';
             $this->logs->file->error($message, __CLASS__, (array) $response->getData());
-            return $this->setResponse(422, $message);
+            $this->setResponse(422, $message);
+            return;
         }
 
         $payments = $response->getData()['payments'];
@@ -81,7 +87,8 @@ class IpnNotification extends AbstractNotification
         if (count($payments) == 0) {
             $message = 'Not found payments into merchant order';
             $this->logs->file->error($message, __CLASS__, $data);
-            return $this->setResponse(422, $message);
+            $this->setResponse(422, $message);
+            return;
         }
 
         $response->getData()['ipn_type'] = 'merchant_order';
@@ -93,6 +100,9 @@ class IpnNotification extends AbstractNotification
     {
         $oldOrderStatus = $order->get_status();
         $processedStatus = $this->getProcessedStatus($order, $data);
+        // After the status: the types come from the responses getProcessedStatus already fetched, so
+        // the metric adds no request and never changes how the status or the coupon are computed.
+        $data = $this->withPaymentTypes($data);
 
         $this->logs->file->info(
             sprintf(
@@ -132,7 +142,7 @@ class IpnNotification extends AbstractNotification
             $totalRefund = 0.00;
 
             foreach ($data['payments'] as $payment) {
-                $paymentInfo = $this->getPaymentInfo($payment['id']);
+                $paymentInfo = $this->fetchPaymentInfo($payment['id']);
 
                 if ($payment['status'] === 'approved') {
                     $totalPaid += $this->getCouponAmount($paymentInfo);
@@ -169,7 +179,7 @@ class IpnNotification extends AbstractNotification
             $paymentIds = [];
 
             foreach ($data['payments'] as $payment) {
-                $coupon = $this->getCouponAmount($this->getPaymentInfo($payment['id']));
+                $coupon = $this->getCouponAmount($this->fetchPaymentInfo($payment['id']));
                 $paymentIds[] = $payment['id'];
 
                 $this->updateMeta(
@@ -191,6 +201,58 @@ class IpnNotification extends AbstractNotification
         $order->save();
 
         return $status;
+    }
+
+    /**
+     * Adds each payment's payment_type_id to the merchant order payments.
+     *
+     * Merchant order payments carry no payment type, so the approved payments metric would read them as
+     * unknown. The type comes from the last valid type getProcessedStatus received for that payment; this
+     * never fetches, and a key is only added, never changed.
+     *
+     * @param mixed $data
+     *
+     * @return mixed
+     */
+    private function withPaymentTypes($data)
+    {
+        if (!is_array($data) || !isset($data['payments']) || !is_array($data['payments'])) {
+            return $data;
+        }
+
+        foreach ($data['payments'] as $index => $payment) {
+            if (!is_array($payment) || !isset($payment['id']) || !empty($payment['payment_type_id'])) {
+                continue;
+            }
+
+            $type = $this->fetchedPaymentTypes[(string) $payment['id']] ?? null;
+            if ($type !== null) {
+                $data['payments'][$index]['payment_type_id'] = $type;
+            }
+        }
+
+        return $data;
+    }
+
+    /**
+     * Fetches the payment exactly as before (every call reaches the API) and keeps the last valid type it saw:
+     * an error response (for example 200 then 503) never replaces a type a previous fetch already returned.
+     *
+     * @param mixed $id
+     *
+     * @return mixed
+     * @throws Exception
+     */
+    private function fetchPaymentInfo($id)
+    {
+        $paymentInfo = $this->getPaymentInfo($id);
+
+        $type = is_array($paymentInfo) ? ($paymentInfo['payment_type_id'] ?? null) : null;
+        if (is_string($type) && $type !== '') {
+            $this->fetchedPaymentTypes[(string) $id] = $type;
+        }
+
+        return $paymentInfo;
     }
 
     private function getCouponAmount($paymentInfo): float

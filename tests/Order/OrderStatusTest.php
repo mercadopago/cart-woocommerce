@@ -56,6 +56,7 @@ class OrderStatusTest extends TestCase
             'payment_approved' => 'Payment Approved',
             'cho_approved' => 'Payment Approved',
             'cho_pending' => 'Payment Pending',
+            'pending' => 'The customer has not made the payment yet.',
             'cho_default' => 'Default Message',
             'in_process' => 'In Process',
             'rejected' => 'Rejected',
@@ -237,6 +238,184 @@ class OrderStatusTest extends TestCase
 
         $message = $this->orderStatus->getOrderStatusMessage('unknown_status');
         $this->assertEquals('Default Message', $message);
+    }
+
+    /**
+     * @dataProvider refundReconciliationQueueIdentifiersProvider
+     */
+    public function testQueuePaymentRefundReconciliationSchedulesTheInitialAttempt(string $paymentId, string $refundId): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_id')->once()->andReturn(7);
+        $order->shouldNotReceive('read_meta_data', 'update_meta_data', 'save');
+        $this->requesterMock->shouldNotReceive('get', 'post');
+        $args = [7, $paymentId, $refundId, 1];
+        WP_Mock::userFunction('wp_next_scheduled', [
+            'args' => ['mp_reconcile_payment_refund', static function (array $actualArgs) use ($args): bool {
+                return $actualArgs === $args;
+            }],
+            'times' => 1,
+            'return' => false,
+        ]);
+        $scheduled = null;
+        WP_Mock::userFunction('wp_schedule_single_event', [
+            'times' => 1,
+            'return' => static function ($timestamp, $hook, $eventArgs) use (&$scheduled): bool {
+                $scheduled = [$timestamp, $hook, $eventArgs];
+                return true;
+            },
+        ]);
+        $before = time();
+
+        $this->orderStatus->queuePaymentRefundReconciliation($order, $paymentId, $refundId);
+
+        $after = time();
+        $this->assertIsArray($scheduled);
+        $this->assertSame('mp_reconcile_payment_refund', $scheduled[1]);
+        $this->assertSame($args, $scheduled[2]);
+        $this->assertIsInt($scheduled[0]);
+        $this->assertGreaterThanOrEqual($before + 60, $scheduled[0]);
+        $this->assertLessThanOrEqual($after + 60, $scheduled[0]);
+    }
+
+    public function refundReconciliationQueueIdentifiersProvider(): array
+    {
+        return [
+            'numeric identifiers' => ['12345', '101'],
+            'leading zeroes are preserved' => ['0012345', '00101'],
+        ];
+    }
+
+    /**
+     * @dataProvider invalidRefundReconciliationQueueIdentifiersProvider
+     */
+    public function testQueuePaymentRefundReconciliationRejectsInvalidIdentifiers(string $paymentId, string $refundId): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_id')->never()->andReturn(7);
+        $order->shouldNotReceive('read_meta_data', 'update_meta_data', 'save');
+        $this->requesterMock->shouldNotReceive('get', 'post');
+        WP_Mock::userFunction('wp_next_scheduled', ['times' => 0]);
+        WP_Mock::userFunction('wp_schedule_single_event', ['times' => 0]);
+
+        $this->assertNull($this->orderStatus->queuePaymentRefundReconciliation($order, $paymentId, $refundId));
+    }
+
+    public function invalidRefundReconciliationQueueIdentifiersProvider(): array
+    {
+        return [
+            'empty payment identifier' => ['', '101'],
+            'alphabetic payment identifier' => ['payment', '101'],
+            'mixed payment identifier' => ['123x', '101'],
+            'scientific payment identifier' => ['1e3', '101'],
+            'signed payment identifier' => ['+12345', '101'],
+            'empty refund identifier' => ['12345', ''],
+            'alphabetic refund identifier' => ['12345', 'refund'],
+            'mixed refund identifier' => ['12345', '101x'],
+            'scientific refund identifier' => ['12345', '1e3'],
+            'signed refund identifier' => ['12345', '+101'],
+        ];
+    }
+
+    /**
+     * @dataProvider refundReconciliationQueueIdentifiersProvider
+     */
+    public function testQueuePaymentRefundReconciliationDoesNotDuplicateTheSameEvent(string $paymentId, string $refundId): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_id')->once()->andReturn(7);
+        $this->requesterMock->shouldNotReceive('get', 'post');
+        $args = [7, $paymentId, $refundId, 1];
+        WP_Mock::userFunction('wp_next_scheduled', [
+            'args' => ['mp_reconcile_payment_refund', static function (array $actualArgs) use ($args): bool {
+                return $actualArgs === $args;
+            }],
+            'times' => 1,
+            'return' => time() + 60,
+        ]);
+        WP_Mock::userFunction('wp_schedule_single_event', ['times' => 0]);
+
+        $this->assertNull($this->orderStatus->queuePaymentRefundReconciliation($order, $paymentId, $refundId));
+    }
+
+    public function testRetryPaymentRefundReconciliationRepairsTheExistingOrdersMetadata(): void
+    {
+        $values = [
+            '_Mercado_Pago_Payment_IDs' => '12345',
+            'is_production_mode' => null,
+            OrderMetadata::APPLIED_REFUND_IDS => '["101","102"]',
+            'Mercado Pago - Payment 12345' => '[Amount 100]/[Paid 100]/[Refund 9]',
+        ];
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_id')->once()->andReturn(7);
+        $order->shouldReceive('read_meta_data')->with(true)->atLeast()->once();
+        $order->shouldReceive('get_meta')->andReturnUsing(static function (string $key, bool $single = true) use (&$values) {
+            return $values[$key] ?? '';
+        });
+        $order->shouldReceive('update_meta_data')->once()
+            ->with('Mercado Pago - Payment 12345', '[Amount 100]/[Paid 100]/[Refund 14]')
+            ->andReturnUsing(static function (string $key, string $value) use (&$values): void {
+                $values[$key] = $value;
+            });
+        $order->shouldReceive('save')->once();
+        $order->shouldNotReceive('payment_complete', 'update_status', 'add_order_note', 'add_meta_data');
+        WP_Mock::userFunction('wc_get_order', ['args' => [7], 'times' => 1, 'return' => $order]);
+        WP_Mock::userFunction('wc_create_refund', ['times' => 0]);
+        WP_Mock::userFunction('wp_next_scheduled', ['times' => 0]);
+        WP_Mock::userFunction('wp_schedule_single_event', ['times' => 0]);
+
+        $database = Mockery::mock(\stdClass::class);
+        $database->options = 'wp_options';
+        $database->prefix = 'wp_';
+        $database->shouldReceive('insert')->once()
+            ->with('wp_options', Mockery::type('array'), ['%s', '%s', '%s'])->andReturn(1);
+        $database->shouldReceive('delete')->once()
+            ->with('wp_options', Mockery::type('array'), ['%s', '%s'])->andReturn(1);
+        $metadata = new OrderMetadata(new OrderMeta(), $this->logsMock, new RefundReconciliationLock($database));
+        $status = new OrderStatus(
+            $this->storeTranslationsMock,
+            $metadata,
+            $this->sellerMock,
+            $this->requesterMock,
+            $this->logsMock
+        );
+        $this->sellerMock->shouldReceive('getCredentialsAccessToken')->once()->andReturn('test-token');
+        $paymentResponse = Mockery::mock(Response::class);
+        $paymentResponse->shouldReceive('getStatus')->andReturn(200);
+        $paymentResponse->shouldReceive('getData')->andReturn([
+            'id' => 12345,
+            'transaction_amount' => 100,
+            'transaction_amount_refunded' => 14,
+        ]);
+        $refundsResponse = Mockery::mock(Response::class);
+        $refundsResponse->shouldReceive('getStatus')->andReturn(200);
+        $refundsResponse->shouldReceive('getData')->andReturn([
+            ['id' => 101, 'payment_id' => 12345, 'amount' => 9, 'status' => 'approved'],
+            ['id' => 102, 'payment_id' => 12345, 'amount' => 5, 'status' => 'approved'],
+        ]);
+        $headers = ['Authorization: Bearer test-token'];
+        $this->requesterMock->shouldReceive('get')->once()
+            ->with('/v1/payments/12345', $headers)->andReturn($paymentResponse);
+        $this->requesterMock->shouldReceive('get')->once()
+            ->with('/v1/payments/12345/refunds', $headers)->andReturn($refundsResponse);
+        $this->requesterMock->shouldNotReceive('post');
+
+        $this->assertNull($status->retryPaymentRefundReconciliation(7, '12345', '102', 3));
+
+        $this->assertSame('[Amount 100]/[Paid 100]/[Refund 14]', $values['Mercado Pago - Payment 12345']);
+        $this->assertSame('["101","102"]', $values[OrderMetadata::APPLIED_REFUND_IDS]);
+    }
+
+    public function testRetryPaymentRefundReconciliationDoesNothingWhenTheOrderDoesNotExist(): void
+    {
+        WP_Mock::userFunction('wc_get_order', ['args' => [7], 'times' => 1, 'return' => false]);
+        WP_Mock::userFunction('wc_create_refund', ['times' => 0]);
+        WP_Mock::userFunction('wp_next_scheduled', ['times' => 0]);
+        WP_Mock::userFunction('wp_schedule_single_event', ['times' => 0]);
+        $this->requesterMock->shouldNotReceive('get', 'post');
+        $this->orderMetadataMock->shouldNotReceive('replaceRefundedAmountForPayment');
+
+        $this->assertNull($this->orderStatus->retryPaymentRefundReconciliation(7, '12345', '101', 3));
     }
 
     private function expectRefundReconciliationSnapshot(WC_Order $order, float $total, array $refunds): void
@@ -795,6 +974,149 @@ class OrderStatusTest extends TestCase
 
         // refundedFlow must signal failure (false) so the caller does not report success.
         $this->assertFalse($method->invoke($this->orderStatus, $data, $orderMock));
+    }
+
+    public function testValidateOrderNoteUsesTheSecondTranslationKey(): void
+    {
+        $order = Mockery::mock('WC_Order');
+        $order->shouldReceive('add_order_note')->once()
+            ->with('Mercado Pago: Validate Order 1 123 Validate Order 2 rejected');
+
+        $reflection = new \ReflectionClass($this->orderStatus);
+        $method = $reflection->getMethod('validateOrderNoteType');
+        $method->setAccessible(true);
+
+        $method->invoke($this->orderStatus, ['id' => 123], $order, 'rejected');
+    }
+
+    public function testProcessStatusRecordsApprovedPaymentsWhateverTheAggregatedStatus(): void
+    {
+        // IPN merchant order below its total: aggregated pending while one payment is already approved.
+        $data = ['id' => 9, 'payments' => [['id' => 222, 'status' => 'approved', 'payment_type_id' => 'account_money']]];
+        $order = Mockery::mock('WC_Order')->shouldIgnoreMissing();
+        $order->shouldReceive('get_status')->andReturn('processing');
+        $order->shouldReceive('get_payment_method')->andReturn('woo-mercado-pago-basic');
+        $order->shouldNotReceive('payment_complete');
+
+        $steps = [];
+        $order->shouldReceive('add_order_note')->andReturnUsing(function () use (&$steps) {
+            $steps[] = 'status';
+        });
+        $tracker = $this->injectTracker();
+        $tracker->shouldReceive('record')->once()->with($order, $data)->andReturnUsing(function () use (&$steps) {
+            $steps[] = 'record';
+        });
+
+        $this->orderStatus->processStatus('pending', $data, $order, 'WC_WooMercadoPago_Basic_Gateway');
+
+        // Review (Tiago): the telemetry runs after the status flow, never before it.
+        $this->assertSame('record', end($steps));
+    }
+
+    public function testProcessStatusDoesNotRecordWhenTheStatusFlowFails(): void
+    {
+        $data = ['id' => 9, 'status' => 'approved'];
+        $order = Mockery::mock('WC_Order');
+        $order->shouldReceive('get_payment_method')->andReturn('woo-mercado-pago-basic');
+        $order->shouldReceive('get_status')->andThrow(new \RuntimeException('order gone'));
+
+        $tracker = $this->injectTracker();
+        $tracker->shouldNotReceive('record');
+
+        $this->expectException(\RuntimeException::class);
+
+        $this->orderStatus->processStatus('approved', $data, $order, 'WC_WooMercadoPago_Basic_Gateway');
+    }
+
+    public function testProcessStatusDoesNotRecordForSmartPixOrders(): void
+    {
+        $order = Mockery::mock('WC_Order');
+        $this->orderMetadataMock->shouldReceive('getPaymentContract')->with($order)
+            ->andReturn(OrderMetadata::PAYMENT_CONTRACT_ORDERS_SMART_PIX_V1);
+
+        $tracker = $this->injectTracker();
+        $tracker->shouldNotReceive('record');
+
+        $this->assertFalse($this->orderStatus->processStatus('approved', ['id' => 1, 'status' => 'approved'], $order, 'x'));
+    }
+
+    public function testRecordApprovedPaymentsOnSmartPixOrderListsThePaymentWhateverTheSmartPixState(): void
+    {
+        $data = ['id' => 333, 'status' => 'approved'];
+        $order = Mockery::mock('WC_Order');
+        $order->shouldNotReceive('is_paid');
+
+        $tracker = $this->injectTracker();
+        $tracker->shouldReceive('record')->once()->with($order, $data);
+
+        $this->orderStatus->recordApprovedPaymentsOnSmartPixOrder($order, $data);
+    }
+
+    public function testSmartPixApprovalNotesNoLongerListTheApproval(): void
+    {
+        // The approval enters only through recordConfirmedSmartPixApproval(), fed by the applicator.
+        $order = Mockery::mock(WC_Order::class);
+        $this->orderMetadataMock->shouldReceive('getPaymentContract')->with($order)
+            ->andReturn(OrderMetadata::PAYMENT_CONTRACT_ORDERS_SMART_PIX_V1);
+        $order->shouldReceive('add_order_note')->twice();
+
+        $tracker = $this->injectTracker();
+        $tracker->shouldNotReceive('recordSmartPixApproval');
+
+        $this->orderStatus->addSmartPixStatusNotes($order, 'approved');
+    }
+
+    public function testConfirmedSmartPixApprovalIsListedForTheMetric(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $this->orderMetadataMock->shouldReceive('getPaymentContract')->with($order)
+            ->andReturn(OrderMetadata::PAYMENT_CONTRACT_ORDERS_SMART_PIX_V1);
+        $order->shouldNotReceive('add_order_note');
+        WP_Mock::userFunction('wc_get_order', ['args' => [321], 'times' => 1, 'return' => $order]);
+
+        $tracker = $this->injectTracker();
+        $tracker->shouldReceive('recordSmartPixApproval')->once()->with($order);
+
+        $this->orderStatus->recordConfirmedSmartPixApproval(321);
+    }
+
+    public function testConfirmedSmartPixApprovalIgnoresUnknownOrNonSmartPixOrders(): void
+    {
+        $legacy = Mockery::mock(WC_Order::class);
+        WP_Mock::userFunction('wc_get_order', ['args' => [322], 'times' => 1, 'return' => $legacy]);
+        WP_Mock::userFunction('wc_get_order', ['args' => [323], 'times' => 1, 'return' => false]);
+
+        $tracker = $this->injectTracker();
+        $tracker->shouldNotReceive('recordSmartPixApproval');
+
+        $this->orderStatus->recordConfirmedSmartPixApproval(322);
+        $this->orderStatus->recordConfirmedSmartPixApproval(323);
+        $this->orderStatus->recordConfirmedSmartPixApproval(0);
+    }
+
+    public function testSmartPixFailureOrCancellationIsNotListedForTheMetric(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $this->orderMetadataMock->shouldReceive('getPaymentContract')->with($order)
+            ->andReturn(OrderMetadata::PAYMENT_CONTRACT_ORDERS_SMART_PIX_V1);
+        $order->shouldReceive('add_order_note')->twice();
+
+        $tracker = $this->injectTracker();
+        $tracker->shouldNotReceive('recordSmartPixApproval');
+
+        $this->orderStatus->addSmartPixStatusNotes($order, 'failed');
+        $this->orderStatus->addSmartPixStatusNotes($order, 'cancelled');
+    }
+
+    private function injectTracker()
+    {
+        $tracker = Mockery::mock(\MercadoPago\Woocommerce\Order\ApprovedPaymentsTracker::class);
+
+        $property = (new \ReflectionClass($this->orderStatus))->getProperty('approvedPayments');
+        $property->setAccessible(true);
+        $property->setValue($this->orderStatus, $tracker);
+
+        return $tracker;
     }
 
     /**

@@ -16,7 +16,7 @@ class NotificationFactory
      *
      * @param array $data data from $_GET
      *
-     * @return void
+     * @return NotificationInterface
      */
     public function createNotificationHandler(MercadoPagoGatewayInterface $gateway, array $data): NotificationInterface
     {

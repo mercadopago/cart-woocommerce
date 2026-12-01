@@ -293,7 +293,7 @@ abstract class AbstractTransaction
         $metadata->site_id                       = strtolower($this->mercadopago->sellerConfig->getSiteId());
         $metadata->sponsor_id                    = $this->countryConfigs['sponsor_id'];
         $metadata->collector                     = $this->mercadopago->sellerConfig->getCollectorId();
-        $metadata->test_mode                     = $this->mercadopago->storeConfig->isTestMode();
+        $metadata->test_mode                     = (string) $this->mercadopago->storeConfig->isTestMode();
         $metadata->details                       = '';
         $metadata->seller_website                = $this->mercadopago->hooks->options->get('siteurl');
         $metadata->billing_address               = new PaymentMetadataAddress();
@@ -333,7 +333,7 @@ abstract class AbstractTransaction
 
     public function getCheckoutSessionData()
     {
-        $mercado_pago_checkout_session = $this->getAndDeleteCheckoutSessionDataOnHelperSessionByOrderId($this->order->get_id()) ?? [];
+        $mercado_pago_checkout_session = $this->getAndDeleteCheckoutSessionDataOnHelperSessionByOrderId((string) $this->order->get_id()) ?? [];
 
         if (isset($_POST['mercadopago_checkout_session'])) {
             // Classic Checkout
@@ -403,7 +403,7 @@ abstract class AbstractTransaction
 
             $amount = Numbers::calculateByCurrency(
                 $this->countryConfigs['currency'],
-                $item->get_total() + $item->get_total_tax(),
+                (float) $item->get_total() + (float) $item->get_total_tax(),
                 $this->ratio
             );
 
@@ -414,7 +414,7 @@ abstract class AbstractTransaction
                 'id'          => $item->get_product_id(),
                 'title'       => $title,
                 'description' => $this->mercadopago->helpers->strings->sanitizeAndTruncateText($product->get_description()),
-                'picture_url' => wp_get_attachment_url($product->get_image_id()),
+                'picture_url' => wp_get_attachment_url((int) $product->get_image_id()),
                 'category_id' => $this->mercadopago->storeConfig->getStoreCategory('others'),
                 'unit_price'  => $amount,
                 'currency_id' => $this->countryConfigs['currency'],
@@ -628,6 +628,18 @@ abstract class AbstractTransaction
             }
 
             $paymentMethod = $this->resolveMetadataField('checkout_type');
+            if ($paymentMethod === 'super_token') {
+                $details['checkout_row'] = ($this->checkout['fast_payments_origin'] ?? null) === 'cho_pro'
+                    ? 'chopro' : 'chocustom';
+                $variant = $this->checkout['fast_payments_ab_variant'] ?? null;
+                $details['ab_variant'] = in_array($variant, ['cho_pro_A', 'cho_pro_B'], true)
+                    ? $variant : 'not_available';
+                $isCheckoutProExperiment = $details['checkout_row'] === 'chopro'
+                    || $details['ab_variant'] !== 'not_available';
+                if ($isCheckoutProExperiment && $details['sdk_instance_id'] === null) {
+                    $details['sdk_instance_id'] = 'not_available';
+                }
+            }
             Datadog::getInstance()->sendEvent('mp_payment_create_result', $statusClass, $message, $paymentMethod, $details);
         } catch (\Throwable $t) {
             // Intentionally ignored: observability must never block or pollute the payment flow.

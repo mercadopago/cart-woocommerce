@@ -165,6 +165,49 @@ class AbstractGatewayTest extends TestCase
         $this->assertSame($result, $this->gateway->process_payment(1));
     }
 
+    /**
+     * A gateway that hands its order over (Fast Payments in the Checkout Pro row) makes this one
+     * describe the order with its fees: here the source only has a discount, this gateway only a
+     * commission, and the order gets only the discount description.
+     */
+    public function testProcessPaymentDescribesTheOrderWithTheFeeSource()
+    {
+        $order = Mockery::mock('WC_Order');
+        $order->shouldReceive('get_id')->andReturn(1)->byDefault();
+        $order->shouldReceive('get_total')->andReturn(100);
+        WP_Mock::userFunction('wc_get_order')->once()->with(1)->andReturn($order);
+
+        $source = Mockery::mock(\MercadoPago\Woocommerce\Gateways\AbstractGateway::class);
+        $source->discount = 10;
+        $source->commission = 0;
+        $this->gateway->discount = 0;
+        $this->gateway->commission = 10;
+        $this->gateway->describeFeesWith($source);
+
+        $this->gateway->mercadopago->helpers->cart->shouldReceive('calculateSubtotalWithDiscount')
+            ->once()->with($source)->andReturn(10);
+        $this->gateway->mercadopago->helpers->cart->shouldReceive('calculateSubtotalWithCommission')
+            ->once()->with($source)->andReturn(0);
+        $this->gateway->mercadopago->storeConfig->shouldReceive('getProductionMode')->once()->andReturn('yes');
+        $this->gateway->mercadopago->orderMetadata->shouldReceive('setIsProductionModeData')->once()->andReturnSelf();
+        $this->gateway->mercadopago->orderMetadata->shouldReceive('setUsedGatewayData')->once()->andReturnSelf();
+        $this->gateway->mercadopago->storeTranslations->commonCheckout['discount_title'] = 'discount of';
+        $this->gateway->mercadopago->helpers->currency->shouldReceive('getCurrencySymbol')->once()->andReturn('$');
+        $this->gateway->mercadopago->orderMetadata->shouldReceive('setDiscountData')
+            ->once()->with($order, 'discount of 9.09% = $ 10,00')->andReturnSelf();
+        $this->gateway->mercadopago->orderMetadata->shouldNotReceive('setCommissionData');
+        $this->gateway->mercadopago->helpers->notices->shouldReceive('storeNotice')->andReturnNull();
+        WP_Mock::userFunction('sanitize_post', ['return' => fn($data) => $data]);
+        WP_Mock::userFunction('map_deep', [
+            'return' => fn($data, $callback) => is_array($data) ? array_map($callback, $data) : $callback($data),
+        ]);
+        WP_Mock::userFunction('sanitize_text_field', ['return' => fn($data) => $data]);
+        $this->gateway->mercadopago->orderMetadata->shouldReceive('endSmartPixAttempt')->once();
+        $this->gateway->shouldReceive('proccessPaymentInternal')->once()->with($order)->andReturn([]);
+
+        $this->assertSame([], $this->gateway->process_payment(1));
+    }
+
     public function testValidCredentialsReturnEmptyNotice()
     {
         $this->mercadopagoMock->sellerConfig = $this->sellerConfigMock;

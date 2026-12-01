@@ -135,7 +135,7 @@ class CoreNotification extends AbstractNotification
     /**
      * Validate if ID is in the format P-12345 or M-12345 (or any number of digits)
      *
-     * @return string
+     * @return bool
      */
     public function validateNotificationId($notification_id)
     {
@@ -269,6 +269,7 @@ class CoreNotification extends AbstractNotification
         $queuedPayments = [];
         foreach ($data['refunds_notifying'] as $refund) {
             $data['current_refund'] = [];
+            $currentRefund = [];
             $refundId = $refund['id'] ?? null;
 
             if (!$this->isValidRefund($refund, $refundId, $data, $order)) {

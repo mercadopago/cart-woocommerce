@@ -12,11 +12,13 @@ use MercadoPago\Woocommerce\Translations\AdminTranslations;
 use MercadoPago\Woocommerce\Helpers\Url;
 use MercadoPago\Woocommerce\Libraries\Logs\Logs;
 use MercadoPago\Woocommerce\Libraries\Logs\Transports\File;
+use MercadoPago\Woocommerce\Libraries\Metrics\Datadog;
 use MercadoPago\Woocommerce\Tests\Traits\WoocommerceMock;
 use PHPUnit\Framework\TestCase;
 use Mockery;
 use WP_Mock;
 use WC_Order;
+use WC_Order_Refund;
 
 class OrderTest extends TestCase
 {
@@ -31,7 +33,7 @@ class OrderTest extends TestCase
         $sync->shouldReceive('synchronize')->once()->with($native);
         $this->setPrivateProperty('smartPixOrderSync', $sync);
         $this->orderStatusMock->shouldNotReceive('getLastNotification', 'getAllPaymentsData');
-        $metric = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Singleton\Singleton::class);
+        $metric = Mockery::mock(Datadog::class);
         $metric->shouldReceive('sendEvent')->once();
         $this->setPrivateProperty('datadog', $metric);
         WP_Mock::userFunction('wc_get_orders', ['times' => 1, 'args' => [Mockery::on(function ($query): bool {
@@ -60,7 +62,7 @@ class OrderTest extends TestCase
         $sync = Mockery::mock(\MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixOrderSync::class);
         $sync->shouldReceive('synchronize')->once()->with($order)->andThrow($failure);
         $this->setPrivateProperty('smartPixOrderSync', $sync);
-        $metric = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Singleton\Singleton::class);
+        $metric = Mockery::mock(Datadog::class);
         $metric->shouldReceive('sendEvent')->once();
         $this->setPrivateProperty('datadog', $metric);
         WP_Mock::userFunction('wc_get_orders', ['times' => 1, 'return' => [$order]]);
@@ -171,6 +173,50 @@ class OrderTest extends TestCase
         $this->paymentReconciliationMock->shouldNotReceive('canCancelOrder');
 
         $this->assertFalse($this->order->reconcileUnpaidOrderCancellation(false, $order));
+    }
+
+    public function testConfirmedCardRefundsGetDistinctNotesAndIgnoreRedelivery(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_payment_method')->twice()->andReturn('woo-mercado-pago-custom');
+        WP_Mock::userFunction('wc_get_order', ['args' => [31], 'times' => 2, 'return' => $order]);
+        $message = 'Mercado Pago: refund #%1$d confirmed for %2$s.';
+        WP_Mock::userFunction('__', ['args' => [$message, 'woocommerce-mercadopago'], 'times' => 2, 'return' => $message]);
+        $marker = '_mp_confirmed_refund_note_id';
+
+        foreach ([33 => '1', 34 => '2'] as $refundId => $amount) {
+            $refund = Mockery::mock(WC_Order_Refund::class);
+            $refund->shouldReceive('get_refunded_payment')->twice()->andReturn(true);
+            $refund->shouldReceive('get_meta')->with($marker)->twice()->andReturn('', $refundId + 100);
+            $refund->shouldReceive('get_parent_id')->once()->andReturn(31);
+            $refund->shouldReceive('get_amount')->once()->andReturn($amount);
+            $refund->shouldReceive('get_currency')->once()->andReturn('BRL');
+            WP_Mock::userFunction('wc_get_order', ['args' => [$refundId], 'times' => 2, 'return' => $refund]);
+            $price = 'R$ ' . $amount . ',00';
+            WP_Mock::userFunction('wc_price', ['args' => [$amount, ['currency' => 'BRL']], 'times' => 1, 'return' => $price]);
+            WP_Mock::userFunction('wp_strip_all_tags', ['args' => [$price], 'times' => 1, 'return' => $price]);
+            $order->shouldReceive('add_order_note')->once()
+                ->with(sprintf($message, $refundId, $price))
+                ->andReturn($refundId + 100);
+            $refund->shouldReceive('update_meta_data')->with($marker, $refundId + 100)->once();
+            $refund->shouldReceive('save_meta_data')->once();
+
+            $this->order->addConfirmedCardRefundNote($refundId, ['refund_payment' => true]);
+            $this->order->addConfirmedCardRefundNote($refundId, ['refund_payment' => false]);
+            $this->order->addConfirmedCardRefundNote($refundId, ['refund_payment' => true]);
+        }
+        $this->addToAssertionCount(1);
+    }
+
+    public function testPendingRefundDoesNotRecordANote(): void
+    {
+        $refund = Mockery::mock(WC_Order_Refund::class);
+        $refund->shouldReceive('get_refunded_payment')->once()->andReturn(false);
+        $refund->shouldNotReceive('get_parent_id');
+        WP_Mock::userFunction('wc_get_order', ['args' => [33], 'times' => 1, 'return' => $refund]);
+
+        $this->order->addConfirmedCardRefundNote(33, ['refund_payment' => true]);
+        $this->addToAssertionCount(1);
     }
 
     public function testSmartPixMetaboxUsesOrdersWithoutLegacyPaymentIds(): void
@@ -588,7 +634,7 @@ class OrderTest extends TestCase
 
     public function testSendEventOnActionDelegatesToDatadog(): void
     {
-        $datadogMock = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Singleton\Singleton::class);
+        $datadogMock = Mockery::mock(Datadog::class);
         $datadogMock->shouldReceive('sendEvent')
             ->once()
             ->with('order_sync_status_action', 'success', null);
@@ -599,7 +645,7 @@ class OrderTest extends TestCase
 
     public function testSendEventOnActionPassesErrorMessage(): void
     {
-        $datadogMock = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Singleton\Singleton::class);
+        $datadogMock = Mockery::mock(Datadog::class);
         $datadogMock->shouldReceive('sendEvent')
             ->once()
             ->with('order_sync_status_action', 'error', 'some error');
@@ -610,7 +656,7 @@ class OrderTest extends TestCase
 
     public function testSendEventOnSelectDelegatesToDatadog(): void
     {
-        $datadogMock = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Singleton\Singleton::class);
+        $datadogMock = Mockery::mock(Datadog::class);
         $datadogMock->shouldReceive('sendEvent')
             ->once()
             ->with('order_toggle_cron', 'hourly');
@@ -732,7 +778,7 @@ class OrderTest extends TestCase
             ->with('hourly', 'mercadopago_sync_pending_status_order_action');
         $this->setPrivateProperty('cron', $cronMock);
 
-        $datadogMock = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Singleton\Singleton::class);
+        $datadogMock = Mockery::mock(Datadog::class);
         $datadogMock->shouldReceive('sendEvent')->once();
         $this->setPrivateProperty('datadog', $datadogMock);
 
@@ -747,7 +793,7 @@ class OrderTest extends TestCase
             ->with('mercadopago_sync_pending_status_order_action');
         $this->setPrivateProperty('cron', $cronMock);
 
-        $datadogMock = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Singleton\Singleton::class);
+        $datadogMock = Mockery::mock(Datadog::class);
         $datadogMock->shouldReceive('sendEvent')->once();
         $this->setPrivateProperty('datadog', $datadogMock);
 

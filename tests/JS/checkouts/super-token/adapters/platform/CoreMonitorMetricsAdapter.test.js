@@ -1,4 +1,6 @@
 const { CoreMonitorMetricsAdapter } = require('@super-token/adapters/platform/CoreMonitorMetricsAdapter');
+const { setCheckoutTelemetryContext } = require('@super-token/adapters/platform/checkoutTelemetryContext');
+const { SuperTokenAuthenticator } = require('@super-token/adapters/runtime/SuperTokenAuthenticator');
 
 const CORE_MONITOR_URL = 'https://api.mercadopago.com/ppcore/prod/monitor/v1/event/datadog/big';
 
@@ -23,6 +25,7 @@ function buildAdapter() {
 
 describe('CoreMonitorMetricsAdapter', () => {
   beforeEach(() => {
+    setCheckoutTelemetryContext({ checkout_row: 'chocustom', ab_variant: 'not_available' });
     window.melidata = {};
     global.fetch = jest.fn().mockResolvedValue({});
     jest.spyOn(document, 'dispatchEvent').mockImplementation(() => true);
@@ -32,6 +35,126 @@ describe('CoreMonitorMetricsAdapter', () => {
     jest.restoreAllMocks();
     delete window.melidata;
     delete window.wc_mercadopago_smart_pix_params;
+    setCheckoutTelemetryContext({ checkout_row: 'chocustom', ab_variant: 'not_available' });
+  });
+
+  it.each([
+    ['chopro', 'cho_pro_A'], ['chopro', 'cho_pro_B'], ['chopro', 'not_available'],
+    ['chocustom', 'cho_pro_A'], ['chocustom', 'cho_pro_B'], ['chocustom', 'not_available'],
+    ['another_checkout', 'cho_pro_A'], ['another_checkout', 'cho_pro_B'], ['another_checkout', 'not_available'],
+  ])('attributes an error to row %s and assignment %s without replacing its error code', (row, variant) => {
+    setCheckoutTelemetryContext({ checkout_row: row, ab_variant: variant });
+    buildAdapter().errorToAuthorizePayment(new Error('SDK failure'));
+    expect(lastFetch().body.details).toMatchObject({ checkout_row: row, ab_variant: variant, event: expect.any(String) });
+  });
+
+  it('preserves a caller-supplied row in the operation snapshot after the page and source context change', () => {
+    const adapter = buildAdapter();
+    const context = { checkout_row: 'another_checkout', ab_variant: 'cho_pro_B' };
+    const operation = adapter.captureTelemetry(context);
+    context.checkout_row = 'chopro';
+    setCheckoutTelemetryContext({ checkout_row: 'chocustom', ab_variant: 'cho_pro_A' });
+
+    operation.registerClickOnPlaceOrderButton();
+
+    expect(lastFetch().body.details).toMatchObject({ checkout_row: 'another_checkout', ab_variant: 'cho_pro_B' });
+  });
+
+  it('keeps the supplied row when a later update only changes the assignment', () => {
+    setCheckoutTelemetryContext({ checkout_row: 'another_checkout' });
+    setCheckoutTelemetryContext({ ab_variant: 'cho_pro_A' });
+
+    buildAdapter().registerClickOnPlaceOrderButton();
+
+    expect(lastFetch().body.details).toMatchObject({ checkout_row: 'another_checkout', ab_variant: 'cho_pro_A' });
+  });
+
+  it('keeps the operation context when an authenticator rejects after switching rows', async () => {
+    let fail;
+    const sdk = { authenticator: () => new Promise((resolve, reject) => { fail = reject; }) };
+    const authenticator = new SuperTokenAuthenticator(sdk, {}, buildAdapter(), 'BP1', 'MLB');
+    setCheckoutTelemetryContext({ checkout_row: 'chopro', ab_variant: 'cho_pro_B' });
+    const request = authenticator.buildAuthenticator('10.00', 'buyer@example.test');
+    setCheckoutTelemetryContext({ checkout_row: 'chocustom', ab_variant: 'cho_pro_A' });
+    fail(new Error('SDK unavailable'));
+    await request;
+    expect(lastFetch().body.details).toMatchObject({ checkout_row: 'chopro', ab_variant: 'cho_pro_B' });
+    buildAdapter().registerClickOnPlaceOrderButton();
+    expect(lastFetch().body.details).toMatchObject({ checkout_row: 'chocustom', ab_variant: 'cho_pro_A' });
+  });
+
+  it('does not read a persisted cookie as current experiment assignment', () => {
+    document.cookie = 'mp_st_variant=cho_pro_B; path=/';
+    buildAdapter().registerClickOnPlaceOrderButton();
+    expect(lastFetch().body.details).toMatchObject({ checkout_row: 'chocustom', ab_variant: 'not_available' });
+    document.cookie = 'mp_st_variant=; max-age=0; path=/';
+  });
+
+  describe('Checkout Pro experiment SDK correlation', () => {
+    const contexts = [
+      ['chopro', 'cho_pro_A', 'not_available'],
+      ['chopro', 'cho_pro_B', 'not_available'],
+      ['chopro', 'not_available', 'not_available'],
+      ['chocustom', 'cho_pro_A', 'not_available'],
+      ['chocustom', 'cho_pro_B', 'not_available'],
+      ['chocustom', 'not_available', 'Unknown'],
+      ['another_checkout', 'not_available', 'Unknown'],
+    ];
+    const unavailableSdks = [
+      ['absent SDK', () => undefined],
+      ['missing getter', () => ({})],
+      ['empty identifier', () => ({ getSDKInstanceId: () => '' })],
+      ['throwing getter', () => ({ getSDKInstanceId: () => { throw new Error('SDK unavailable'); } })],
+    ];
+
+    describe.each(unavailableSdks)('%s', (label, resolveSdk) => {
+      it.each(contexts)('keeps the SDK absence contract for %s/%s', (row, variant, expected) => {
+        setCheckoutTelemetryContext({ checkout_row: row, ab_variant: variant });
+        const resolver = jest.fn(resolveSdk);
+        const adapter = new CoreMonitorMetricsAdapter(resolver, '2.0.0', TEST_PARAMS);
+        expect(resolver).not.toHaveBeenCalled();
+
+        adapter.registerClickOnPlaceOrderButton();
+
+        expect(resolver).toHaveBeenCalledTimes(1);
+        expect(global.fetch).toHaveBeenCalledTimes(1);
+        expect(lastFetch().body.details).toMatchObject({
+          checkout_row: row, ab_variant: variant, sdk_instance_id: expected,
+        });
+        expect(adapter.getSdkInstanceId()).toBe('Unknown');
+      });
+    });
+
+    it.each(contexts)('preserves an available identifier for %s/%s', (row, variant) => {
+      setCheckoutTelemetryContext({ checkout_row: row, ab_variant: variant });
+      buildAdapter().registerClickOnPlaceOrderButton();
+      expect(lastFetch().body.details.sdk_instance_id).toBe('SDK_1');
+    });
+
+    it('uses the captured experiment context for a late metric with no SDK', () => {
+      setCheckoutTelemetryContext({ checkout_row: 'chopro', ab_variant: 'cho_pro_B' });
+      const operation = new CoreMonitorMetricsAdapter(undefined, '2.0.0', TEST_PARAMS).captureTelemetry();
+      setCheckoutTelemetryContext({ checkout_row: 'chocustom', ab_variant: 'not_available' });
+
+      operation.registerClickOnPlaceOrderButton();
+
+      expect(lastFetch().body.details).toMatchObject({
+        checkout_row: 'chopro', ab_variant: 'cho_pro_B', sdk_instance_id: 'not_available',
+      });
+    });
+
+    it('keeps the shared Smart Pix diagnostic outside experiment normalization', () => {
+      setCheckoutTelemetryContext({ checkout_row: 'chopro', ab_variant: 'cho_pro_B' });
+      window.wc_mercadopago_smart_pix_params = { site_id: 'MLB', standalone_bridge: 'disabled' };
+      new CoreMonitorMetricsAdapter(undefined, '2.0.0', TEST_PARAMS)
+        .smartPixEligibilityFailure({ code: 'SDK_GET_ACCOUNT_FAILED' }, []);
+
+      const { url, body } = lastFetch();
+      expect(url).toBe(`${CORE_MONITOR_URL}/smart_pix_checkout_error`);
+      expect(body.details).not.toHaveProperty('sdk_instance_id');
+      expect(body.details).not.toHaveProperty('checkout_row');
+      expect(body.details.ab_variant).toBe('not_available');
+    });
   });
 
   it('reports the shared SDK eligibility error for Smart Pix with selected fields and secrets redacted', () => {
