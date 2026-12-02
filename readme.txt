@@ -136,16 +136,14 @@ Check out our <a href="https://www.mercadopago.com.br/developers/pt/plugins_sdks
 
 = v8.11.0 (02/12/2026) =
 * Added
-- Buyers can now pay with their saved cards or Mercado Pago account money directly in the Mercado Pago (Checkout Pro) option, on the classic, order payment and block checkouts. Mercado Pago enables this gradually through a test; without it, the option stays as today.
+- Mercado Pago will gradually roll out the option for eligible buyers to pay directly in Checkout Pro with saved cards or their Mercado Pago balance.
 
 * Fixed
-- Buyers paying an existing order now see the exact reason when their card is declined, instead of a generic message.
+- Buyers paying an existing order now see a more specific decline message when their card is declined, instead of a generic message.
 - In Mexico, the Paycash option now shows the store name correctly when only one store is available.
 - When Mercado Pago reports several refunds at once, a refund that cannot be matched no longer duplicates the previous one.
 - The plugin no longer causes an error in stores where another plugin replaces the WooCommerce log system.
-- The Fast Payments card area no longer reappears while another payment method is selected.
-- Changing the e-mail at checkout while another payment method is selected no longer opens the Fast Payments card area or moves the cursor.
-- Saved cards appear again when the buyer switches back to card after changing the e-mail.
+- Fixed an issue where changing the checkout email could show saved cards under another payment method or keep them hidden when the buyer switched back to card.
 - The order note is now correct when Mercado Pago reports a pending or rejected payment for an order that is already paid.
 - On the classic checkout, captcha plugins (reCAPTCHA, hCaptcha, Cloudflare Turnstile) no longer reject the order when the buyer pays with another method after trying a card.
 - In Fast Payments, switching between saved cards now sends the installments shown for the selected card, instead of the ones chosen for another card.
