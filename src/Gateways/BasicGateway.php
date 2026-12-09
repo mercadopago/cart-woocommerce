@@ -3,6 +3,9 @@
 namespace MercadoPago\Woocommerce\Gateways;
 
 use Exception;
+use MercadoPago\Woocommerce\Order\CheckoutProGiftCardAmounts;
+use MercadoPago\Woocommerce\Helpers\CheckoutProRecovery;
+use MercadoPago\Woocommerce\Exceptions\InvalidCheckoutDataException;
 use MercadoPago\Woocommerce\Helpers\Country;
 use MercadoPago\Woocommerce\Helpers\CreditsPresentation;
 use MercadoPago\Woocommerce\Helpers\Form;
@@ -436,7 +439,7 @@ class BasicGateway extends AbstractGateway
                 ];
             }
 
-            $this->transaction = new BasicTransaction($this, $order);
+            $this->transaction = new BasicTransaction($this, $order, CheckoutProGiftCardAmounts::read($order));
             $preference = $this->transaction->createPreference();
             $this->persistPreferenceId($order, $preference);
             $this->mercadopago->logs->file->info('Customer being redirected to Mercado Pago.', self::LOG_SOURCE);
@@ -447,7 +450,7 @@ class BasicGateway extends AbstractGateway
         } catch (Exception $e) {
             return $this->processReturnFail(
                 $e,
-                'buyer_default',
+                CheckoutProRecovery::errorMessageKey($e),
                 self::LOG_SOURCE,
                 (array) $order,
                 true
@@ -619,9 +622,18 @@ class BasicGateway extends AbstractGateway
      */
     public function renderOrderForm($order_id): void
     {
-        $order             = wc_get_order($order_id);
-        $this->transaction = new BasicTransaction($this, $order);
-        $preference        = $this->transaction->createPreference();
+        $order = wc_get_order($order_id);
+        try {
+            $this->transaction = new BasicTransaction($this, $order, CheckoutProGiftCardAmounts::read($order));
+            $preference = $this->transaction->createPreference();
+        } catch (InvalidCheckoutDataException $e) {
+            $messageKey = CheckoutProRecovery::errorMessageKey($e);
+            $failure = $this->processReturnFail($e, $messageKey, self::LOG_SOURCE);
+            $message = CheckoutProRecovery::notice($failure['message'], $messageKey, $order, $this->storeTranslations);
+            wc_print_notice($message, 'error');
+            return;
+        }
+
         $this->persistPreferenceId($order, $preference);
 
         $this->mercadopago->hooks->template->getWoocommerceTemplate(

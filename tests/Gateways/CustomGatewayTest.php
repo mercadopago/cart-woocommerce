@@ -38,6 +38,14 @@ class CustomGatewayTest extends TestCase
      */
     private $gateway;
 
+    private function orderWithoutGiftCard($order): void
+    {
+        $order->allows('get_items')->with('pw_gift_card')->andReturn([]);
+        $dataStore = Mockery::mock('WC_Data_Store');
+        $dataStore->allows('read_items')->with($order, 'pw_gift_card')->andReturn([]);
+        $order->allows('get_data_store')->andReturn($dataStore);
+    }
+
     public function testGetCheckoutName(): void
     {
         $this->assertSame($this->gateway->getCheckoutName(), 'checkout-custom');
@@ -841,6 +849,7 @@ class CustomGatewayTest extends TestCase
 
         // Mock wc_get_order
         $order = Mockery::mock('WC_Order');
+        $this->orderWithoutGiftCard($order);
         $order->shouldReceive('get_cancel_order_url')
             ->andReturn($cancelUrl);
 
@@ -930,6 +939,69 @@ class CustomGatewayTest extends TestCase
         $this->assertNull($result);
     }
 
+    public function testWalletButtonReceiptStopsBeforeCreatingAPreferenceForAReturnedGiftCard(): void
+    {
+        $orderId = 457;
+        $cartUrl = 'https://shop.example.test/cart/';
+        $message = 'Apply your gift card again at checkout.';
+        $order = Mockery::mock('WC_Order');
+        $line = Mockery::mock('WC_Order_Item_PW_Gift_Card');
+        $line->expects()->get_type()->andReturn('pw_gift_card');
+        $line->expects()->get_amount()->andReturn('30');
+        $line->expects()->get_id()->andReturn(123);
+        $order->expects()->get_items('pw_gift_card')->andReturn([$line]);
+
+        WP_Mock::userFunction('wc_get_order')->once()->with($orderId)->andReturn($order);
+        WP_Mock::onFilter('pwgc_to_order_currency')->with('30', $order)->reply('30');
+        WP_Mock::userFunction('wc_get_order_item_meta')->once()->with(123, '_pw_gift_card_debited', true)->andReturn('');
+        WP_Mock::userFunction('wc_get_cart_url')->once()->andReturn($cartUrl);
+        WP_Mock::userFunction('esc_url')->once()->with($cartUrl)->andReturn($cartUrl);
+        WP_Mock::userFunction('esc_html')->once()->with('View cart')->andReturn('View cart');
+        WP_Mock::userFunction('wc_print_notice')->once()->with(
+            $message . ' <a href="' . $cartUrl . '">View cart</a>',
+            'error'
+        );
+
+        $mp = $this->gateway->mercadopago;
+        $mp->helpers->url->expects()->validateQueryVar('wallet_button')->andReturn(true);
+        $mp->helpers->errorMessages->expects()->findErrorMessage('buyer_gift_card_redemption_unavailable')->andReturn($message);
+        $mp->storeTranslations->basicCheckout = ['recovery_cart' => 'View cart'];
+        $mp->orderMetadata->shouldNotReceive('addPreferenceId');
+        $mp->hooks->template->shouldNotReceive('getWoocommerceTemplate');
+
+        $this->gateway->renderOrderForm($orderId);
+    }
+
+    public function testWalletButtonReceiptShowsOnlyTheNoticeForAnInvalidRedemption(): void
+    {
+        $orderId = 457;
+        $message = 'We could not prepare your payment.';
+        $order = Mockery::mock('WC_Order');
+        $line = Mockery::mock('WC_Order_Item_PW_Gift_Card');
+        $line->expects()->get_type()->andReturn('pw_gift_card');
+        $line->expects()->get_amount()->andReturn('-30');
+        $order->expects()->get_items('pw_gift_card')->andReturn([$line]);
+        WP_Mock::onFilter('pwgc_to_order_currency')->with('-30', $order)->reply('-30');
+        WP_Mock::userFunction('wc_get_order')->once()->with($orderId)->andReturn($order);
+        $order->shouldNotReceive('get_checkout_payment_url');
+        WP_Mock::userFunction('wc_get_cart_url')->never();
+        $printedNotice = null;
+        WP_Mock::userFunction('wc_print_notice')->andReturnUsing(static function (string $notice, string $type) use (&$printedNotice) {
+            $printedNotice = [$notice, $type];
+        });
+
+        $mp = $this->gateway->mercadopago;
+        $mp->helpers->url->expects()->validateQueryVar('wallet_button')->andReturn(true);
+        $mp->helpers->errorMessages->expects()->findErrorMessage('buyer_checkout_pro_preference_unavailable')->andReturn($message);
+        $mp->storeTranslations->basicCheckout = [];
+        $mp->orderMetadata->shouldNotReceive('addPreferenceId');
+        $mp->hooks->template->shouldNotReceive('getWoocommerceTemplate');
+
+        $this->gateway->renderOrderForm($orderId);
+
+        $this->assertSame([$message, 'error'], $printedNotice);
+    }
+
     public function testRenderOrderFormDoesNotPersistPreferenceWhenCreationFails(): void
     {
         $orderId = 457;
@@ -940,6 +1012,7 @@ class CustomGatewayTest extends TestCase
             ->andReturn(true);
 
         $order = Mockery::mock('WC_Order');
+        $this->orderWithoutGiftCard($order);
         WP_Mock::userFunction('wc_get_order', [
             'times' => 1,
             'args' => [$orderId],
@@ -980,6 +1053,7 @@ class CustomGatewayTest extends TestCase
 
         // Mock order
         $order = Mockery::mock('WC_Order');
+        $this->orderWithoutGiftCard($order);
         $order->shouldReceive('get_cancel_order_url')
             ->andReturn('https://example.com/cancel');
 
@@ -990,7 +1064,7 @@ class CustomGatewayTest extends TestCase
         // Mock WalletButtonTransaction with specific constructor expectations
         $transactionMock = Mockery::mock('overload:' . WalletButtonTransaction::class);
         $transactionMock->shouldReceive('__construct')
-            ->with($this->gateway, $order)
+            ->with($this->gateway, $order, null)
             ->once();
         $transactionMock->expects()
             ->createPreference()

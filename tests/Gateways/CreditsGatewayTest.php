@@ -32,6 +32,14 @@ class CreditsGatewayTest extends TestCase
      */
     private $gateway;
 
+    private function orderWithoutGiftCard($order): void
+    {
+        $order->allows('get_items')->with('pw_gift_card')->andReturn([]);
+        $dataStore = Mockery::mock('WC_Data_Store');
+        $dataStore->allows('read_items')->with($order, 'pw_gift_card')->andReturn([]);
+        $order->allows('get_data_store')->andReturn($dataStore);
+    }
+
     /**
      * @testWith ["MLA", "https://http2.mlstatic.com/storage/cpp/static-files/a91b365a-73dc-461a-9f3f-f8b3329ae5d2.gif"]
      *           ["MLB", "https://http2.mlstatic.com/storage/cpp/static-files/8bcbd873-6ec3-45eb-bccf-47bdcd9af255.gif"]
@@ -226,6 +234,7 @@ class CreditsGatewayTest extends TestCase
     public function testProcessPaymentSuccess(bool $isBlocks, bool $isTestMode)
     {
         $this->abstractGatewayProcessPaymentMock($isBlocks, $isTestMode);
+        $this->orderWithoutGiftCard($this->order);
 
         // Mock get_id() specifically for this test
         $this->order->shouldReceive('get_id')
@@ -283,6 +292,26 @@ class CreditsGatewayTest extends TestCase
         );
     }
 
+    public function testReopenedOrderWithoutConfirmedGiftCardDebitCannotCreatePreference(): void
+    {
+        $order = Mockery::mock('WC_Order');
+        $giftCard = Mockery::mock();
+        $giftCard->allows('get_type')->andReturn('pw_gift_card');
+        $giftCard->allows('get_amount')->andReturn('30');
+        $giftCard->allows('get_id')->andReturn(101);
+        $order->allows('get_items')->with('pw_gift_card')->andReturn([$giftCard]);
+        WP_Mock::onFilter('pwgc_to_order_currency')->with('30', $order)->reply('30');
+        WP_Mock::userFunction('wc_get_order_item_meta')->with(101, '_pw_gift_card_debited', true)->andReturn('');
+
+        $this->gateway->mercadopago->orderMetadata->expects()->markPaymentAsBlocks($order, 'no');
+        $this->gateway->mercadopago->orderMetadata->shouldNotReceive('addPreferenceId');
+        Mockery::mock('overload:' . CreditsTransaction::class)->shouldNotReceive('createPreference');
+
+        $result = $this->gateway->proccessPaymentInternal($order);
+        $this->assertSame('fail', $result['result']);
+        $this->assertSame('buyer_gift_card_redemption_unavailable', $result['message']);
+    }
+
     public function testProcessPaymentFail()
     {
         WP_Mock::userFunction('wc_get_order');
@@ -318,6 +347,7 @@ class CreditsGatewayTest extends TestCase
             ->with(1)
             ->andReturn($order = Mockery::mock('WC_Order'));
 
+        $this->orderWithoutGiftCard($order);
         $order->shouldReceive('get_id')->andReturn(1);
         $order->shouldReceive('get_total')->andReturn(100.0);
 

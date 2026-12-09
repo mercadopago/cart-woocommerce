@@ -65,6 +65,22 @@ class WalletButtonTransactionTest extends TestCase
         ];
     }
 
+    public function testConfirmedGiftCardAdjustsTheChargeItems(): void
+    {
+        $fixture = $this->prepareTransactionPayloadFixture(CustomGateway::class);
+        $transaction = new WalletButtonTransaction($fixture['gateway'], $fixture['order'], [
+            'gift_card' => 30.0,
+            'payable' => 70.0,
+        ]);
+        $payload = $transaction->transaction;
+
+        $this->assertSame(105.0, array_sum(array_map(
+            static fn (array $item): float => $item['quantity'] * $item['unit_price'],
+            $payload['items']
+        )));
+        $this->assertSame('wallet_purchase', $payload['purpose']);
+    }
+
     public function testExtendInternalMetadata(): void
     {
         $this->transaction->extendInternalMetadata(

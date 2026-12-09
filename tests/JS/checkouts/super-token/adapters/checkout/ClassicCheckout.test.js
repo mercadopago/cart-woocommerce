@@ -32,7 +32,7 @@ describe('ClassicCheckout', () => {
 
     await new ClassicCheckout(deps).finalize();
 
-    expect(deps.finalize.execute).toHaveBeenCalledWith(expect.objectContaining({ isOrderPayPage: true }));
+    expect(deps.finalize.execute).toHaveBeenCalledWith(expect.objectContaining({ isOrderPayPage: true, submittedFrom: 'classic' }));
     expect(deps.submitOrderPayForm).toHaveBeenCalledTimes(1);
     expect(deps.submitCheckoutForm).not.toHaveBeenCalled();
   });

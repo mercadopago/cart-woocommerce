@@ -55,7 +55,6 @@ class OrderMetadata
     private const SYNC_CRON_ERROR = 'mp_sync_order_error_count';
 
     private const CHECKOUT_TYPE = 'checkout_type';
-
     private const CHECKOUT = 'checkout';
 
     private const PAYMENT_CONTRACT = '_mp_payment_contract';

@@ -15,6 +15,7 @@ use MercadoPago\Woocommerce\Blocks\PseBlock;
 use MercadoPago\Woocommerce\Blocks\YapeBlock;
 use MercadoPago\Woocommerce\Configs\Metadata;
 use MercadoPago\Woocommerce\Helpers\AutomaticPaymentsClient;
+use MercadoPago\Woocommerce\Helpers\CheckoutProRecovery;
 use MercadoPago\Woocommerce\Helpers\SubscriptionsCredentialsValidator;
 use MercadoPago\Woocommerce\Helpers\SubscriptionsHelper;
 use MercadoPago\Woocommerce\Hooks\Subscriptions as SubscriptionsHook;
@@ -45,7 +46,7 @@ if (!defined('ABSPATH')) {
 
 class WoocommerceMercadoPago
 {
-    private const PLUGIN_VERSION = '8.11.0';
+    private const PLUGIN_VERSION = '8.11.1';
 
     private const PLUGIN_MIN_PHP = '7.4';
 
@@ -293,6 +294,8 @@ class WoocommerceMercadoPago
 
         $this->registerBlocks();
         $this->registerGateways();
+        add_filter('woocommerce_create_order', [CheckoutProRecovery::class, 'beforeClassicOrderCreation'], 100, 2);
+        add_action('woocommerce_resume_order', [CheckoutProRecovery::class, 'guardClassicOrderResume']);
         $this->registerHealthMonitor();
         \MercadoPago\Woocommerce\SmartPix\Adapters\WooCommerce\SmartPixRepaymentGuard::register($this->orderMetadata);
         add_action('template_redirect', function (): void {

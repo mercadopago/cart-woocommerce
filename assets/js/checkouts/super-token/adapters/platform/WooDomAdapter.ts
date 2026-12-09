@@ -1,4 +1,5 @@
 import type { DomPort } from '@super-token/ports';
+import { isClassicCheckoutByRegistry } from '@super-token/adapters/legacy/globalBridge';
 
 /**
  * Platform adapter: the WooCommerce checkout DOM (RN-3). Implements `DomPort`
@@ -38,9 +39,7 @@ export class WooDomAdapter implements DomPort {
    * are unreliable in hybrid environments.
    */
   isClassicCheckout(): boolean {
-    if (typeof window.wc === 'undefined') return true;
-    const registeredMethods = window.wc.wcBlocksRegistry?.getPaymentMethods?.() ?? {};
-    return Object.keys(registeredMethods).length === 0;
+    return isClassicCheckoutByRegistry();
   }
 
   isBlocksCheckout(): boolean {

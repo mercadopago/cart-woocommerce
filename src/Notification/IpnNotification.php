@@ -3,6 +3,7 @@
 namespace MercadoPago\Woocommerce\Notification;
 
 use Exception;
+use MercadoPago\Woocommerce\Api\Http\HttpResponse;
 use MercadoPago\Woocommerce\Configs\Seller;
 use MercadoPago\Woocommerce\Configs\Store;
 use MercadoPago\Woocommerce\Helpers\Requester;
@@ -142,7 +143,7 @@ class IpnNotification extends AbstractNotification
             $totalRefund = 0.00;
 
             foreach ($data['payments'] as $payment) {
-                $paymentInfo = $this->fetchPaymentInfo($payment['id']);
+                $paymentInfo = $this->fetchNotificationPayment($payment['id'], $order);
 
                 if ($payment['status'] === 'approved') {
                     $totalPaid += $this->getCouponAmount($paymentInfo);
@@ -179,7 +180,7 @@ class IpnNotification extends AbstractNotification
             $paymentIds = [];
 
             foreach ($data['payments'] as $payment) {
-                $coupon = $this->getCouponAmount($this->fetchPaymentInfo($payment['id']));
+                $coupon = $this->getCouponAmount($this->fetchNotificationPayment($payment['id'], $order));
                 $paymentIds[] = $payment['id'];
 
                 $this->updateMeta(
@@ -235,17 +236,21 @@ class IpnNotification extends AbstractNotification
     }
 
     /**
-     * Fetches the payment exactly as before (every call reaches the API) and keeps the last valid type it saw:
-     * an error response (for example 200 then 503) never replaces a type a previous fetch already returned.
-     *
-     * @param mixed $id
+     * Observe payment evidence during the notification and keep the last valid type
+     * returned by the existing status and coupon reads.
      *
      * @return mixed
      * @throws Exception
      */
-    private function fetchPaymentInfo($id)
+    private function fetchNotificationPayment(string $id, WC_Order $order)
     {
-        $paymentInfo = $this->getPaymentInfo($id);
+        $response = $this->requestPaymentInfo($id);
+        $paymentInfo = $response->getData();
+
+        if ($response->getStatus() === 200 && is_array($paymentInfo)
+            && ($paymentInfo['status'] ?? null) === 'approved' && (string) ($paymentInfo['id'] ?? '') === $id) {
+            $this->orderStatus->observeCancellationPayment($order, $paymentInfo);
+        }
 
         $type = is_array($paymentInfo) ? ($paymentInfo['payment_type_id'] ?? null) : null;
         if (is_string($type) && $type !== '') {
@@ -278,9 +283,12 @@ class IpnNotification extends AbstractNotification
      */
     public function getPaymentInfo(string $id)
     {
-        $headers  = ['Authorization: Bearer ' . $this->seller->getCredentialsAccessToken()];
-        $response = $this->requester->get("/v1/payments/$id", $headers);
+        return $this->requestPaymentInfo($id)->getData();
+    }
 
-        return $response->getData();
+    private function requestPaymentInfo(string $id): HttpResponse
+    {
+        $headers = ['Authorization: Bearer ' . $this->seller->getCredentialsAccessToken()];
+        return $this->requester->get("/v1/payments/$id", $headers);
     }
 }

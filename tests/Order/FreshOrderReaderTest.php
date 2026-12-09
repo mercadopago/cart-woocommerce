@@ -67,6 +67,20 @@ class FreshOrderReaderTest extends TestCase
         $this->assertSame(1, $store->reads);
     }
 
+    public function testReadCopyRefreshesASeparateOrderObject(): void
+    {
+        $store = new FakeLegacyOrderStore();
+        $order = $this->orderWith($store);
+        $order->shouldReceive('apply_changes')->once();
+        $order->shouldReceive('set_object_read')->once()->with(false);
+        $order->shouldReceive('read_meta_data')->once()->with(true);
+
+        $persisted = (new FreshOrderReader())->readCopy($order);
+
+        $this->assertNotSame($order, $persisted);
+        $this->assertSame($persisted, $store->lastRead);
+    }
+
     public function testRefreshIgnoresOrdersWithoutId(): void
     {
         $order = Mockery::mock('WC_Order');
@@ -81,9 +95,12 @@ class FakeLegacyOrderStore
 {
     public int $reads = 0;
 
+    public $lastRead;
+
     public function read($order): void
     {
         $this->reads++;
+        $this->lastRead = $order;
     }
 }
 

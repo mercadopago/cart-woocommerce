@@ -69,10 +69,13 @@ final class SmartPixMutationProcessor
         return $this->execute($order, 'refund', $identity, $amount, false);
     }
 
-    /** @return array{success: bool, reason: string} */
-    public function cancel(WC_Order $order, bool $expiration = false): array
+    /**
+     * @param null|callable(string): void $observeTerminalState
+     * @return array{success: bool, reason: string}
+     */
+    public function cancel(WC_Order $order, bool $expiration = false, ?callable $observeTerminalState = null): array
     {
-        return $this->execute($order, 'cancel', 'cancel', '0.00', $expiration);
+        return $this->execute($order, 'cancel', 'cancel', '0.00', $expiration, $observeTerminalState);
     }
 
     public function rejectRefundContext(?WC_Order $order = null): void
@@ -84,9 +87,18 @@ final class SmartPixMutationProcessor
         $this->failure('refund', 'refund_context_invalid');
     }
 
-    /** @return array{success: bool, reason: string} */
-    private function execute(WC_Order $order, string $operation, string $identity, string $amount, bool $expiration): array
-    {
+    /**
+     * @param null|callable(string): void $observeTerminalState
+     * @return array{success: bool, reason: string}
+     */
+    private function execute(
+        WC_Order $order,
+        string $operation,
+        string $identity,
+        string $amount,
+        bool $expiration,
+        ?callable $observeTerminalState = null
+    ): array {
         $started = microtime(true);
         $timer = $this->telemetry->startTimer();
         $this->telemetry->resetContext();
@@ -130,6 +142,7 @@ final class SmartPixMutationProcessor
                 if ($snapshot['refunded'] !== '0.00' || $fresh === null || $this->context($fresh, $operation, $amount) !== $context) {
                     throw new RuntimeException('order_context_conflict');
                 }
+                $this->reportTerminalCancellationState($observeTerminalState, $snapshot['payment_state']);
                 $nativeEffectStarted = true;
                 $this->applyTerminal($order, $context['attempt_key'], $response);
                 $this->operations->finish($order, $reservation, 'succeeded');
@@ -203,6 +216,7 @@ final class SmartPixMutationProcessor
             }
             $observer->recordObservation($order, $context['order_reference'], $response);
             if ($operation === 'cancel') {
+                $this->reportTerminalCancellationState($observeTerminalState, $final['payment_state']);
                 $nativeEffectStarted = true;
                 $this->applyTerminal($order, $context['attempt_key'], $response);
             }
@@ -227,6 +241,19 @@ final class SmartPixMutationProcessor
         } finally {
             $this->emit('smart_pix_server_processing_time', round(microtime(true) - $started, 3), $operation);
             $this->telemetry->processingTime($operation, $this->telemetry->elapsed($timer), $this->outcome, 'server', 'internal');
+        }
+    }
+
+    /** @param null|callable(string): void $observer */
+    private function reportTerminalCancellationState(?callable $observer, string $paymentState): void
+    {
+        if ($observer === null) {
+            return;
+        }
+        try {
+            $observer($paymentState);
+        } catch (Throwable $exception) {
+            // Telemetry cannot change a financial outcome.
         }
     }
 

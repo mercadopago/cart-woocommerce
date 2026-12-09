@@ -1034,6 +1034,25 @@ describe('SuperTokenPaymentMethods', () => {
   });
 
   describe('updateSecurityCode', () => {
+    it.each([
+      ['<form class="checkout"><div id="order_review"></div></form>', 'classic'],
+      ['<form id="order_review"></form>', 'order_pay'],
+    ])('identifies the checkout layout for %s', async (checkout, layout) => {
+      document.body.innerHTML = checkout;
+      const sdk = buildSdk();
+      sdk.getCardId.mockResolvedValue({ card_id: 'CARD_1' });
+      sdk.fields.createCardToken.mockResolvedValue({ id: 'CT_1' });
+      const { controller, metrics } = build({ sdk });
+      controller.storeActivePaymentMethod(creditCard());
+
+      await controller.updateSecurityCode();
+
+      expect(metrics.sendMetric).toHaveBeenCalledWith(
+        'super_token_cvv_update_attempt', 'success',
+        `${layout}__update_pseudotoken__none__present__unobserved__missing__unknown`,
+      );
+    });
+
     it('Given an active CVV-required method, When updated, Then it runs the SDK pipeline and reports each step', async () => {
       const sdk = buildSdk({
         getCardId: jest.fn().mockResolvedValue({ card_id: 'CARD_1' }),
@@ -1051,6 +1070,10 @@ describe('SuperTokenPaymentMethods', () => {
       expect(sdk.getCardId).toHaveBeenCalledWith('ST_1', 'tok_visa');
       expect(sdk.updatePseudotoken).toHaveBeenCalledWith('ST_1', 'tok_visa', 'CT_1');
       expect(metrics.updateSecurityCodeSuccess).toHaveBeenCalledTimes(1);
+      expect(metrics.sendMetric).toHaveBeenCalledWith(
+        'super_token_cvv_update_attempt', 'success',
+        'classic__update_pseudotoken__none__present__unobserved__missing__unknown',
+      );
     });
 
     it('Given the SDK pipeline fails, When updated, Then it reports the error and throws the mapped code', async () => {
@@ -1061,15 +1084,58 @@ describe('SuperTokenPaymentMethods', () => {
 
       await expect(controller.updateSecurityCode()).rejects.toThrow('UPDATE_SECURITY_CODE_ERROR');
       expect(metrics.errorToUpdateSecurityCode).toHaveBeenCalled();
+      expect(metrics.sendMetric).toHaveBeenCalledWith(
+        'super_token_cvv_update_attempt', 'failure',
+        'classic__get_card_id__other_error__not_checked__unobserved__missing__unknown',
+      );
+    });
+
+    it('reports a missing card ID and a 221 without replacing the SDK call or exposing its message', async () => {
+      const sdkError = [{ code: '221', message: 'Unexpected SDK content' }];
+      const sdk = buildSdk({ getCardId: jest.fn().mockResolvedValue({}) });
+      sdk.fields.createCardToken.mockRejectedValue(sdkError);
+      const { controller, metrics } = build({ sdk });
+      controller.storeActivePaymentMethod(creditCard());
+
+      await expect(controller.updateSecurityCode()).rejects.toThrow('UPDATE_SECURITY_CODE_ERROR');
+
+      expect(sdk.fields.createCardToken).toHaveBeenCalledWith({ cardId: undefined });
+      expect(metrics.sendMetric.mock.calls).toEqual([[
+        'super_token_cvv_update_attempt', 'failure',
+        'classic__create_card_token__cardholder_name_required_221__missing__unobserved__missing__unknown',
+      ]]);
+      expect(metrics.errorToUpdateSecurityCode).toHaveBeenCalledWith(sdkError, expect.any(Object));
+    });
+
+    it('reports a failure after token creation and preserves the payment error if telemetry throws', async () => {
+      const sdk = buildSdk({
+        getCardId: jest.fn().mockResolvedValue({ card_id: 'CARD_1' }),
+        updatePseudotoken: jest.fn().mockRejectedValue(new Error('SDK error')),
+      });
+      sdk.fields.createCardToken.mockResolvedValue({ id: 'CT_1' });
+      const metrics = buildMetrics({ sendMetric: jest.fn(() => { throw new Error('transport failed'); }) });
+      const { controller } = build({ sdk, metrics });
+      controller.storeActivePaymentMethod(creditCard());
+
+      await expect(controller.updateSecurityCode()).rejects.toThrow('UPDATE_SECURITY_CODE_ERROR');
+
+      expect(metrics.sendMetric).toHaveBeenCalledTimes(1);
+      expect(metrics.sendMetric).toHaveBeenCalledWith(
+        'super_token_cvv_update_attempt', 'failure',
+        'classic__update_pseudotoken__other_error__present__unobserved__missing__unknown',
+      );
+      expect(metrics.updateSecurityCodeCardTokenCreated).toHaveBeenCalledTimes(1);
+      expect(metrics.updateSecurityCodePseudotokenUpdated).not.toHaveBeenCalled();
     });
 
     it('Given no active method, When updated, Then it does nothing', async () => {
       const sdk = buildSdk({ getCardId: jest.fn() });
-      const { controller } = build({ sdk });
+      const { controller, metrics } = build({ sdk });
 
       await controller.updateSecurityCode();
 
       expect(sdk.getCardId).not.toHaveBeenCalled();
+      expect(metrics.sendMetric).not.toHaveBeenCalled();
     });
   });
 
@@ -1088,6 +1154,298 @@ describe('SuperTokenPaymentMethods', () => {
         </div>
       `;
     };
+
+    it.each([
+      ['same secure iframe and new conventional form', false, 'same__appeared'],
+      ['replaced secure iframe and new conventional form', true, 'changed__appeared'],
+    ])('reports the same attempt after CVV validation with %s', async (_scenario, replaceCvv, expected) => {
+      const field = buildSdkField();
+      const sdk = buildSdk({
+        getCardId: jest.fn().mockResolvedValue({ card_id: 'CARD_1' }),
+        fields: {
+          create: jest.fn(() => field),
+          createCardToken: jest.fn().mockRejectedValue(
+            ['cardNumber', 'expirationMonth', 'securityCode'].map(field => ({
+              field, details: { reason: 'empty_value' },
+            })),
+          ),
+        },
+      });
+      const { controller, metrics } = build({ sdk });
+      const card = creditCard();
+      renderCvvContainer(card.token);
+      const cvvHost = document.getElementById(`mp-super-token-security-code-input-${card.token}`);
+      cvvHost.appendChild(document.createElement('iframe'));
+      controller.storeActivePaymentMethod(card);
+      controller.mountSecurityCodeField(card);
+      jest.advanceTimersByTime(200);
+      field.handlers.ready();
+      field.handlers.validityChange({ errorMessages: [] });
+
+      if (replaceCvv) cvvHost.replaceChildren(document.createElement('iframe'));
+      document.body.insertAdjacentHTML('beforeend', '<div id="form-checkout__cardNumber-container"><iframe></iframe></div>');
+      field.handlers.validityChange({ errorMessages: [] });
+      await expect(controller.updateSecurityCode()).rejects.toThrow('UPDATE_SECURITY_CODE_ERROR');
+
+      const attemptEvents = metrics.sendMetric.mock.calls.filter(([name]) => name === 'super_token_cvv_update_attempt');
+      expect(attemptEvents).toEqual([[
+        'super_token_cvv_update_attempt', 'failure',
+        `classic__create_card_token__number_expiration_cvv_empty__present__valid__${expected}`,
+      ]]);
+    });
+
+    it('uses the revalidated CVV as the baseline when the new-card form appeared while CVV was invalid', async () => {
+      const field = buildSdkField();
+      const sdk = buildSdk({
+        getCardId: jest.fn().mockResolvedValue({ card_id: 'fixture-card-id' }),
+        fields: {
+          create: jest.fn(() => field),
+          createCardToken: jest.fn().mockRejectedValue(
+            ['cardNumber', 'expirationMonth', 'securityCode'].map(name => ({
+              field: name, details: { reason: 'empty_value' },
+            })),
+          ),
+        },
+      });
+      const { controller, metrics } = build({ sdk });
+      const card = creditCard();
+      renderCvvContainer(card.token);
+      document.getElementById(`mp-super-token-security-code-input-${card.token}`)
+        .appendChild(document.createElement('iframe'));
+      controller.storeActivePaymentMethod(card);
+      controller.mountSecurityCodeField(card);
+      jest.advanceTimersByTime(200);
+      field.handlers.ready();
+
+      field.handlers.validityChange({ errorMessages: [] });
+      field.handlers.validityChange({ errorMessages: [{ cause: 'invalid_type' }] });
+      document.body.insertAdjacentHTML('beforeend', '<div id="form-checkout__cardNumber-container"><iframe></iframe></div>');
+      field.handlers.validityChange({ errorMessages: [] });
+      await expect(controller.updateSecurityCode()).rejects.toThrow('UPDATE_SECURITY_CODE_ERROR');
+
+      expect(metrics.sendMetric.mock.calls.filter(([name]) => name === 'super_token_cvv_update_attempt')).toEqual([[
+        'super_token_cvv_update_attempt', 'failure',
+        'classic__create_card_token__number_expiration_cvv_empty__present__valid__same__unchanged',
+      ]]);
+    });
+
+    it('sends one bounded Core Monitor event if the conventional form is replaced while card lookup is pending', async () => {
+      const previousFetch = global.fetch;
+      global.fetch = jest.fn().mockResolvedValue({});
+      const field = buildSdkField();
+      let completeLookup;
+      const sdk = buildSdk({
+        getSDKInstanceId: () => 'fixture-sdk',
+        getCardId: jest.fn(() => new Promise(resolve => { completeLookup = resolve; })),
+        fields: {
+          create: jest.fn(() => field),
+          createCardToken: jest.fn().mockResolvedValue({ id: 'fixture-card-token' }),
+        },
+      });
+      const params = buildParams({ plugin_version: '8.9.7', cust_id: 'fixture-seller' });
+      const metrics = new CoreMonitorMetricsAdapter(sdk, '1.2.16', params);
+      const { controller } = build({ sdk, metrics });
+      const card = creditCard();
+
+      try {
+        renderCvvContainer(card.token);
+        document.getElementById(`mp-super-token-security-code-input-${card.token}`)
+          .appendChild(document.createElement('iframe'));
+        document.body.insertAdjacentHTML('beforeend', '<div id="form-checkout__cardNumber-container"><iframe></iframe></div>');
+        controller.storeActivePaymentMethod(card);
+        controller.mountSecurityCodeField(card);
+        jest.advanceTimersByTime(200);
+        field.handlers.ready();
+        field.handlers.validityChange({ errorMessages: [] });
+
+        const attempt = controller.updateSecurityCode();
+        document.getElementById('form-checkout__cardNumber-container').replaceChildren(document.createElement('iframe'));
+        completeLookup({ card_id: 'fixture-card-id' });
+        await attempt;
+
+        const events = global.fetch.mock.calls
+          .filter(([url]) => url.endsWith('/super_token_cvv_update_attempt'))
+          .map(([, options]) => JSON.parse(options.body));
+        expect(events).toEqual([expect.objectContaining({
+          value: 'success',
+          message: 'classic__update_pseudotoken__none__present__valid__same__replaced',
+          plugin_version: '8.9.7',
+          details: expect.objectContaining({ js_version: '1.2.16', cust_id: 'fixture-seller' }),
+        })]);
+        expect(JSON.stringify(events)).not.toMatch(/fixture-card|tok_visa/);
+      } finally {
+        global.fetch = previousFetch;
+      }
+    });
+
+    it.each([
+      ['selecting a new card', controller => controller.onSelectNewCardPaymentMethod()],
+      ['resetting checkout', controller => controller.reset()],
+    ])('discards the old CVV snapshot after %s during card lookup', async (_scenario, invalidateSelection) => {
+      const field = buildSdkField();
+      let completeLookup;
+      const sdk = buildSdk({
+        getCardId: jest.fn(() => new Promise(resolve => { completeLookup = resolve; })),
+        fields: {
+          create: jest.fn(() => field),
+          createCardToken: jest.fn().mockResolvedValue({ id: 'fixture-card-token' }),
+        },
+      });
+      const { controller, metrics } = build({ sdk });
+      const card = creditCard();
+      renderCvvContainer(card.token);
+      document.getElementById(`mp-super-token-security-code-input-${card.token}`)
+        .appendChild(document.createElement('iframe'));
+      controller.storeActivePaymentMethod(card);
+      controller.mountSecurityCodeField(card);
+      jest.advanceTimersByTime(200);
+      field.handlers.ready();
+      field.handlers.validityChange({ errorMessages: [] });
+
+      const attempt = controller.updateSecurityCode();
+      invalidateSelection(controller);
+      // A later selection can reuse the same saved-card token.
+      controller.storeActivePaymentMethod(card);
+      completeLookup({ card_id: 'fixture-card-id' });
+      await attempt;
+
+      const attemptEvents = metrics.sendMetric.mock.calls
+        .filter(([name]) => name === 'super_token_cvv_update_attempt');
+      expect(attemptEvents).toEqual([[
+        'super_token_cvv_update_attempt', 'success',
+        'classic__update_pseudotoken__none__present__unobserved__unknown__unknown',
+      ]]);
+    });
+
+    it.each([
+      ['preserved selection', false, 'valid__same__missing'],
+      ['changed selection', true, 'unobserved__unknown__unknown'],
+    ])('reports a rejected card lookup with %s', async (_scenario, switchCard, observation) => {
+      const field = buildSdkField();
+      let rejectLookup;
+      const sdk = buildSdk({
+        getCardId: jest.fn(() => new Promise((_resolve, reject) => { rejectLookup = reject; })),
+        fields: { create: jest.fn(() => field), createCardToken: jest.fn() },
+      });
+      const { controller, metrics } = build({ sdk });
+      const card = creditCard();
+      renderCvvContainer(card.token);
+      document.getElementById(`mp-super-token-security-code-input-${card.token}`)
+        .appendChild(document.createElement('iframe'));
+      controller.storeActivePaymentMethod(card);
+      controller.mountSecurityCodeField(card);
+      jest.advanceTimersByTime(200);
+      field.handlers.ready();
+      field.handlers.validityChange({ errorMessages: [] });
+
+      const attempt = controller.updateSecurityCode();
+      if (switchCard) controller.onSelectNewCardPaymentMethod();
+      rejectLookup(new Error('Card lookup failed'));
+      await expect(attempt).rejects.toThrow('UPDATE_SECURITY_CODE_ERROR');
+
+      expect(sdk.fields.createCardToken).not.toHaveBeenCalled();
+      expect(metrics.sendMetric.mock.calls.filter(([name]) => name === 'super_token_cvv_update_attempt')).toEqual([[
+        'super_token_cvv_update_attempt', 'failure',
+        `classic__get_card_id__other_error__not_checked__${observation}`,
+      ]]);
+    });
+
+    it.each([
+      ['resolves', 'success', 'update_pseudotoken__none__present'],
+      ['rejects', 'failure', 'get_card_id__other_error__not_checked'],
+    ])('reports an unknown observation when Blocks unmounts the CVV field and the card lookup %s', async (outcome, value, stage) => {
+      const field = buildSdkField();
+      let settleLookup;
+      const sdk = buildSdk({
+        getCardId: jest.fn(() => new Promise((resolve, reject) => {
+          settleLookup = () => (outcome === 'resolves' ? resolve({ card_id: 'fixture-card-id' }) : reject(new Error('lookup')));
+        })),
+        fields: {
+          create: jest.fn(() => field),
+          createCardToken: jest.fn().mockResolvedValue({ id: 'fixture-card-token' }),
+        },
+      });
+      const { controller, metrics } = build({ sdk });
+      const card = creditCard();
+      renderCvvContainer(card.token);
+      const host = document.getElementById(`mp-super-token-security-code-input-${card.token}`);
+      host.appendChild(document.createElement('iframe'));
+      controller.storeActivePaymentMethod(card);
+      controller.mountSecurityCodeField(card);
+      jest.advanceTimersByTime(200);
+      field.handlers.ready();
+      field.handlers.validityChange({ errorMessages: [] });
+
+      const attempt = controller.updateSecurityCode();
+      controller.unmountActiveSecurityCodeInstance();
+      host.replaceChildren();
+      settleLookup();
+      if (outcome === 'resolves') await attempt;
+      else await expect(attempt).rejects.toThrow('UPDATE_SECURITY_CODE_ERROR');
+
+      expect(field.unmount).toHaveBeenCalledTimes(1);
+      expect(metrics.sendMetric.mock.calls.filter(([name]) => name === 'super_token_cvv_update_attempt')).toEqual([[
+        'super_token_cvv_update_attempt', value,
+        `classic__${stage}__unobserved__unknown__unknown`,
+      ]]);
+    });
+
+    it('keeps the CVV snapshot when the same selection remounts its field, so the replaced iframe stays visible', async () => {
+      const field = buildSdkField();
+      const sdk = buildSdk({
+        getCardId: jest.fn().mockResolvedValue({ card_id: 'fixture-card-id' }),
+        fields: {
+          create: jest.fn(() => field),
+          createCardToken: jest.fn().mockResolvedValue({ id: 'fixture-card-token' }),
+        },
+      });
+      const { controller, metrics } = build({ sdk });
+      const card = creditCard();
+      renderCvvContainer(card.token);
+      const host = document.getElementById(`mp-super-token-security-code-input-${card.token}`);
+      host.appendChild(document.createElement('iframe'));
+      controller.storeActivePaymentMethod(card);
+      controller.mountSecurityCodeField(card);
+      jest.advanceTimersByTime(200);
+      field.handlers.ready();
+      field.handlers.validityChange({ errorMessages: [] });
+
+      controller.mountSecurityCodeField(card);
+      host.replaceChildren(document.createElement('iframe'));
+      await controller.updateSecurityCode();
+
+      expect(metrics.sendMetric.mock.calls.filter(([name]) => name === 'super_token_cvv_update_attempt')).toEqual([[
+        'super_token_cvv_update_attempt', 'success',
+        'classic__update_pseudotoken__none__present__valid__changed__missing',
+      ]]);
+    });
+
+    it('labels the attempt with the finalizing checkout when the Blocks registry is filled', async () => {
+      window.wc = { wcBlocksRegistry: { getPaymentMethods: () => ({ 'another-gateway': {} }) } };
+      const field = buildSdkField();
+      const sdk = buildSdk({
+        getCardId: jest.fn().mockResolvedValue({ card_id: 'fixture-card-id' }),
+        fields: {
+          create: jest.fn(() => field),
+          createCardToken: jest.fn().mockResolvedValue({ id: 'fixture-card-token' }),
+        },
+      });
+      const { controller, metrics } = build({ sdk });
+      const card = creditCard();
+      renderCvvContainer(card.token);
+      controller.storeActivePaymentMethod(card);
+
+      try {
+        await controller.updateSecurityCode('classic');
+        await controller.updateSecurityCode();
+      } finally {
+        delete window.wc;
+      }
+
+      expect(metrics.sendMetric.mock.calls
+        .filter(([name]) => name === 'super_token_cvv_update_attempt')
+        .map(([, , message]) => message.split('__')[0])).toEqual(['classic', 'blocks']);
+    });
 
     it('attributes a CVV interaction to the connected field after rehosting, while late mount results keep their original context', () => {
       const previousFetch = global.fetch;

@@ -17,6 +17,14 @@ if (!defined('ABSPATH')) {
  */
 class FreshOrderReader
 {
+    public function readCopy(WC_Order $order): WC_Order
+    {
+        $copy = clone $order;
+        $this->refresh($copy);
+
+        return $copy;
+    }
+
     /**
      * Contract: the order must have no unsaved changes. apply_changes() followed by read() silently
      * discards whatever the caller changed in memory and did not save, so persist first (the

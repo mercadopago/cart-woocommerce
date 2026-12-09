@@ -16,12 +16,13 @@ class CreditsTransaction extends AbstractPreferenceTransaction
      *
      * @param AbstractGateway $gateway
      * @param WC_Order $order
+     * @param array{gift_card: float, payable: float}|null $giftCardAmounts
      *
      * @throws Exception
      */
-    public function __construct(AbstractGateway $gateway, WC_Order $order)
+    public function __construct(AbstractGateway $gateway, WC_Order $order, ?array $giftCardAmounts = null)
     {
-        parent::__construct($gateway, $order);
+        parent::__construct($gateway, $order, $giftCardAmounts);
 
         $this->transaction['purpose'] = 'onboarding_credits';
     }

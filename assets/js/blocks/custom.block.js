@@ -311,14 +311,15 @@ const Content = (props) => {
               if (typeof CheckoutPage !== 'undefined' && typeof CheckoutPage.emitGateBlockedMetric === 'function') {
                 CheckoutPage.emitGateBlockedMetric('CARD', 'mp_custom_card_validation', 'empty_token');
               }
-              window.mpCustomCheckoutHandler?.cardForm?.removeLoadSpinner();
+              // The buyer must see the card form to fix it, even while a Super Token load is pending.
+              window.mpCustomCheckoutHandler?.cardForm?.removeLoadSpinner({ immediate: true });
               window.mpCustomCheckoutHandler?.cardForm?.scrollToCardForm();
               return { type: emitResponse.responseTypes.ERROR };
             }
             document.querySelector('#cardTokenId').value = cardToken.token;
           } catch (error) {
             console.warn('token creation error after submit: ', error);
-            window.mpCustomCheckoutHandler?.cardForm?.removeLoadSpinner();
+            window.mpCustomCheckoutHandler?.cardForm?.removeLoadSpinner({ immediate: true });
             window.mpCustomCheckoutHandler?.cardForm?.scrollToCardForm();
             return { type: emitResponse.responseTypes.ERROR };
           }

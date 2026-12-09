@@ -401,6 +401,24 @@ describe('Custom Blocks cardholder focus after a setup validation error', () => 
     expect(document.activeElement).toBe(view.outside);
   });
 
+  it.each([
+    ['resolves without a token', () => Promise.resolve({})],
+    ['rejects', () => Promise.reject(new Error('Fixture tokenization error'))],
+  ])('closes the card spinner immediately when card tokenization %s', async (_case, createCardToken) => {
+    view = await renderCustom();
+    view.field().value = "Maria Sant'Anna-Souza";
+    window.mpCustomCheckoutHandler.cardForm.form.createCardToken = jest.fn(createCardToken);
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    await view.processing();
+
+    expect(await view.setup()).toEqual({ type: 'error' });
+
+    // The buyer must see the card form to fix it, even while a Super Token load is pending.
+    const { cardForm } = window.mpCustomCheckoutHandler;
+    expect(cardForm.removeLoadSpinner).toHaveBeenCalledWith({ immediate: true });
+    expect(cardForm.scrollToCardForm).toHaveBeenCalledTimes(1);
+  });
+
   it('keeps a Super Token setup error independent of the Custom gate and focus', async () => {
     view = await renderCustom();
     document.getElementById('mp_checkout_type').value = 'super_token';

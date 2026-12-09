@@ -55,6 +55,7 @@ export class ClassicCheckout {
       paymentMethods: this.deps.paymentMethods,
       authenticator: this.deps.authenticator,
       isOrderPayPage,
+      submittedFrom: 'classic',
     });
 
     this.applyResult(result, isOrderPayPage);

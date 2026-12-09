@@ -6,11 +6,15 @@ const MockInitializationHealthChecker = jest.fn(() => mockChecker);
 // platform barrel, so the mock and the test share this one value (mock-prefixed for jest hoisting).
 const mockCardFormMountedEvent = 'mp_card_form_mounted';
 
-jest.mock('@super-token/adapters/platform', () => ({
+jest.mock('@super-token/adapters/platform/CoreMonitorMetricsAdapter', () => ({
   CoreMonitorMetricsAdapter: jest.fn(),
+}));
+jest.mock('@super-token/adapters/platform/SdkReadinessWatcher', () => ({
   SdkReadinessWatcher: MockSdkReadinessWatcher,
-  InitializationHealthChecker: MockInitializationHealthChecker,
   CARD_FORM_MOUNTED_EVENT: mockCardFormMountedEvent,
+}));
+jest.mock('@super-token/adapters/platform/InitializationHealthChecker', () => ({
+  InitializationHealthChecker: MockInitializationHealthChecker,
 }));
 
 const { startInitializationResilience } = require('@super-token/composition/initializationResilience');

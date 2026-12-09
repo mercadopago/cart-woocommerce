@@ -15,13 +15,14 @@ import { SuperTokenErrorHandler } from '@super-token/adapters/runtime/SuperToken
 import { SuperTokenEmailListener } from '@super-token/adapters/runtime/SuperTokenEmailListener';
 import { SuperTokenTriggerHandler } from '@super-token/adapters/runtime/SuperTokenTriggerHandler';
 import { SuperTokenDebounce } from '@super-token/adapters/runtime/SuperTokenDebounce';
-import { CoreMonitorMetricsAdapter, createDomainConfig } from '@super-token/adapters/platform';
+import { CoreMonitorMetricsAdapter } from '@super-token/adapters/platform/CoreMonitorMetricsAdapter';
+import { createDomainConfig } from '@super-token/adapters/platform/createDomainConfig';
 import { resolveMlcCopy } from '@super-token/adapters/platform/resolveMlcCopy';
 import { resolveRegionalCopy, regionalCopySite } from '@super-token/adapters/platform/resolveRegionalCopy';
 import { syncRegionalCopyToLegacy } from '@super-token/adapters/legacy/syncRegionalCopyToLegacy';
 import { resolveSuperTokenBlock } from '@super-token/adapters/platform/resolveSuperTokenBlock';
 import { divergentStoreLanguage } from '@super-token/adapters/platform/storeLanguage';
-import type { SuperTokenDomainParams } from '@super-token/adapters/platform';
+import type { SuperTokenDomainParams } from '@super-token/adapters/platform/createDomainConfig';
 import { V21_VARIANT, SUPER_TOKEN_JS_VERSION } from '@super-token/adapters/platform/constants';
 import { toTelemetryErrorMessage } from '@super-token/core/checkoutSession/ErrorClassification';
 import { PaymentMethodCatalog } from '@super-token/core/checkoutSession/PaymentMethodCatalog';

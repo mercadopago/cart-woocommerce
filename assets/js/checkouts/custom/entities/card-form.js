@@ -3,6 +3,14 @@
 class MPCardForm {
     TIMEOUT_TO_WAIT_INIT_CARD_FORM = 10000;
 
+    static LOAD_SPINNER_FADE_OUT_DELAY = 800;
+
+    // A closer waits for the Super Token load it shares the spinner with, at most 30 s (the cap of
+    // the Super Token coordinator) of elapsed time, so throttled timers cannot stretch the wait.
+    static SUPER_TOKEN_LOAD_POLL_INTERVAL = 100;
+
+    static SUPER_TOKEN_LOAD_MAX_WAIT = 30000;
+
     constructor() {
         this.form = null;
         this.formMounted = false;
@@ -573,6 +581,9 @@ class MPCardForm {
     }
 
     createLoadSpinner() {
+        // A spinner reopened during the previous fade-out must not be hidden by that fade-out.
+        clearTimeout(this.loadSpinnerFadeOut);
+        this.loadSpinnerFadeOut = null;
         if (this.isLoading) return;
 
         const customContainer = document.querySelector('#mp-checkout-custom-root.mp-checkout-container');
@@ -603,19 +614,88 @@ class MPCardForm {
           });
     }
 
-    removeLoadSpinner() {
+    /**
+     * Closes the loading cycle. The Classic refresh, the Blocks cart update and the Super Token
+     * e-mail reset share this spinner, so by default the close waits while a Super Token load is
+     * still fetching: closing earlier shows the card form before the saved methods and reports the
+     * cycle as `cho_custom`. Pass `{ immediate: true }` where the buyer must see a field error now.
+     */
+    removeLoadSpinner(options) {
         const loadingElement = document.querySelector('.mp-checkout-custom-load');
         const loadingIsVisible = loadingElement && window.getComputedStyle(loadingElement).display !== 'none';
 
         if (!this.isLoading && !loadingIsVisible) return;
 
-        const customContainer = document.querySelector('#mp-checkout-custom-root.mp-checkout-container');
+        if (options?.immediate !== true && this.isLoading && this.isSuperTokenLoadPending()) {
+            this.waitForSuperTokenLoadThenClose();
+            return;
+        }
+
+        this.closeLoadSpinner();
+    }
+
+    isSuperTokenLoadPending() {
+        return window.mpSuperTokenTriggerHandler?.isFetchingPaymentMethods === true;
+    }
+
+    waitForSuperTokenLoadThenClose() {
+        // Every closer of the same cycle joins the wait already scheduled: one cycle, one close.
+        if (this.superTokenLoadWait) return;
+
+        let awaitedLoad = this.getSuperTokenLoadGeneration();
+        let startedAt = Date.now();
+        this.superTokenLoadWait = setInterval(() => {
+            // A load that replaces the awaited one (another e-mail) gets its own deadline.
+            const currentLoad = this.getSuperTokenLoadGeneration();
+            if (currentLoad !== awaitedLoad) {
+                awaitedLoad = currentLoad;
+                startedAt = Date.now();
+            }
+            const pending = this.isSuperTokenLoadPending();
+            const timedOut = pending && Date.now() - startedAt >= MPCardForm.SUPER_TOKEN_LOAD_MAX_WAIT;
+            if (pending && !timedOut) return;
+
+            if (timedOut) this.reportSuperTokenLoadWaitTimeout();
+            // Any close stops this wait, so it only runs while its own cycle is open.
+            this.closeLoadSpinner();
+        }, MPCardForm.SUPER_TOKEN_LOAD_POLL_INTERVAL);
+    }
+
+    getSuperTokenLoadGeneration() {
+        return window.mpSuperTokenTriggerHandler?.loadGeneration;
+    }
+
+    reportSuperTokenLoadWaitTimeout() {
+        // The timeout exists to release the buyer: a telemetry failure must not keep the spinner open.
+        try {
+            if (typeof sendMetric === 'function') {
+                sendMetric('MP_SUPER_TOKEN_LOAD_WAIT_TIMEOUT', 'removeLoadSpinner', 'mp_cardform_super_token_load_wait_timeout');
+            }
+        } catch {
+            // Ignored: closing the spinner is what releases the buyer.
+        }
+    }
+
+    stopWaitingForSuperTokenLoad() {
+        clearInterval(this.superTokenLoadWait);
+        this.superTokenLoadWait = null;
+    }
+
+    closeLoadSpinner() {
+        // A wait left from this cycle must not close a cycle opened after this close.
+        this.stopWaitingForSuperTokenLoad();
         const loadSpinner = document.querySelector('.mp-checkout-custom-load');
 
+        // Only the call that closes an open cycle reports its end. A spinner still visible without
+        // an open cycle (fade-out tail, out-of-sync state) is hidden, but has no start to pair with.
+        const closesOpenCycle = this.isLoading;
         this.isLoading = false;
+        // Read at the end of the fade-out: a Classic refresh can replace these nodes meanwhile.
         const onTransitionEnd = () => {
-          loadSpinner?.classList.add('mp-hidden');
-          loadSpinner?.classList.add('mp-display-none');
+          const currentSpinner = document.querySelector('.mp-checkout-custom-load');
+          const customContainer = document.querySelector('#mp-checkout-custom-root.mp-checkout-container');
+          currentSpinner?.classList.add('mp-hidden');
+          currentSpinner?.classList.add('mp-display-none');
           customContainer?.classList.remove('mp-hidden');
           customContainer?.classList.remove('mp-display-none');
         };
@@ -628,14 +708,19 @@ class MPCardForm {
           sendMetric('MP_SUPER_TOKEN_TRIGGER_HANDLER_MISSING', 'removeLoadSpinner', 'mp_cardform_trigger_handler_missing');
         }
 
-        setTimeout( () => {
-          onTransitionEnd();
-        }, 800);
+        // A later closer (the e-mail reset tail) keeps the running fade-out: restarting it would keep
+        // the saved methods hidden longer. createLoadSpinner() cancels it when a cycle reopens.
+        if (!this.loadSpinnerFadeOut) {
+          this.loadSpinnerFadeOut = setTimeout(() => {
+            this.loadSpinnerFadeOut = null;
+            onTransitionEnd();
+          }, MPCardForm.LOAD_SPINNER_FADE_OUT_DELAY);
+        }
 
         const loadingTelemetry = this.loadingTelemetry;
         const suppressTelemetry = loadingTelemetry?.suppressed || (!loadingTelemetry && this.suppressSuperTokenLoadingTelemetry());
         this.loadingTelemetry = null;
-        if (suppressTelemetry) return;
+        if (!closesOpenCycle || suppressTelemetry) return;
 
         const dateNowInMilliseconds = Date.now();
         const melidataWasReady = !!window.melidata;

@@ -292,11 +292,12 @@ class MPEventHandler {
         } else {
             console.warn('Checkout payment data is incomplete.');
         }
-        this.removePaymentLoaders();
+        // The buyer must see this error and the card form now, not after a pending Super Token load.
+        this.removePaymentLoaders({ immediate: true });
     }
 
-    removePaymentLoaders() {
-        this.cardForm.removeLoadSpinner();
+    removePaymentLoaders(spinnerOptions) {
+        this.cardForm.removeLoadSpinner(spinnerOptions);
         this.cardForm.removeBlockOverlay();
         if (this.isOrderPayPage() && typeof CheckoutPage !== 'undefined'
             && typeof CheckoutPage.deferBlockOverlayRemoval === 'function') {
@@ -1055,7 +1056,8 @@ class MPEventHandler {
                     }
 
                     this.cardForm.removeBlockOverlay();
-                    this.cardForm.removeLoadSpinner();
+                    // The buyer must see the declined card form now, not after a pending load.
+                    this.cardForm.removeLoadSpinner({ immediate: true });
                     // The card form may never have been mounted (a Fast Payments payment started from
                     // the Mercado Pago row on Order Pay), so `form` can still be null here.
                     this.cardForm.form?.unmount?.();

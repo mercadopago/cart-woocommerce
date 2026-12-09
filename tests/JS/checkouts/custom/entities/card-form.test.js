@@ -228,6 +228,192 @@ describe('MPCardForm', () => {
     });
   });
 
+  describe('loading cycle shared with the Super Token load', () => {
+    let spinner;
+    let metric;
+    let dispatched;
+
+    const flushMicrotasks = async () => {
+      for (let i = 0; i < 5; i += 1) await Promise.resolve();
+    };
+    const loadingEvents = () => dispatched.mock.calls
+      .map(([event]) => event.type)
+      .filter((type) => type.startsWith('mp_super_token_loading_'));
+    const loader = () => document.querySelector('.mp-checkout-custom-load');
+    const isSpinnerShown = () => !loader().classList.contains('mp-display-none');
+
+    beforeEach(() => {
+      jest.useFakeTimers();
+      metric = jest.fn();
+      const LocalCardForm = loadFile(cardFormPath, 'MPCardForm', {
+        ...global, Date, setTimeout, clearTimeout, setInterval, clearInterval, sendMetric: metric,
+      });
+      spinner = Object.create(LocalCardForm.prototype);
+      // The real stylesheet hides `.mp-display-none`; the guard reads the computed display.
+      document.body.innerHTML = `<style>.mp-display-none { display: none; }</style>
+        <div id="mp-checkout-custom-root" class="mp-checkout-container"></div>
+        <div class="mp-checkout-custom-load mp-hidden mp-display-none"></div>`;
+      window.melidataReady = Promise.resolve();
+      window.mpSuperTokenTriggerHandler = {
+        isFetchingPaymentMethods: false,
+        isSuperTokenPaymentMethodsLoaded: jest.fn(() => false),
+      };
+      dispatched = jest.spyOn(document, 'dispatchEvent');
+    });
+
+    afterEach(() => {
+      delete window.melidataReady;
+      delete window.mpSuperTokenTriggerHandler;
+      jest.clearAllTimers();
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    });
+
+    test('Given no Super Token load is pending, When the spinner is removed, Then it hides after the fade-out and reports one loading pair', async () => {
+      spinner.createLoadSpinner();
+      expect(isSpinnerShown()).toBe(true);
+
+      spinner.removeLoadSpinner();
+      jest.advanceTimersByTime(800);
+      await flushMicrotasks();
+
+      expect(isSpinnerShown()).toBe(false);
+      expect(loadingEvents()).toEqual(['mp_super_token_loading_start', 'mp_super_token_loading_end']);
+    });
+
+    test.each([
+      ['the saved methods load', true],
+      ['the load is cancelled', false],
+    ])('Given a Super Token load is pending, When closers run and %s, Then the spinner stays until the load settles and closes once', async (_, methodsLoaded) => {
+      window.mpSuperTokenTriggerHandler.isFetchingPaymentMethods = true;
+      spinner.createLoadSpinner();
+
+      // The Classic refresh closes first; the e-mail reset tail closes again later.
+      spinner.removeLoadSpinner();
+      jest.advanceTimersByTime(500);
+      spinner.removeLoadSpinner();
+      jest.advanceTimersByTime(1500);
+      await flushMicrotasks();
+
+      expect(isSpinnerShown()).toBe(true);
+      expect(loadingEvents()).toEqual(['mp_super_token_loading_start']);
+
+      window.mpSuperTokenTriggerHandler.isFetchingPaymentMethods = false;
+      window.mpSuperTokenTriggerHandler.isSuperTokenPaymentMethodsLoaded.mockReturnValue(methodsLoaded);
+      jest.advanceTimersByTime(100);
+      // The fade-out class is applied at close time only when the saved methods are shown.
+      expect(loader().classList.contains('mp-hidden')).toBe(methodsLoaded);
+      jest.advanceTimersByTime(800);
+      await flushMicrotasks();
+
+      expect(isSpinnerShown()).toBe(false);
+      expect(loadingEvents()).toEqual(['mp_super_token_loading_start', 'mp_super_token_loading_end']);
+    });
+
+    test('Given a closed cycle is still fading out, When the reset tail closes again, Then the fade-out keeps its schedule and no second loading end is reported', async () => {
+      spinner.createLoadSpinner();
+      spinner.removeLoadSpinner();
+      jest.advanceTimersByTime(400);
+      spinner.removeLoadSpinner();
+      // The saved methods show 800 ms after the first close, not 800 ms after the second one.
+      jest.advanceTimersByTime(400);
+      await flushMicrotasks();
+
+      expect(isSpinnerShown()).toBe(false);
+      expect(loadingEvents()).toEqual(['mp_super_token_loading_start', 'mp_super_token_loading_end']);
+    });
+
+    test('Given the spinner is reopened during the previous fade-out, When that fade-out ends, Then the reopened spinner stays visible', async () => {
+      spinner.createLoadSpinner();
+      spinner.removeLoadSpinner();
+      jest.advanceTimersByTime(100);
+      spinner.createLoadSpinner();
+      jest.advanceTimersByTime(800);
+      await flushMicrotasks();
+
+      expect(isSpinnerShown()).toBe(true);
+      expect(loadingEvents()).toEqual([
+        'mp_super_token_loading_start',
+        'mp_super_token_loading_end',
+        'mp_super_token_loading_start',
+      ]);
+    });
+
+    test('Given a closer ends the cycle between two polls, When a new cycle opens before the next poll, Then the old wait does not close it', async () => {
+      window.mpSuperTokenTriggerHandler.isFetchingPaymentMethods = true;
+      spinner.createLoadSpinner();
+      spinner.removeLoadSpinner();
+      jest.advanceTimersByTime(50);
+      window.mpSuperTokenTriggerHandler.isFetchingPaymentMethods = false;
+      spinner.removeLoadSpinner();
+      jest.advanceTimersByTime(10);
+      spinner.createLoadSpinner();
+      jest.advanceTimersByTime(100 + 800);
+      await flushMicrotasks();
+
+      expect(isSpinnerShown()).toBe(true);
+      expect(loadingEvents()).toEqual([
+        'mp_super_token_loading_start',
+        'mp_super_token_loading_end',
+        'mp_super_token_loading_start',
+      ]);
+    });
+
+    test('Given a refresh replaces the spinner during the fade-out, When the fade-out ends, Then the current spinner is hidden', () => {
+      spinner.createLoadSpinner();
+      spinner.removeLoadSpinner();
+      const replacement = loader().cloneNode();
+      replacement.classList.remove('mp-hidden', 'mp-display-none');
+      loader().replaceWith(replacement);
+      jest.advanceTimersByTime(800);
+
+      expect(replacement.classList.contains('mp-display-none')).toBe(true);
+    });
+
+    test('Given background timers are throttled, When the next poll runs after 30 s of elapsed time, Then the wait closes at the cap', async () => {
+      window.mpSuperTokenTriggerHandler.isFetchingPaymentMethods = true;
+      spinner.createLoadSpinner();
+      spinner.removeLoadSpinner();
+      // The clock moves 30 s while the throttled interval has not run once.
+      jest.setSystemTime(Date.now() + 30000);
+      jest.advanceTimersByTime(100 + 800);
+      await flushMicrotasks();
+
+      expect(isSpinnerShown()).toBe(false);
+      expect(metric.mock.calls.filter(([name]) => name === 'MP_SUPER_TOKEN_LOAD_WAIT_TIMEOUT')).toHaveLength(1);
+    });
+
+    test('Given the Super Token load never settles, When the wait reaches the coordinator cap, Then the spinner closes and the timeout is reported once', async () => {
+      window.mpSuperTokenTriggerHandler.isFetchingPaymentMethods = true;
+      spinner.createLoadSpinner();
+      spinner.removeLoadSpinner();
+      jest.advanceTimersByTime(20000);
+      // A later closer joins the running wait: it does not restart the cap.
+      spinner.removeLoadSpinner();
+      jest.advanceTimersByTime(9900);
+      await flushMicrotasks();
+      expect(isSpinnerShown()).toBe(true);
+
+      jest.advanceTimersByTime(100 + 800);
+      await flushMicrotasks();
+
+      expect(isSpinnerShown()).toBe(false);
+      expect(loadingEvents()).toEqual(['mp_super_token_loading_start', 'mp_super_token_loading_end']);
+      expect(metric.mock.calls.filter(([name]) => name === 'MP_SUPER_TOKEN_LOAD_WAIT_TIMEOUT')).toHaveLength(1);
+    });
+
+    test('Given a Super Token load is pending, When a validation gate removes the spinner immediately, Then it closes without waiting', async () => {
+      window.mpSuperTokenTriggerHandler.isFetchingPaymentMethods = true;
+      spinner.createLoadSpinner();
+      spinner.removeLoadSpinner({ immediate: true });
+      jest.advanceTimersByTime(800);
+      await flushMicrotasks();
+
+      expect(isSpinnerShown()).toBe(false);
+      expect(loadingEvents()).toEqual(['mp_super_token_loading_start', 'mp_super_token_loading_end']);
+    });
+  });
+
   describe('sendMelidataTimeToLoadMetric()', () => {
     let metric;
     let previousMelidata;

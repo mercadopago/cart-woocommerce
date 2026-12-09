@@ -937,6 +937,8 @@ const CheckoutPage = {
     return false;
   },
 
+  // A blocked gate closes the spinner immediately: the spinner hides the card form, and the buyer
+  // must see the field to fix it, even while a Super Token load is still pending.
   runPreSubmitGates(cardForm) {
     if (this.cardNumberHasError()) {
       const reason = typeof cardForm?.getCardValidationReason === 'function'
@@ -949,7 +951,7 @@ const CheckoutPage = {
       this.setDisplayOfError('fcCardNumberContainer', 'add', 'mp-error');
       this.setDisplayOfInputHelper('mp-card-number', 'flex');
       cardForm?.scrollToCardForm();
-      cardForm?.removeLoadSpinner();
+      cardForm?.removeLoadSpinner({ immediate: true });
       this.deferBlockOverlayRemoval(cardForm);
       return { passed: false, gate: 'card', reason };
     }
@@ -971,7 +973,7 @@ const CheckoutPage = {
         this.emitGateBlockedMetric('CARDHOLDER', 'mp_custom_cardholder_validation', 'empty_field');
         cardholderNameInput.focus?.({ preventScroll: true });
         cardholderNameInput.scrollIntoView?.({ behavior: 'smooth', block: 'center' });
-        cardForm?.removeLoadSpinner();
+        cardForm?.removeLoadSpinner({ immediate: true });
         this.deferBlockOverlayRemoval(cardForm);
         return { passed: false, gate: 'cardholder', reason: 'empty_field' };
       }
@@ -991,7 +993,7 @@ const CheckoutPage = {
         this.emitGateBlockedMetric('INSTALLMENTS', 'mp_custom_installments_validation', 'not_selected');
         this.setInstallmentsErrorState(true);
         this.scrollToCheckoutCustomContainer();
-        cardForm?.removeLoadSpinner();
+        cardForm?.removeLoadSpinner({ immediate: true });
         this.deferBlockOverlayRemoval(cardForm);
         return { passed: false, gate: 'installments', reason: 'not_selected' };
       }
@@ -1012,7 +1014,7 @@ const CheckoutPage = {
       // The component owns this field's description — see traps.md.
       document.querySelector(CheckoutElements.mpDocumentComponent)?.markInvalidFromSubmit?.();
       document.querySelector(CheckoutElements.mpDocumentContainer)?.scrollIntoView({ behavior: 'smooth' });
-      cardForm?.removeLoadSpinner();
+      cardForm?.removeLoadSpinner({ immediate: true });
       this.deferBlockOverlayRemoval(cardForm);
       return { passed: false, gate: 'document', reason };
     }

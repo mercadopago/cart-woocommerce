@@ -290,7 +290,8 @@ class PixStatusRetry
                 return;
             }
 
-            $this->orderStatus->processStatus($status, $payment, $order, PixGateway::WEBHOOK_API_NAME);
+            $origin = in_array($source, ['webhook', 'ipn', 'core'], true) ? $source : null;
+            $this->orderStatus->processStatus($status, $payment, $order, PixGateway::WEBHOOK_API_NAME, $origin);
             $this->endChain($orderId, $source);
             $this->recordExecution('processed', $source, $attempt);
         } catch (\Throwable $exception) {

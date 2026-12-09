@@ -170,7 +170,7 @@ abstract class AbstractNotification implements NotificationInterface
      */
     public function processStatus(string $processedStatus, WC_Order $order, $data): bool
     {
-        return $this->orderStatus->processStatus($processedStatus, $data, $order, get_class($this->gateway));
+        return $this->orderStatus->processStatus($processedStatus, $data, $order, get_class($this->gateway), $this->retrySource());
     }
 
     /**

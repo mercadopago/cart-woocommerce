@@ -89,6 +89,7 @@ export class BlocksCheckout {
         paymentMethods: this.deps.paymentMethods,
         authenticator: this.deps.authenticator,
         isOrderPayPage: false,
+        submittedFrom: 'blocks',
       });
 
       return this.applyResult(result);

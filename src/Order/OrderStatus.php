@@ -39,6 +39,8 @@ class OrderStatus
 
     private FreshOrderReader $freshOrderReader;
 
+    private ?OrderCancellationTelemetry $cancellationTelemetry;
+
     private const PIX_APPROVED_META = 'pix_payment_approved';
     /** Set when a Pix order entered in_mediation, so a later approval only releases holds that came from it. */
     public const PIX_MEDIATION_META = '_mp_pix_in_mediation';
@@ -61,7 +63,8 @@ class OrderStatus
         Logs $logs,
         ?PixOrderStatusLock $pixLock = null,
         ?FreshOrderReader $freshOrderReader = null,
-        ?ApprovedPaymentsTracker $approvedPayments = null
+        ?ApprovedPaymentsTracker $approvedPayments = null,
+        ?OrderCancellationTelemetry $cancellationTelemetry = null
     ) {
         $this->pixLock          = $pixLock ?? new PixOrderStatusLock();
         $this->freshOrderReader = $freshOrderReader ?? new FreshOrderReader();
@@ -69,6 +72,7 @@ class OrderStatus
         $this->commonMessages = $storeTranslations->commonMessages;
         $this->orderMetadata  = $orderMetadata;
         $this->approvedPayments = $approvedPayments ?? new ApprovedPaymentsTracker($orderMetadata);
+        $this->cancellationTelemetry = $cancellationTelemetry;
         $this->seller         = $seller;
         $this->requester      = $requester;
         $this->logs           = $logs;
@@ -129,6 +133,9 @@ class OrderStatus
     public function recordApprovedPaymentsOnSmartPixOrder(WC_Order $order, $data): void
     {
         $this->approvedPayments->record($order, $data);
+        if (is_array($data)) {
+            $this->observeCancellationPayment($order, $data);
+        }
     }
 
     /**
@@ -157,22 +164,46 @@ class OrderStatus
      * @return bool true when the status was applied; false when it was not applied
      * @throws Exception
      */
-    public function processStatus(string $processedStatus, array $data, WC_Order $order, string $usedGateway): bool
-    {
+    public function processStatus(
+        string $processedStatus,
+        array $data,
+        WC_Order $order,
+        string $usedGateway,
+        ?string $notificationOrigin = null
+    ): bool {
         if ($this->isOwnedBySmartPixOrders($order)) {
             $this->logs->file->info('Legacy status flow skipped for a Smart Pix Orders contract', __CLASS__);
             return false;
         }
 
-        $applied = $this->isPixOrder($order)
-            ? $this->processPixStatus($processedStatus, $data, $order, $usedGateway)
-            : $this->dispatchStatus($processedStatus, $data, $order, $usedGateway, false);
+        $telemetry = $this->cancellationTelemetry;
+        $evaluation = $telemetry !== null && $notificationOrigin !== null && $processedStatus === 'cancelled'
+            ? $telemetry->begin($order, $notificationOrigin)
+            : null;
+        try {
+            $applied = $this->isPixOrder($order)
+                ? $this->processPixStatus($processedStatus, $data, $order, $usedGateway)
+                : $this->dispatchStatus($processedStatus, $data, $order, $usedGateway, false);
 
-        // Telemetry after the status is applied, for any aggregated status: an IPN merchant order below its
-        // total stays pending while one of its payments is already approved. Only approved payments count.
-        $this->approvedPayments->record($order, $data);
+            // A merchant order below its total can remain pending with an approved payment.
+            $this->approvedPayments->record($order, $data);
+            return $applied;
+        } finally {
+            if ($telemetry !== null && $evaluation !== null) {
+                $telemetry->finish($evaluation, $evaluation->notificationAllowed);
+            }
+            if ($notificationOrigin !== null) {
+                $this->observeCancellationPayment($order, $data);
+            }
+        }
+    }
 
-        return $applied;
+    /** @param array<string, mixed> $payment Already observed by the notification. */
+    public function observeCancellationPayment(WC_Order $order, array $payment): void
+    {
+        if ($this->cancellationTelemetry !== null) {
+            $this->cancellationTelemetry->observePayments($order, $payment);
+        }
     }
 
     /**
@@ -816,7 +847,11 @@ class OrderStatus
      */
     private function cancelledFlow(array $data, WC_Order $order): void
     {
-        if ($this->canUpdateOrderStatus($order)) {
+        $allowed = $this->canUpdateOrderStatus($order);
+        if ($this->cancellationTelemetry !== null) {
+            $this->cancellationTelemetry->markNotificationDecision($order, $allowed);
+        }
+        if ($allowed) {
             $order->update_status(
                 self::mapMpStatusToWoocommerceStatus('cancelled'),
                 'Mercado Pago: ' . $this->translations['cancelled']

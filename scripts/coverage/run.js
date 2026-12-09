@@ -140,7 +140,7 @@ function options(argv) {
   for (let index = 0; index < argv.length; index++) {
     const name = argv[index].replace(/^--/, '');
     if (name === 'collect-only') result[name] = true;
-    else if (['root', 'output-dir', 'report-json', 'language', 'variant', 'timeout-ms', 'php-docker-image', 'php-batch-size', 'php-profile'].includes(name) && argv[index + 1]) result[name] = argv[++index];
+    else if (['root', 'output-dir', 'report-json', 'language', 'variant', 'timeout-ms', 'php-docker-image', 'php-batch-size', 'php-profile', 'base-snapshot-manifest'].includes(name) && argv[index + 1]) result[name] = argv[++index];
     else throw new Error(`Unknown or missing coverage option: ${argv[index]}`);
   }
   if (!['js', 'php', 'all'].includes(result.language) || !['v2', 'v2.1', 'all'].includes(result.variant)) throw new Error('Invalid coverage language/variant');
@@ -234,12 +234,24 @@ function phpunitCoverageConfig(xml, { root, bootstrap, directory, inventory }) {
     .replace(/<ini name="memory_limit" value="[^"]*"\s*\/>/, `<ini name="memory_limit" value="${PHP_COVERAGE_MEMORY_LIMIT}"/>`);
 }
 
+function normalizePhpCoverage(root, exported, groups, baseEntries) {
+  const files = JSON.parse(fs.readFileSync(exported, 'utf8')).map(file => ({
+    path: relativeSource(root, file.path), lines: file.lines,
+    metrics: Object.fromEntries(Object.entries(file.counts).map(([key, counts]) => [key, metric(...counts)])),
+  })).sort((a, b) => a.path.localeCompare(b.path));
+  validateFiles(files);
+  validateInventory(files, sourceInventory(root, 'php', groups, baseEntries));
+  return files;
+}
+
 async function collectPhp(opts, policy, php, compilation) {
   const directory = path.join(opts['output-dir'], 'php');
   cleanArtifacts(directory);
   const recipePath = path.join(HARNESS, 'scripts/coverage/php-bootstrap.json');
   const recipe = JSON.parse(fs.readFileSync(recipePath));
-  const sources = sourceInventory(opts.root, 'php', policy.php);
+  const baseEntries = opts['base-snapshot-manifest'] === undefined ? undefined
+    : JSON.parse(fs.readFileSync(opts['base-snapshot-manifest'], 'utf8'));
+  const sources = sourceInventory(opts.root, 'php', policy.php, baseEntries);
   const selected = phpProfile(opts.root, opts['php-profile'], recipe, sources);
   const compilationInvocations = { ...(selected.profile === 'woo' ? { declaration: randomUUID() } : {}), inventory: randomUUID() };
   const context = { ...selected, compilation, compilationInvocations, root: opts.root, directory, recipe, recipeSha256: require('crypto').createHash('sha256').update(fs.readFileSync(recipePath)).digest('hex') };
@@ -326,12 +338,7 @@ async function collectPhp(opts, policy, php, compilation) {
     await retainReceipts();
     // Data-only native export must not compile measured sources or duplicate Xdebug state.
     await run(php, ['-d', 'auto_prepend_file=', '-d', 'opcache.enable_cli=0', '-d', `memory_limit=${PHP_COVERAGE_EXPORT_MEMORY_LIMIT}`, path.join(HARNESS, 'scripts/coverage/php-report.php'), opts.root, artifacts[0], exported, ...artifacts.slice(1)], opts.root, { XDEBUG_MODE: 'off', COVERAGE_TEST_INVENTORY: inventory, COVERAGE_JUNIT_FILES: JSON.stringify(junitFiles), COVERAGE_BOOTSTRAP_CONTEXT: contextPath });
-    const files = JSON.parse(fs.readFileSync(exported, 'utf8')).map(file => ({
-      path: relativeSource(opts.root, file.path), lines: file.lines,
-      metrics: Object.fromEntries(Object.entries(file.counts).map(([key, counts]) => [key, metric(...counts)])),
-    })).sort((a, b) => a.path.localeCompare(b.path));
-    validateFiles(files);
-    validateInventory(files, sourceInventory(opts.root, 'php', policy.php));
+    const files = normalizePhpCoverage(opts.root, exported, policy.php, baseEntries);
     const phpBootstrap = JSON.parse(fs.readFileSync(path.join(directory, 'php-bootstrap-summary.json')));
     const result = { language: 'php', variant: null, provider: 'xdebug-path-coverage', phpBootstrap, files, modules: modulesFor(files, policy.php), artifacts: { clover: path.join(directory, 'clover.xml'), raw: artifacts, partitions: path.join(directory, 'partitions.json'), tests: path.join(directory, 'executed-tests.json'), bootstrap: path.join(directory, 'php-bootstrap-summary.json') } };
     if (!opts['collect-only']) enforce(result, policy.php, policy);
@@ -426,4 +433,4 @@ if (require.main === module) {
   process.on('SIGINT', cancel);
   main(process.argv.slice(2)).catch(error => { process.stderr.write(`${error.message}\n`); process.exitCode = 1; });
 }
-module.exports = { ExternalPhp, options, main, assertNodeRuntime, assertPhpRuntime, assertCanonicalPhpRuntime, comparablePhpRuntime, PHP_RUNTIME_PROBE, phpunitCoverageConfig, PHP_COVERAGE_MEMORY_LIMIT };
+module.exports = { ExternalPhp, options, main, assertNodeRuntime, assertPhpRuntime, assertCanonicalPhpRuntime, comparablePhpRuntime, PHP_RUNTIME_PROBE, phpunitCoverageConfig, normalizePhpCoverage, PHP_COVERAGE_MEMORY_LIMIT };

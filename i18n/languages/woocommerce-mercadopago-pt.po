@@ -4982,3 +4982,19 @@ msgstr "Carregando seus meios de pagamento"
 #, php-format
 msgid "Mercado Pago: refund #%1$d confirmed for %2$s."
 msgstr "Mercado Pago: estorno nº %1$d confirmado no valor de %2$s."
+
+#: src/Translations/StoreTranslations.php:733
+msgid "We could not prepare your payment. Please try again or contact the store."
+msgstr "Não foi possível preparar seu pagamento. Tente novamente ou entre em contato com a loja."
+
+#: src/Translations/StoreTranslations.php
+msgid "The gift card redemption could not be confirmed. Apply your gift card again at checkout or contact the store."
+msgstr "Não foi possível confirmar o uso do vale-presente. Aplique o vale-presente novamente ao finalizar a compra ou entre em contato com a loja."
+
+#: src/Translations/StoreTranslations.php
+msgid "View cart"
+msgstr "Ver carrinho"
+
+#: src/Translations/StoreTranslations.php
+msgid "Pay for order"
+msgstr "Pagar pedido"

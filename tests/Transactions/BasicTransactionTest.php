@@ -2,6 +2,7 @@
 
 namespace MercadoPago\Woocommerce\Tests\Transactions;
 
+use MercadoPago\Woocommerce\Api\Core\LegacyPayloadSerializer;
 use MercadoPago\Woocommerce\Tests\Traits\TransactionMock;
 use MercadoPago\Woocommerce\Tests\Traits\TransactionPayloadFixture;
 use Mockery\MockInterface;
@@ -27,6 +28,19 @@ class BasicTransactionTest extends TestCase
      */
     private $transaction;
 
+    public function testConstructorAppliesValidatedGiftCardAmountsToPreference(): void
+    {
+        $fixture = $this->prepareTransactionPayloadFixture(BasicGateway::class, []);
+        $fixture['order']->shouldNotReceive('get_items')->with('pw_gift_card');
+        $fixture['order']->shouldNotReceive('get_data_store');
+
+        $transaction = new BasicTransaction($fixture['gateway'], $fixture['order'], ['gift_card' => 10.0, 'payable' => 50.0]);
+        $payload = LegacyPayloadSerializer::preference($transaction->transaction);
+
+        $this->assertSame([51.0, 18.0, 6.0], array_column($payload['items'], 'unit_price'));
+        $this->assertSame([66.0, 18.0, 6.0], array_column($payload['additional_info']['items'], 'unit_price'));
+    }
+
     /**
      * @dataProvider basicConstructorOptionsProvider
      */
@@ -49,7 +63,7 @@ class BasicTransactionTest extends TestCase
                 ->andReturn('https://shop.example.test/sanitized-cancel?order=101&#038;key=synthetic');
         }
 
-        $transaction = new BasicTransaction($fixture['gateway'], $fixture['order']);
+        $transaction = new BasicTransaction($fixture['gateway'], $fixture['order'], null);
         $payload = $transaction->transaction;
 
         $this->assertTransactionPayloadItems($payload, 'BRL', true);

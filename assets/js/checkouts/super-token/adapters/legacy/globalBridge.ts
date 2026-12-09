@@ -13,6 +13,12 @@ import {
 
 export const FAST_PAYMENTS_BRIDGE_READY_EVENT = 'mp_fast_payments_bridge_ready';
 
+/** Inspect the registry because hybrid checkouts can render both Classic and Blocks markup. */
+export function isClassicCheckoutByRegistry(): boolean {
+  const registeredMethods = window.wc?.wcBlocksRegistry?.getPaymentMethods?.() ?? {};
+  return Object.keys(registeredMethods).length === 0;
+}
+
 /** The classic script declares a lexical class, which is not a Window property. */
 export function getCheckoutFieldsDispatcher(): Window['MPCheckoutFieldsDispatcher'] {
   return window.MPCheckoutFieldsDispatcher

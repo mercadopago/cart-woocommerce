@@ -682,6 +682,7 @@ describe('CheckoutPage', () => {
       const result = page.runPreSubmitGates(cardForm);
 
       expect(result).toEqual({ passed: false, gate: 'card', reason: 'invalid_bin' });
+      expect(cardForm.removeLoadSpinner).toHaveBeenCalledWith({ immediate: true });
       expect(cardForm.getCardValidationReason).toHaveBeenCalled();
       expect(sendMetric).toHaveBeenCalledWith(
         'MP_CUSTOM_CHECKOUT_CARD_VALIDATION_BLOCKED',
@@ -777,6 +778,7 @@ describe('CheckoutPage', () => {
       const result = page.runPreSubmitGates(cardForm);
 
       expect(result).toEqual({ passed: false, gate: 'installments', reason: 'not_selected' });
+      expect(cardForm.removeLoadSpinner).toHaveBeenCalledWith({ immediate: true });
       expect(sendMetric).toHaveBeenCalledWith(
         'MP_CUSTOM_CHECKOUT_INSTALLMENTS_VALIDATION_BLOCKED',
         'not_selected',
@@ -804,6 +806,7 @@ describe('CheckoutPage', () => {
       const result = page.runPreSubmitGates(cardForm);
 
       expect(result).toEqual({ passed: false, gate: 'document', reason: 'empty_field' });
+      expect(cardForm.removeLoadSpinner).toHaveBeenCalledWith({ immediate: true });
       expect(sendMetric).toHaveBeenCalledWith(
         'MP_CUSTOM_CHECKOUT_DOCUMENT_VALIDATION_BLOCKED',
         'empty_field',
@@ -1111,7 +1114,7 @@ describe('CheckoutPage', () => {
       expect(input.classList.contains('mp-error') || input.classList.contains('mp-error-2px')).toBe(true);
       expect(input.getAttribute('aria-invalid')).toBe('true');
       expect(document.getElementById('mp-card-holder-name-helper').style.display).toBe('flex');
-      expect(cardForm.removeLoadSpinner).toHaveBeenCalled();
+      expect(cardForm.removeLoadSpinner).toHaveBeenCalledWith({ immediate: true });
       await Promise.resolve();
       expect(cardForm.removeBlockOverlay).toHaveBeenCalled();
     });

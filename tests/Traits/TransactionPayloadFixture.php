@@ -69,7 +69,7 @@ trait TransactionPayloadFixture
         $item->shouldReceive('get_product_id')->andReturn(11);
         $item->shouldReceive('get_total')->andReturn(40.0);
         $item->shouldReceive('get_total_tax')->andReturn(4.0);
-        $order->shouldReceive('get_items')->andReturn([$item]);
+        $order->shouldReceive('get_items')->withNoArgs()->andReturn([$item]);
         $fee = Mockery::mock('WC_Order_Item_Fee, ArrayAccess');
         $fee->shouldReceive('get_total')->andReturn('3.00');
         $fee->shouldReceive('get_total_tax')->andReturn('1.00');

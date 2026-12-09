@@ -76,10 +76,11 @@ class SmartPixOrderOperations
         return ['status' => 'approved', 'data' => []];
     }
 
-    public function canCancel(WC_Order $order, bool $expiration): bool
+    /** @param null|callable(string): void $observeTerminalState */
+    public function canCancel(WC_Order $order, bool $expiration, ?callable $observeTerminalState = null): bool
     {
         try {
-            return $this->processor->cancel($order, $expiration)['success'];
+            return $this->processor->cancel($order, $expiration, $observeTerminalState)['success'];
         } catch (Throwable $exception) {
             return false;
         }

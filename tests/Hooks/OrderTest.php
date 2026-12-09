@@ -3,12 +3,22 @@
 namespace MercadoPago\Woocommerce\Tests\Hooks;
 
 use Exception;
+use MercadoPago\Woocommerce\Configs\Seller;
+use MercadoPago\Woocommerce\Helpers\Cron;
+use MercadoPago\Woocommerce\Helpers\CurrentUser;
+use MercadoPago\Woocommerce\Helpers\Nonce;
+use MercadoPago\Woocommerce\Helpers\Requester;
+use MercadoPago\Woocommerce\Hooks\Endpoints;
 use MercadoPago\Woocommerce\Hooks\Order;
+use MercadoPago\Woocommerce\Hooks\Scripts;
+use MercadoPago\Woocommerce\Hooks\Template;
+use MercadoPago\Woocommerce\Order\OrderCancellationTelemetry;
 use MercadoPago\Woocommerce\Order\OrderMetadata;
 use MercadoPago\Woocommerce\Order\OrderStatus;
 use MercadoPago\Woocommerce\Order\PaymentReconciliation;
 use MercadoPago\Woocommerce\Configs\Store;
 use MercadoPago\Woocommerce\Translations\AdminTranslations;
+use MercadoPago\Woocommerce\Translations\StoreTranslations;
 use MercadoPago\Woocommerce\Helpers\Url;
 use MercadoPago\Woocommerce\Libraries\Logs\Logs;
 use MercadoPago\Woocommerce\Libraries\Logs\Transports\File;
@@ -217,6 +227,55 @@ class OrderTest extends TestCase
 
         $this->order->addConfirmedCardRefundNote(33, ['refund_payment' => true]);
         $this->addToAssertionCount(1);
+    }
+
+    public function testRegistersCancellationTelemetryAtNativeSaveBoundaries(): void
+    {
+        $telemetry = Mockery::mock(OrderCancellationTelemetry::class);
+        $endpoints = Mockery::mock(Endpoints::class);
+        $endpoints->shouldReceive('registerAjaxEndpoint')->once();
+        $hook = new \WP_Mock\Matcher\AnyInstance(Order::class);
+        WP_Mock::expectActionAdded('add_meta_boxes_shop_order', Mockery::type('Closure'));
+        WP_Mock::expectActionAdded('add_meta_boxes_woocommerce_page_wc-orders', Mockery::type('Closure'));
+        WP_Mock::expectActionAdded('mercadopago_sync_pending_status_order_action', [$hook, 'syncPendingStatusOrders']);
+        // The full hook suite has a namespaced filter recorder. WP Mock owns filters in this test alone.
+        if (!function_exists('MercadoPago\\Woocommerce\\Hooks\\add_filter')) {
+            WP_Mock::expectFilterAdded('woocommerce_cancel_unpaid_order', [$hook, 'reconcileUnpaidOrderCancellation'], 10, 2);
+            WP_Mock::expectFilterAdded('woocommerce_order_get_payment_method_title', [$hook, 'paymentMethodTitle'], 10, 2);
+            WP_Mock::expectFilterAdded('woocommerce_gateway_title', [$hook, 'adminPaymentMethodTitle'], 20, 2);
+        }
+        WP_Mock::expectActionAdded('woocommerce_before_order_object_save', [$this->orderMetadataMock, 'prepareSmartPixOrderIdCustomField']);
+        WP_Mock::expectActionAdded('woocommerce_order_status_changed', [$this->orderStatusMock, 'clearPixMediationMarker'], 10, 4);
+        WP_Mock::expectActionAdded('woocommerce_refund_created', [$hook, 'addConfirmedCardRefundNote'], 10, 2);
+        WP_Mock::expectActionAdded('woocommerce_before_order_object_save', [$telemetry, 'beforeOrderSave'], PHP_INT_MAX);
+        WP_Mock::expectActionAdded('woocommerce_update_order', Mockery::type('Closure'), PHP_INT_MIN, 2);
+        WP_Mock::expectActionAdded('woocommerce_after_order_object_save', [$telemetry, 'afterOrderSave'], PHP_INT_MIN);
+        WP_Mock::expectActionAdded('woocommerce_cancel_unpaid_orders', [$telemetry, 'clearCronCandidates'], PHP_INT_MAX, 0);
+        WP_Mock::expectActionAdded('woocommerce_delete_order', [$telemetry, 'deleteOrder']);
+        WP_Mock::expectActionAdded('wp_scheduled_delete', [$telemetry, 'cleanupExpiredObservations'], 10, 0);
+        WP_Mock::expectActionAdded(OrderCancellationTelemetry::CLEANUP_HOOK, [$telemetry, 'cleanupExpiredObservations'], 10, 0);
+
+        new Order(
+            Mockery::mock(Template::class),
+            $this->orderMetadataMock,
+            $this->orderStatusMock,
+            $this->paymentReconciliationMock,
+            $this->adminTranslationsMock,
+            Mockery::mock(StoreTranslations::class),
+            $this->storeMock,
+            Mockery::mock(Seller::class),
+            Mockery::mock(Scripts::class),
+            $this->urlMock,
+            Mockery::mock(Nonce::class),
+            $endpoints,
+            Mockery::mock(Cron::class),
+            Mockery::mock(CurrentUser::class),
+            Mockery::mock(Requester::class),
+            $this->logsMock,
+            null,
+            null,
+            $telemetry
+        );
     }
 
     public function testSmartPixMetaboxUsesOrdersWithoutLegacyPaymentIds(): void

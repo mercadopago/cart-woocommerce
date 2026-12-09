@@ -37,6 +37,23 @@ describe('FinalizeSuperTokenPayment', () => {
       expect(paymentMethods.unmountCardForm).not.toHaveBeenCalled();
     });
 
+    it.each([
+      ['classic', 'classic'],
+      ['blocks', 'blocks'],
+      ['a legacy caller', undefined],
+    ])('Given %s, When executed, Then it forwards the submitting checkout to the CVV update', async (_caller, submittedFrom) => {
+      const paymentMethods = buildPaymentMethods();
+
+      await new FinalizeSuperTokenPayment().execute({
+        paymentMethods,
+        authenticator: buildAuthenticator(),
+        isOrderPayPage: false,
+        submittedFrom,
+      });
+
+      expect(paymentMethods.updateSecurityCode).toHaveBeenCalledWith(submittedFrom);
+    });
+
     it('Given the order-pay page, When executed, Then it unmounts the card form before authorizing', async () => {
       const paymentMethods = buildPaymentMethods();
       const authenticator = buildAuthenticator();
