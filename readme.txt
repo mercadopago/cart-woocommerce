@@ -136,11 +136,11 @@ Check out our <a href="https://www.mercadopago.com.br/developers/pt/plugins_sdks
 
 = v8.11.1 (08/12/2026) =
 * Added
-- Mercado Pago can now better identify why a payment with a saved card fails when Fast Payments asks the buyer for the security code. The checkout does not change for the buyer.
-- Mercado Pago can now identify when an automatic cancellation affects an order whose payment was already approved, to help correct these cases faster. The store's cancellation rules do not change.
+- Better diagnosis when a saved-card payment fails in Fast Payments after the security code is requested. Nothing changes for buyers.
+- Better tracking of automatic cancellations on orders that were already paid.
 * Fixed
-- Orders that use PW WooCommerce Gift Cards are now charged only the remaining amount in Checkout Pro, Wallet Button and Checkout Credits.
-- When a buyer retries a failed order that used a PW gift card with Checkout Pro, Wallet Button or Checkout Credits on the classic checkout, the checkout now stops the payment and shows an error message, because the gift card debit may no longer be valid. The messages are translated into Portuguese and Spanish.
-- After buyers type their e-mail, the card loading indicator now stays until their saved payment methods finish loading, instead of briefly showing the card form first.
+- PW WooCommerce Gift Cards: Checkout Pro, Wallet Button and Checkout Credits now charge only the remaining amount.
+- PW WooCommerce Gift Cards: after a failed payment, the classic checkout shows an error if it can't safely reuse the gift card.
+- Fast Payments: the card loading indicator now waits for saved payment methods before showing the card form.
 
 [See changelog for all versions](https://github.com/mercadopago/cart-woocommerce/blob/main/CHANGELOG.md).
