@@ -4885,3 +4885,19 @@ msgstr "Te vamos a llevar a Mercado Pago para pagar."
 msgctxt "checkout pro fast payments"
 msgid "Loading your payment methods"
 msgstr "Cargando tus medios de pago"
+
+#: src/Translations/StoreTranslations.php:733
+msgid "We could not prepare your payment. Please try again or contact the store."
+msgstr "No se pudo preparar tu pago. Intenta de nuevo o contacta a la tienda."
+
+#: src/Translations/StoreTranslations.php
+msgid "The gift card redemption could not be confirmed. Apply your gift card again at checkout or contact the store."
+msgstr "No se pudo confirmar el uso de la tarjeta de regalo. Aplica nuevamente la tarjeta de regalo al finalizar la compra o contacta a la tienda."
+
+#: src/Translations/StoreTranslations.php
+msgid "View cart"
+msgstr "Ver carrito"
+
+#: src/Translations/StoreTranslations.php
+msgid "Pay for order"
+msgstr "Pagar pedido"

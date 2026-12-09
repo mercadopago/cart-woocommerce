@@ -3,8 +3,10 @@
 // end-to-end by the bootstrap.* suites; here the runtime classes are never reached because the
 // pre-cutover trigger-handler guard makes buildAndPublishInstances a no-op.
 jest.mock('@super-token/adapters/legacy/globalBridge');
-jest.mock('@super-token/adapters/platform', () => ({
+jest.mock('@super-token/adapters/platform/CoreMonitorMetricsAdapter', () => ({
   CoreMonitorMetricsAdapter: jest.fn(),
+}));
+jest.mock('@super-token/adapters/platform/createDomainConfig', () => ({
   createDomainConfig: jest.fn(() => ({ paymentMethodsOrder: 'cards_first' })),
 }));
 jest.mock('@super-token/core/checkoutSession/PaymentMethodCatalog', () => ({
@@ -17,6 +19,7 @@ jest.mock('@super-token/core/paymentMethods/CreditCardMethod', () => ({ CreditCa
 jest.mock('@super-token/core/paymentMethods/ConsumerCreditsMethod', () => ({ ConsumerCreditsMethod: jest.fn() }));
 
 const globalBridge = require('@super-token/adapters/legacy/globalBridge');
+const { createDomainConfig } = require('@super-token/adapters/platform/createDomainConfig');
 const { composeRuntime } = require('@super-token/composition/runtimeComposition');
 
 describe('composeRuntime', () => {
@@ -34,7 +37,7 @@ describe('composeRuntime', () => {
   });
 
   it('Given composition throws, When composed, Then it reports super_token_compose_failed', async () => {
-    require('@super-token/adapters/platform').createDomainConfig.mockImplementationOnce(() => { throw new Error('composition boom'); });
+    createDomainConfig.mockImplementationOnce(() => { throw new Error('composition boom'); });
 
     await composeRuntime({}, recompose, metrics);
 
@@ -73,7 +76,6 @@ describe('composeRuntime', () => {
   });
 
   it('Given an MLC store on a plugin that sends store_language_copy, When composed, Then the plugin params reach the domain untouched', async () => {
-    const platform = require('@super-token/adapters/platform');
     window.mpSdkInstance = {};
     window.mpSuperTokenTriggerHandler = {};
     window.mpSuperTokenPaymentMethods = { ACCOUNT_MONEY_TEXT: 'Account money in Mercado Pago' };
@@ -81,7 +83,7 @@ describe('composeRuntime', () => {
 
     await composeRuntime(params, recompose, metrics);
 
-    const [domainParams] = platform.createDomainConfig.mock.calls[0];
+    const [domainParams] = createDomainConfig.mock.calls[0];
     expect(domainParams).toMatchObject(params);
     expect(domainParams.account_money_text).toBe('Account money in Mercado Pago');
     expect(window.mpSuperTokenPaymentMethods.ACCOUNT_MONEY_TEXT).toBe('Account money in Mercado Pago');
@@ -92,7 +94,6 @@ describe('composeRuntime', () => {
   it('Given an MLC store on an older plugin whose legacy controller is already built, When composed, Then the domain and the legacy controller get the bundle Chilean copy', async () => {
     // The trigger-handler guard makes buildAndPublishInstances a no-op here, so this is the only
     // place the legacy controller's copy gets refreshed for this hybrid scenario.
-    const platform = require('@super-token/adapters/platform');
     window.mpSdkInstance = {};
     window.mpSuperTokenTriggerHandler = {};
     window.mpSuperTokenPaymentMethods = { ACCOUNT_MONEY_TEXT: 'Texto genérico es.mo' };
@@ -107,7 +108,7 @@ describe('composeRuntime', () => {
     };
     await composeRuntime(params, recompose, metrics);
 
-    const [domainParams] = platform.createDomainConfig.mock.calls[0];
+    const [domainParams] = createDomainConfig.mock.calls[0];
     expect(domainParams.account_money_text).toBe('Dinero disponible en Mercado Pago');
     expect(domainParams.mp_methods_title).toBe('Además, puedes utilizar');
     expect(window.mpSuperTokenPaymentMethods.MP_METHODS_TITLE).toBe('Además, puedes utilizar');
@@ -125,7 +126,6 @@ describe('composeRuntime', () => {
   });
 
   it.each(['es-UY', 'es-AR', 'es-MX'])('localizes an old MLU plugin with the generic flag and SDK %s without replacing selected payment state', async (sdkLocale) => {
-    const platform = require('@super-token/adapters/platform');
     window.mpSdkInstance = {};
     window.mpSuperTokenTriggerHandler = {};
     document.documentElement.lang = 'es-UY';
@@ -145,7 +145,7 @@ describe('composeRuntime', () => {
 
     await composeRuntime(params, recompose, metrics);
 
-    expect(platform.createDomainConfig.mock.calls[0][0].mp_methods_title).toBe('Además, podés utilizar');
+    expect(createDomainConfig.mock.calls[0][0].mp_methods_title).toBe('Además, podés utilizar');
     expect(params.input_title.installments).toBe('Cuotas');
     expect(window.mpSuperTokenPaymentMethods.MP_METHODS_TITLE).toBe('Además, podés utilizar');
     expect(window.mpSuperTokenPaymentMethods.selectedPaymentMethod).toBe(selected);

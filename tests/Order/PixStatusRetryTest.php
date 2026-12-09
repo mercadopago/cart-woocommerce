@@ -234,7 +234,7 @@ class PixStatusRetryTest extends TestCase
         $approvedB = ['id' => 'pay-B', 'status' => 'approved'];
         $this->requester->shouldReceive('get')->with('/v1/payments/pay-B', Mockery::type('array'))->andReturn($this->paymentResponse($approvedB));
         $this->requester->shouldReceive('get')->with('/v1/payments/pay-A', Mockery::type('array'))->andReturn($this->paymentResponse([], 500));
-        $this->orderStatus->shouldReceive('processStatus')->once()->with('approved', $approvedB, $order, PixGateway::WEBHOOK_API_NAME)->andReturn(true);
+        $this->orderStatus->shouldReceive('processStatus')->once()->with('approved', $approvedB, $order, PixGateway::WEBHOOK_API_NAME, null)->andReturn(true);
 
         $this->retry->run(28, 'polling', 'pay-B', 1);
     }
@@ -288,7 +288,7 @@ class PixStatusRetryTest extends TestCase
             ->once()->with('/v1/payments/pay-123', ['Authorization: Bearer token'])
             ->andReturn($this->paymentResponse($payment));
         $this->orderStatus->shouldReceive('processStatus')
-            ->once()->with('approved', $payment, $order, PixGateway::WEBHOOK_API_NAME)->andReturn(true);
+            ->once()->with('approved', $payment, $order, PixGateway::WEBHOOK_API_NAME, null)->andReturn(true);
         // The chain is over: the dedupe guard goes away so a later contention can queue a new retry.
         WP_Mock::userFunction('delete_transient')->once()->with('mp_pix_retry_28');
 
@@ -304,7 +304,9 @@ class PixStatusRetryTest extends TestCase
         $this->requester->shouldReceive('get')
             ->once()->with('/v1/payments/own-1', Mockery::type('array'))
             ->andReturn($this->paymentResponse(['id' => 'own-1', 'status' => 'pending']));
-        $this->orderStatus->shouldReceive('processStatus')->once()->andReturn(true);
+        $this->orderStatus->shouldReceive('processStatus')->once()
+            ->with('pending', ['id' => 'own-1', 'status' => 'pending'], $order, PixGateway::WEBHOOK_API_NAME, 'ipn')
+            ->andReturn(true);
 
         $this->retry->run(28, 'ipn', 'foreign-999', 1);
     }
@@ -390,7 +392,7 @@ class PixStatusRetryTest extends TestCase
         $approved = ['id' => 'new-2', 'status' => 'approved'];
         $this->requester->shouldReceive('get')->with('/v1/payments/old-1', Mockery::type('array'))->andReturn($this->paymentResponse($rejected));
         $this->requester->shouldReceive('get')->with('/v1/payments/new-2', Mockery::type('array'))->andReturn($this->paymentResponse($approved));
-        $this->orderStatus->shouldReceive('processStatus')->once()->with('approved', $approved, $order, PixGateway::WEBHOOK_API_NAME)->andReturn(true);
+        $this->orderStatus->shouldReceive('processStatus')->once()->with('approved', $approved, $order, PixGateway::WEBHOOK_API_NAME, null)->andReturn(true);
 
         $this->retry->run(28, 'sync', '28', 1);
     }
@@ -406,7 +408,7 @@ class PixStatusRetryTest extends TestCase
         $this->requester->shouldReceive('get')->with('/v1/payments/current-3', Mockery::type('array'))->andReturn($this->paymentResponse($current));
         $this->requester->shouldReceive('get')->with('/v1/payments/old-2', Mockery::type('array'))->andReturn($this->paymentResponse(['id' => 'old-2', 'status' => 'rejected']));
         $this->requester->shouldReceive('get')->with('/v1/payments/old-1', Mockery::type('array'))->andReturn($this->paymentResponse(['id' => 'old-1', 'status' => 'cancelled']));
-        $this->orderStatus->shouldReceive('processStatus')->once()->with('pending', $current, $order, PixGateway::WEBHOOK_API_NAME)->andReturn(true);
+        $this->orderStatus->shouldReceive('processStatus')->once()->with('pending', $current, $order, PixGateway::WEBHOOK_API_NAME, null)->andReturn(true);
 
         $this->retry->run(28, 'reconciliation', '28', 1);
     }
@@ -422,8 +424,8 @@ class PixStatusRetryTest extends TestCase
         $approvedB = ['id' => 'pay-B', 'status' => 'approved'];
         $this->requester->shouldReceive('get')->with('/v1/payments/pay-A', Mockery::type('array'))->andReturn($this->paymentResponse($rejectedA));
         $this->requester->shouldReceive('get')->with('/v1/payments/pay-B', Mockery::type('array'))->andReturn($this->paymentResponse($approvedB));
-        $this->orderStatus->shouldReceive('processStatus')->once()->with('approved', $approvedB, $order, PixGateway::WEBHOOK_API_NAME)->andReturn(true);
-        $this->orderStatus->shouldReceive('processStatus')->with('rejected', Mockery::any(), Mockery::any(), Mockery::any())->never();
+        $this->orderStatus->shouldReceive('processStatus')->once()->with('approved', $approvedB, $order, PixGateway::WEBHOOK_API_NAME, null)->andReturn(true);
+        $this->orderStatus->shouldReceive('processStatus')->with('rejected', Mockery::any(), Mockery::any(), Mockery::any(), Mockery::any())->never();
 
         $this->retry->run(28, 'polling', 'pay-A', 1);
     }

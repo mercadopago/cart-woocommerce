@@ -54,18 +54,22 @@ class PaymentReconciliation
 
     private ?\MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixOrderOperations $smartPixOperations;
 
+    private ?OrderCancellationTelemetry $cancellationTelemetry;
+
     public function __construct(
         OrderMetadata $orderMetadata,
         OrderStatus $orderStatus,
         Requester $requester,
         Logs $logs,
-        ?\MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixOrderOperations $smartPixOperations = null
+        ?\MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixOrderOperations $smartPixOperations = null,
+        ?OrderCancellationTelemetry $cancellationTelemetry = null
     ) {
         $this->orderMetadata = $orderMetadata;
         $this->orderStatus = $orderStatus;
         $this->requester = $requester;
         $this->logs = $logs;
         $this->smartPixOperations = $smartPixOperations;
+        $this->cancellationTelemetry = $cancellationTelemetry;
     }
 
     /**
@@ -82,26 +86,71 @@ class PaymentReconciliation
         string $expectedExternalReference,
         string $usedGateway
     ): bool {
+        $telemetry = $this->cancellationTelemetry;
+        $evaluation = $telemetry !== null ? $telemetry->begin($order, 'cron') : null;
+        $reason = 'order_metadata_read_failed';
+        $allowed = false;
+        try {
+            $allowed = $this->evaluateCancellation($order, $expectedExternalReference, $usedGateway, $reason, $evaluation);
+        } finally {
+            if ($telemetry !== null && $evaluation !== null) {
+                $evaluation->reason = $reason;
+                $telemetry->finish($evaluation, $allowed);
+            }
+        }
+        return $allowed;
+    }
+
+    private function evaluateCancellation(
+        WC_Order $order,
+        string $expectedExternalReference,
+        string $usedGateway,
+        string &$reason,
+        ?CancellationEvaluation $evaluation
+    ): bool {
         try {
             $order->read_meta_data(true);
             if ($this->orderMetadata->getPaymentContract($order) === OrderMetadata::PAYMENT_CONTRACT_ORDERS_SMART_PIX_V1) {
+                $reason = 'smart_pix_reconciliation_unresolved';
                 if ($this->smartPixOperations === null) {
                     return false;
                 }
                 $ppOrderId = $this->orderMetadata->getPpOrderId($order);
                 if (!is_string($ppOrderId) || $ppOrderId === '') {
                     // An unlinked attempt cannot be cancelled remotely; preserve even an uncertain creation.
+                    $reason = 'missing_identifier';
                     return false;
                 }
-                return $this->smartPixOperations->canCancel($order, true);
+                if ($evaluation !== null) {
+                    // Smart Pix applies approval only after validating the Orders settlement snapshot.
+                    $evaluation->applyingFullApproval = true;
+                }
+                $reason = 'smart_pix_reconciliation_allowed';
+                $allowed = $this->smartPixOperations->canCancel(
+                    $order,
+                    true,
+                    static function (string $paymentState) use (&$reason, $evaluation): void {
+                        $reason = $paymentState === 'cancelled' ? 'remote_cancellation_confirmed' : 'smart_pix_payment_rejected';
+                        if ($evaluation !== null) {
+                            // Smart Pix can persist the terminal status before canCancel() returns.
+                            $evaluation->reason = $reason;
+                        }
+                    }
+                );
+                if (!$allowed) {
+                    $reason = 'smart_pix_reconciliation_unresolved';
+                }
+                return $allowed;
             }
             $localPaymentIds = $this->orderMetadata->getPaymentIds($order);
             $preferenceIds = $this->orderMetadata->getPreferenceIds($order);
 
             if (empty($localPaymentIds) && empty($preferenceIds)) {
+                $reason = 'missing_identifier';
                 return false;
             }
 
+            $reason = 'payment_credentials_unavailable';
             $headers = ['Authorization: Bearer ' . $this->orderStatus->getAccessTokenForOrder($order)];
             $paymentIds = $localPaymentIds;
 
@@ -109,7 +158,8 @@ class PaymentReconciliation
                 $preferencePaymentIds = $this->findPaymentIdsByPreference(
                     $preferenceId,
                     $expectedExternalReference,
-                    $headers
+                    $headers,
+                    $reason
                 );
                 $paymentIds = array_merge($paymentIds, $preferencePaymentIds);
             }
@@ -117,6 +167,7 @@ class PaymentReconciliation
             $paymentIds = array_values(array_unique($paymentIds));
             if (empty($paymentIds)) {
                 // At least one persisted preference was searched completely and no payment exists yet.
+                $reason = 'preference_without_payment';
                 return true;
             }
 
@@ -125,19 +176,22 @@ class PaymentReconciliation
                 $payments[] = $this->getCorrelatedPayment(
                     $paymentId,
                     $expectedExternalReference,
-                    $headers
+                    $headers,
+                    $reason
                 );
             }
 
-            if ($this->processApprovedPaymentIfPresent($order, $payments, $usedGateway)) {
+            if ($this->processApprovedPaymentIfPresent($order, $payments, $usedGateway, $reason, $evaluation)) {
                 return false;
             }
 
+            $reason = 'payment_metadata_update_failed';
             $discoveredPaymentIds = array_diff($paymentIds, $localPaymentIds);
             if (!empty($discoveredPaymentIds) && !$this->orderMetadata->replacePaymentIds($order, $paymentIds)) {
                 throw new \RuntimeException('Unable to persist discovered payment identifiers');
             }
 
+            $cancelledRemotely = false;
             foreach ($payments as $index => $payment) {
                 if (!in_array($payment['status'], self::CANCELABLE_PAYMENT_STATUSES, true)) {
                     continue;
@@ -146,15 +200,22 @@ class PaymentReconciliation
                 $payments[$index] = $this->cancelCorrelatedPayment(
                     (string) $payment['id'],
                     $expectedExternalReference,
-                    $headers
+                    $headers,
+                    $reason
                 );
+                $cancelledRemotely = true;
 
-                if ($this->processApprovedPaymentIfPresent($order, $payments, $usedGateway)) {
+                if ($this->processApprovedPaymentIfPresent($order, $payments, $usedGateway, $reason, $evaluation)) {
                     return false;
                 }
             }
 
-            return $this->allPaymentsAreTerminalAndNotApproved($payments);
+            if (!$this->allPaymentsAreTerminalAndNotApproved($payments)) {
+                $reason = 'payment_still_open';
+                return false;
+            }
+            $reason = $cancelledRemotely ? 'remote_cancellation_confirmed' : 'all_known_payments_terminal';
+            return true;
         } catch (Throwable $exception) {
             $this->logs->file->error(
                 'Mercado Pago: Payment reconciliation before cancellation was inconclusive: '
@@ -164,6 +225,7 @@ class PaymentReconciliation
 
             if ($exception instanceof OrderStatusLockException || $exception instanceof PixCompletionException) {
                 // Pix update contended: keep the order (fail-closed, `false`) and persist the resumption.
+                $reason = $exception instanceof OrderStatusLockException ? 'status_lock_unavailable' : 'approval_application_failed';
                 $this->queuePixRetry($order);
             }
 
@@ -186,8 +248,10 @@ class PaymentReconciliation
     private function findPaymentIdsByPreference(
         string $preferenceId,
         string $expectedExternalReference,
-        array $headers
+        array $headers,
+        string &$reason
     ): array {
+        $reason = 'preference_lookup_failed';
         $response = $this->requester->get(
             self::MERCHANT_ORDERS_SEARCH_ENDPOINT . rawurlencode($preferenceId),
             $headers
@@ -197,6 +261,7 @@ class PaymentReconciliation
             throw new \RuntimeException('Merchant order search failed');
         }
 
+        $reason = 'preference_lookup_incomplete';
         $data = (array) $response->getData();
         if (
             !array_key_exists('elements', $data)
@@ -237,6 +302,7 @@ class PaymentReconciliation
                 (string) ($merchantOrder['preference_id'] ?? '') !== $preferenceId
                 || (string) ($merchantOrder['external_reference'] ?? '') !== $expectedExternalReference
             ) {
+                $reason = 'payment_link_mismatch';
                 throw new \RuntimeException('Merchant order correlation failed');
             }
 
@@ -264,8 +330,10 @@ class PaymentReconciliation
     private function getCorrelatedPayment(
         string $paymentId,
         string $expectedExternalReference,
-        array $headers
+        array $headers,
+        string &$reason
     ): array {
+        $reason = 'payment_lookup_failed';
         if (!ctype_digit($paymentId)) {
             throw new \RuntimeException('Invalid payment identifier');
         }
@@ -278,15 +346,18 @@ class PaymentReconciliation
         return $this->validateCorrelatedPayment(
             (array) $response->getData(),
             $paymentId,
-            $expectedExternalReference
+            $expectedExternalReference,
+            $reason
         );
     }
 
     private function cancelCorrelatedPayment(
         string $paymentId,
         string $expectedExternalReference,
-        array $headers
+        array $headers,
+        string &$reason
     ): array {
+        $reason = 'remote_cancellation_failed';
         if (!ctype_digit($paymentId)) {
             throw new \RuntimeException('Invalid payment identifier');
         }
@@ -303,25 +374,32 @@ class PaymentReconciliation
         return $this->validateCorrelatedPayment(
             (array) $response->getData(),
             $paymentId,
-            $expectedExternalReference
+            $expectedExternalReference,
+            $reason
         );
     }
 
     private function validateCorrelatedPayment(
         array $payment,
         string $paymentId,
-        string $expectedExternalReference
+        string $expectedExternalReference,
+        string &$reason
     ): array {
         $status = (string) ($payment['status'] ?? '');
         if (
             (string) ($payment['id'] ?? '') !== $paymentId
             || (string) ($payment['external_reference'] ?? '') !== $expectedExternalReference
-            || !in_array($status, self::KNOWN_PAYMENT_STATUSES, true)
         ) {
+            $reason = 'payment_link_mismatch';
+            throw new \RuntimeException('Payment correlation failed');
+        }
+        if (!in_array($status, self::KNOWN_PAYMENT_STATUSES, true)) {
+            $reason = 'payment_status_unknown';
             throw new \RuntimeException('Payment correlation failed');
         }
 
         if ($status === 'approved' && !$this->hasApprovedPaymentAccountingData($payment)) {
+            $reason = 'payment_response_incomplete';
             throw new \RuntimeException('Approved payment response is incomplete');
         }
 
@@ -331,19 +409,30 @@ class PaymentReconciliation
     private function processApprovedPaymentIfPresent(
         WC_Order $order,
         array $payments,
-        string $usedGateway
+        string $usedGateway,
+        string &$reason,
+        ?CancellationEvaluation $evaluation
     ): bool {
         $approvedPayment = $this->findApprovedPayment($payments);
         if ($approvedPayment === null) {
             return false;
         }
 
+        $telemetry = $this->cancellationTelemetry;
+        if ($telemetry !== null) {
+            $telemetry->observePayments($order, ['payments_details' => $payments]);
+        }
+        $reason = 'payment_metadata_update_failed';
         if (!$this->orderMetadata->updateOrderCustomFieldsAfterReconciliation($order, $payments)) {
             throw new \RuntimeException('Unable to persist reconciled payment metadata');
         }
 
+        if ($telemetry !== null && $evaluation !== null) {
+            $telemetry->markFullApproval($evaluation, $approvedPayment);
+        }
+        $reason = 'approval_application_failed';
         $this->orderStatus->processStatus('approved', $approvedPayment, $order, $usedGateway);
-
+        $reason = 'approved_payment_found';
         return true;
     }
 

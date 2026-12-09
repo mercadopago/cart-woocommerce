@@ -2,9 +2,9 @@
 Contributors: mercadopago
 Tags: ecommerce, mercadopago, woocommerce
 Requires at least: 6.3
-Tested up to: 7.1
+Tested up to: 7.1.5
 Requires PHP: 7.4
-Stable tag: 8.11.0
+Stable tag: 8.11.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -134,20 +134,13 @@ Set up both the plugin and the checkouts you want to activate on your payment av
 
 Check out our <a href="https://www.mercadopago.com.br/developers/pt/plugins_sdks/plugins/official/woo-commerce/">official documentation</a> for more information on the specific fields to configure.
 
-= v8.11.0 (02/12/2026) =
+= v8.11.1 (08/12/2026) =
 * Added
-- Mercado Pago will gradually roll out the option for eligible buyers to pay directly in Checkout Pro with saved cards or their Mercado Pago balance.
-
+- Better diagnosis when a saved-card payment fails in Fast Payments after the security code is requested. Nothing changes for buyers.
+- Better tracking of automatic cancellations on orders that were already paid.
 * Fixed
-- Buyers paying an existing order now see a more specific decline message when their card is declined, instead of a generic message.
-- In Mexico, the Paycash option now shows the store name correctly when only one store is available.
-- When Mercado Pago reports several refunds at once, a refund that cannot be matched no longer duplicates the previous one.
-- The plugin no longer causes an error in stores where another plugin replaces the WooCommerce log system.
-- Fixed an issue where changing the checkout email could show saved cards under another payment method or keep them hidden when the buyer switched back to card.
-- The order note is now correct when Mercado Pago reports a pending or rejected payment for an order that is already paid.
-- On the classic checkout, captcha plugins (reCAPTCHA, hCaptcha, Cloudflare Turnstile) no longer reject the order when the buyer pays with another method after trying a card.
-- In Fast Payments, switching between saved cards now sends the installments shown for the selected card, instead of the ones chosen for another card.
-- In Brazil, boleto address fields no longer block other payment methods when paying an existing order.
-- Confirmed Mercado Pago card refunds made through WooCommerce now have their own order note with the refund number and amount.
+- PW WooCommerce Gift Cards: Checkout Pro, Wallet Button and Checkout Credits now charge only the remaining amount.
+- PW WooCommerce Gift Cards: after a failed payment, the classic checkout shows an error if it can't safely reuse the gift card.
+- Fast Payments: the card loading indicator now waits for saved payment methods before showing the card form.
 
 [See changelog for all versions](https://github.com/mercadopago/cart-woocommerce/blob/main/CHANGELOG.md).

@@ -12,11 +12,17 @@ const mockPublish = jest.fn();
 const mockSendMetric = jest.fn();
 const noop = jest.fn();
 
-jest.mock('@super-token/adapters/platform', () => ({
+jest.mock('@super-token/adapters/platform/CoreMonitorMetricsAdapter', () => ({
   CoreMonitorMetricsAdapter: jest.fn().mockImplementation(() => ({ kind: 'metrics', sendMetric: mockSendMetric })),
+}));
+jest.mock('@super-token/adapters/platform/SdkReadinessWatcher', () => ({
   SdkReadinessWatcher: jest.fn().mockImplementation(() => ({ start: jest.fn(), recoverIfSdkIsNowAvailable: jest.fn() })),
-  InitializationHealthChecker: jest.fn().mockImplementation(() => ({ check: jest.fn() })),
   CARD_FORM_MOUNTED_EVENT: 'mp_card_form_mounted',
+}));
+jest.mock('@super-token/adapters/platform/InitializationHealthChecker', () => ({
+  InitializationHealthChecker: jest.fn().mockImplementation(() => ({ check: jest.fn() })),
+}));
+jest.mock('@super-token/adapters/platform/createDomainConfig', () => ({
   createDomainConfig: jest.fn(() => ({ paymentMethodsOrder: 'cards_first', copy: {}, thumbnails: {} })),
 }));
 
@@ -111,9 +117,9 @@ describe('super-token/bootstrap — custom-checkout-handler-missing metric timin
   });
 
   it('Given the SDK is already present before async variant resolution, When bootstrap starts, Then the real runtime is composed before the readiness watcher starts', () => {
-    const platform = require('@super-token/adapters/platform');
+    const { SdkReadinessWatcher } = require('@super-token/adapters/platform/SdkReadinessWatcher');
     const runtime = require('@super-token/adapters/runtime/SuperTokenTriggerHandler');
-    const watcherStart = platform.SdkReadinessWatcher.mock.results[0].value.start;
+    const watcherStart = SdkReadinessWatcher.mock.results[0].value.start;
 
     expect(runtime.SuperTokenTriggerHandler).toHaveBeenCalledTimes(1);
     expect(watcherStart).toHaveBeenCalledTimes(1);

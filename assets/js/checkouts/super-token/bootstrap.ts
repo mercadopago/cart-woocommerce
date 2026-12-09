@@ -15,8 +15,8 @@
  * typed session adapters (guarded so it never rebuilds them) and the delegation seams keep a
  * fallback path so stores stay safe if a seam fails.
  */
-import { CoreMonitorMetricsAdapter } from '@super-token/adapters/platform';
-import type { SuperTokenDomainParams } from '@super-token/adapters/platform';
+import { CoreMonitorMetricsAdapter } from '@super-token/adapters/platform/CoreMonitorMetricsAdapter';
+import type { SuperTokenDomainParams } from '@super-token/adapters/platform/createDomainConfig';
 import { SUPER_TOKEN_JS_VERSION } from '@super-token/adapters/platform/constants';
 import type { SuperTokenBundleParams } from '@super-token/types/external-globals';
 import { publishLegacyDelegationSeams } from '@super-token/composition/legacyDelegationSeams';

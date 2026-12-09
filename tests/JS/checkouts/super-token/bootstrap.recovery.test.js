@@ -10,11 +10,17 @@
 const mockPublish = jest.fn();
 const noop = jest.fn();
 
-jest.mock('@super-token/adapters/platform', () => ({
+jest.mock('@super-token/adapters/platform/CoreMonitorMetricsAdapter', () => ({
   CoreMonitorMetricsAdapter: jest.fn().mockImplementation(() => ({ kind: 'metrics', sendMetric: jest.fn() })),
+}));
+jest.mock('@super-token/adapters/platform/SdkReadinessWatcher', () => ({
   SdkReadinessWatcher: jest.fn().mockImplementation(() => ({ start: jest.fn(), recoverIfSdkIsNowAvailable: jest.fn() })),
-  InitializationHealthChecker: jest.fn().mockImplementation(() => ({ check: jest.fn() })),
   CARD_FORM_MOUNTED_EVENT: 'mp_card_form_mounted',
+}));
+jest.mock('@super-token/adapters/platform/InitializationHealthChecker', () => ({
+  InitializationHealthChecker: jest.fn().mockImplementation(() => ({ check: jest.fn() })),
+}));
+jest.mock('@super-token/adapters/platform/createDomainConfig', () => ({
   createDomainConfig: jest.fn(() => ({ paymentMethodsOrder: 'cards_first', copy: {}, thumbnails: {} })),
 }));
 
@@ -63,7 +69,7 @@ jest.mock('@super-token/adapters/view', () => ({
   createVariantViewDeps: jest.fn(() => ({})),
 }));
 
-const platform = require('@super-token/adapters/platform');
+const { SdkReadinessWatcher } = require('@super-token/adapters/platform/SdkReadinessWatcher');
 const runtimeTriggerHandler = require('@super-token/adapters/runtime/SuperTokenTriggerHandler');
 
 describe('super-token/bootstrap — SDK late-recovery wires composition into the watcher', () => {
@@ -87,7 +93,7 @@ describe('super-token/bootstrap — SDK late-recovery wires composition into the
       await Promise.resolve();
     }
 
-    watcherComposeCallback = platform.SdkReadinessWatcher.mock.results[0].value.start.mock.calls[0][0];
+    watcherComposeCallback = SdkReadinessWatcher.mock.results[0].value.start.mock.calls[0][0];
   });
 
   afterAll(() => {

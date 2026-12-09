@@ -89,6 +89,12 @@ class Seller
         $this->logs      = $logs;
     }
 
+    public function getConfiguredSiteId(): string
+    {
+        $siteId = $this->options->get(self::SITE_ID, '');
+        return is_string($siteId) ? strtoupper($siteId) : '';
+    }
+
     /**
      * May perform one HTTP call to fetchUserData on the first request for merchants migrated
      * from the old plugin where _site_id_v1 was never populated via OAuth. The recovered
@@ -108,7 +114,7 @@ class Seller
             return $this->cachedSiteId;
         }
 
-        $siteId = strtoupper($this->options->get(self::SITE_ID, ''));
+        $siteId = $this->getConfiguredSiteId();
         if (!empty($siteId)) {
             return $this->cachedSiteId = $siteId;
         }

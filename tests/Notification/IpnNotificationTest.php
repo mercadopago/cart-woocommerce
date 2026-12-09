@@ -173,9 +173,14 @@ class IpnNotificationTest extends TestCase
                 'payment_method_id' => random()->word(),
             ]);
 
-            $this->notification->expects()->getPaymentInfo($payment['id'])->twice()->andReturn([
-                'coupon_amount' => $coupon = random()->numberBetween()
-            ]);
+            $coupon = random()->numberBetween();
+            $this->notification->seller = Mockery::mock(Seller::class);
+            $this->notification->seller->shouldReceive('getCredentialsAccessToken')->andReturn('synthetic-ipn-credential');
+            $this->notification->requester = Mockery::mock(Requester::class);
+            $this->notification->requester->expects()
+                ->get('/v1/payments/' . $payment['id'], ['Authorization: Bearer synthetic-ipn-credential'])
+                ->twice()
+                ->andReturn(new Response(200, [], '', ['coupon_amount' => $coupon]));
 
             $this->notification
                 ->expects()
@@ -316,7 +321,7 @@ class IpnNotificationTest extends TestCase
         return $cases;
     }
 
-    public function testGetPaymentInfo(): void
+    public function testGetPaymentInfoReturnsThePaymentWithoutObservingIt(): void
     {
         $this->notification->seller = Mockery::mock(Seller::class)
             ->expects()
@@ -327,6 +332,8 @@ class IpnNotificationTest extends TestCase
         $id = random()->numberBetween();
 
         $resource = ['id' => (string) $id, 'coupon_amount' => 10, 'status' => 'approved'];
+        $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
+        $this->notification->orderStatus->shouldNotReceive('observeCancellationPayment');
 
         $this->notification->requester = Mockery::mock(Requester::class)
             ->expects()
@@ -341,6 +348,50 @@ class IpnNotificationTest extends TestCase
             ->getMock();
 
         $this->assertSame($resource, $this->notification->getPaymentInfo($id));
+    }
+
+    /** @dataProvider cancellationEvidenceProvider */
+    public function testNotificationOnlyObservesSuccessfulMatchingApprovals(array $responses, int $observed): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('update_meta_data');
+        $order->shouldReceive('save')->once();
+        $this->notification->seller = Mockery::mock(Seller::class);
+        $this->notification->seller->shouldReceive('getCredentialsAccessToken')->andReturn('synthetic-ipn-credential');
+        $this->notification->requester = Mockery::mock(Requester::class);
+        $this->notification->requester->shouldReceive('get')->twice()
+            ->with('/v1/payments/201', ['Authorization: Bearer synthetic-ipn-credential'])
+            ->andReturn(...$responses);
+        $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
+        $this->notification->orderStatus->shouldReceive('observeCancellationPayment')->times($observed)
+            ->with($order, ['id' => 201, 'status' => 'approved']);
+
+        $this->assertSame('pending', $this->notification->getProcessedStatus($order, [
+            'shipping_cost' => 0,
+            'total_amount' => 100,
+            'payments' => [[
+                'id' => 201, 'status' => 'pending', 'date_created' => '2026-11-19T12:00:00Z',
+                'transaction_amount' => 100, 'total_paid_amount' => 0, 'amount_refunded' => 0,
+            ]],
+        ]));
+    }
+
+    public function cancellationEvidenceProvider(): array
+    {
+        $approved = new Response(200, [], '', ['id' => 201, 'status' => 'approved']);
+        $unavailable = new Response(500, [], '', $approved->getData());
+        $wrongId = new Response(200, [], '', ['id' => 202, 'status' => 'approved']);
+        $cancelled = new Response(200, [], '', ['id' => 201, 'status' => 'cancelled']);
+        $malformed = new Response(200, [], '', null);
+
+        return [
+            'matching approval on the status read' => [[$approved, $unavailable], 1],
+            'matching approval on the coupon read' => [[$unavailable, $approved], 1],
+            'unexpected payment' => [[$wrongId, $wrongId], 0],
+            'non-approved payment' => [[$cancelled, $cancelled], 0],
+            'HTTP failure' => [[$unavailable, $unavailable], 0],
+            'malformed response' => [[$malformed, $malformed], 0],
+        ];
     }
 
     public function testNotificationAddsPaymentTypesWithoutAnyExtraFetch(): void
@@ -425,7 +476,13 @@ class IpnNotificationTest extends TestCase
         $order = Mockery::mock(WC_Order::class)->expects()->get_status()->getMock();
         $data = ['shipping_cost' => 0, 'total_amount' => 100, 'payments' => [['id' => 601, 'status' => 'approved']]];
 
-        $this->notification->expects()->getPaymentInfo(601)->once()->andThrow(new \RuntimeException('timeout'));
+        $this->notification->seller = Mockery::mock(Seller::class);
+        $this->notification->seller->shouldReceive('getCredentialsAccessToken')->andReturn('synthetic-ipn-credential');
+        $this->notification->requester = Mockery::mock(Requester::class);
+        $this->notification->requester->expects()
+            ->get('/v1/payments/601', ['Authorization: Bearer synthetic-ipn-credential'])
+            ->once()
+            ->andThrow(new \RuntimeException('timeout'));
         $this->notification->shouldNotReceive('processStatus');
 
         $this->expectException(\RuntimeException::class);

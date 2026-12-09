@@ -201,6 +201,8 @@ class StoreTranslations
             'test_mode_link_text'        => __('See the rules for the test mode.', 'woocommerce-mercadopago'),
             'pay_with_mp_title'          => __('Pay with Mercado Pago', 'woocommerce-mercadopago'),
             'cancel_url_text'            => __('Cancel order', 'woocommerce-mercadopago'),
+            'recovery_cart'              => __('View cart', 'woocommerce-mercadopago'),
+            'recovery_order'             => __('Pay for order', 'woocommerce-mercadopago'),
             'benefits_title'             => __('Discover how practical Mercado&nbsp;Pago is', 'woocommerce-mercadopago'),
             'first_benefit_description'  => __('<b>Pay with your saved cards</b> or account money without filling out personal details.', 'woocommerce-mercadopago'),
             'second_benefit_description' => __('<b>Buy safely</b> with your preferred payment method.', 'woocommerce-mercadopago'),
@@ -732,12 +734,19 @@ class StoreTranslations
             'buyer_rejected_by_bank'                        => _x('<strong>The card issuing bank declined the payment</strong><br>We recommended paying with another payment method or contact your bank.', 'card checkout', 'woocommerce-mercadopago'),
             'buyer_cc_rejected_blacklist'                   => _x('<strong>For safety reasons, the card issuing bank declined the payment</strong><br>We recommended paying with your usual payment method and device for online purchases.', 'card checkout', 'woocommerce-mercadopago'),
             'buyer_default'                                 => _x('<strong>Your payment was declined because something went wrong</strong><br>We recommended trying again or paying with another method.', 'card checkout', 'woocommerce-mercadopago'),
+            'buyer_checkout_pro_preference_unavailable'     => self::preferenceUnavailableMessage(),
+            'buyer_gift_card_redemption_unavailable'        => __('The gift card redemption could not be confirmed. Apply your gift card again at checkout or contact the store.', 'woocommerce-mercadopago'),
             'buyer_yape_default'                            => __('<strong>Yape declined your payment</strong><br>Your payment could not be processed. Please try again or choose another payment method.', 'woocommerce-mercadopago'),
             'buyer_yape_cc_rejected_call_for_authorize'     => __('<strong>Yape declined your payment</strong><br>Your payment could not be processed. You can contact Yape to find out why or try again with this or another payment method.', 'woocommerce-mercadopago'),
             'buyer_yape_cc_unsupported_unsupported'         => __('<strong>Yape declined your payment</strong><br>Your payment was rejected because something went wrong. We recommend trying again or paying with another method.', 'woocommerce-mercadopago'),
             'buyer_yape_cc_amount_rate_limit_exceeded'      => __('<strong>Yape declined your payment</strong><br>This payment exceeds your daily limit for online purchases with Yape. We recommend paying with another method or trying again tomorrow.', 'woocommerce-mercadopago'),
             'buyer_yape_cc_rejected_max_attempts'           => __('<strong>Yape declined your payment</strong><br>After three incorrect approval codes, the payment can\'t be done with Yape for your safety. Pay with another method or try again in 24 hours.', 'woocommerce-mercadopago'),
         ];
+    }
+
+    public static function preferenceUnavailableMessage(): string
+    {
+        return __('We could not prepare your payment. Please try again or contact the store.', 'woocommerce-mercadopago');
     }
 
     /**

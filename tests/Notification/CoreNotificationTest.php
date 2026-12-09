@@ -1038,7 +1038,7 @@ class CoreNotificationTest extends TestCase
 
         $orderStatus = Mockery::mock(OrderStatus::class)->makePartial();
         $orderStatus->expects()
-            ->processStatus('approved', $data, $order, Mockery::type('string'))
+            ->processStatus('approved', $data, $order, Mockery::type('string'), 'core')
             ->andReturn(true);
 
         $logs = Mockery::mock(Logs::class);

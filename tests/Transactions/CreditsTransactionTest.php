@@ -70,6 +70,22 @@ class CreditsTransactionTest extends TestCase
         ];
     }
 
+    public function testConfirmedGiftCardAdjustsTheChargeItems(): void
+    {
+        $fixture = $this->prepareTransactionPayloadFixture(CreditsGateway::class);
+        $transaction = new CreditsTransaction($fixture['gateway'], $fixture['order'], [
+            'gift_card' => 30.0,
+            'payable' => 70.0,
+        ]);
+        $payload = $transaction->transaction;
+
+        $this->assertSame(105.0, array_sum(array_map(
+            static fn (array $item): float => $item['quantity'] * $item['unit_price'],
+            $payload['items']
+        )));
+        $this->assertSame('onboarding_credits', $payload['purpose']);
+    }
+
     public function testExtendInternalMetadata(): void
     {
         $this->transaction->extendInternalMetadata(

@@ -2,6 +2,7 @@
 
 namespace MercadoPago\Woocommerce\Tests\Gateways;
 
+use MercadoPago\Woocommerce\Exceptions\InvalidCheckoutDataException;
 use MercadoPago\Woocommerce\Tests\Traits\GatewayMock;
 use Mockery\Exception\BadMethodCallException;
 use PHPUnit\Framework\TestCase;
@@ -27,6 +28,26 @@ class BasicGatewayTest extends TestCase
      * @var \Mockery\MockInterface|BasicGateway
      */
     private $gateway;
+
+    private function orderWithoutGiftCard($order): void
+    {
+        $order->allows('get_items')->with('pw_gift_card')->andReturn([]);
+        $dataStore = Mockery::mock('WC_Data_Store');
+        $dataStore->allows('read_items')->with($order, 'pw_gift_card')->andReturn([]);
+        $order->allows('get_data_store')->andReturn($dataStore);
+    }
+
+    private function orderWithUnconfirmedGiftCard($order, bool $failed): void
+    {
+        $gift = Mockery::mock('WC_Order_Item_PW_Gift_Card');
+        $gift->allows('get_type')->andReturn('pw_gift_card');
+        $gift->allows('get_amount')->andReturn('30');
+        $gift->allows('get_id')->andReturn(101);
+        WP_Mock::userFunction('wc_get_order_item_meta')->with(101, '_pw_gift_card_debited', true)->andReturn('');
+        $order->allows('get_items')->with('pw_gift_card')->andReturn([$gift]);
+        $order->allows('has_status')->with('failed')->andReturn($failed);
+        WP_Mock::onFilter('pwgc_to_order_currency')->with('30', $order)->reply('30');
+    }
 
     private function processPaymentMock(bool $isBlocks): void
     {
@@ -70,6 +91,7 @@ class BasicGatewayTest extends TestCase
     public function testProcessPaymentRedirect(bool $isBlocks)
     {
         $this->processPaymentMock($isBlocks);
+        $this->orderWithoutGiftCard($this->order);
 
         // Mock get_id() specifically for this test
         $this->order->shouldReceive('get_id')
@@ -106,6 +128,7 @@ class BasicGatewayTest extends TestCase
     public function testProcessPaymentDoesNotPersistPreferenceWhenCreationFails(): void
     {
         $this->processPaymentMock(false);
+        $this->orderWithoutGiftCard($this->order);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(1)
@@ -129,6 +152,25 @@ class BasicGatewayTest extends TestCase
             ]);
 
         $this->assertSame('fail', $this->gateway->process_payment(1)['result']);
+    }
+
+    /**
+     * @testWith [true]
+     *           [false]
+     */
+    public function testRedirectBlocksUnconfirmedGiftCardBeforePreferenceCreation(bool $failed): void
+    {
+        $order = Mockery::mock('WC_Order');
+        $this->orderWithUnconfirmedGiftCard($order, $failed);
+        $this->gateway->mercadopago->orderMetadata->shouldReceive('markPaymentAsBlocks')->once();
+        $this->gateway->mercadopago->orderMetadata->shouldNotReceive('addPreferenceId');
+        $this->gateway->mercadopago->hooks->options->shouldReceive('getGatewayOption')->andReturn('redirect');
+        Mockery::mock('overload:' . BasicTransaction::class)->shouldNotReceive('createPreference');
+        $this->gateway->shouldReceive('processReturnFail')
+            ->with(Mockery::type(InvalidCheckoutDataException::class), 'buyer_gift_card_redemption_unavailable', BasicGateway::LOG_SOURCE, Mockery::type('array'), true)
+            ->andReturn(['result' => 'fail']);
+
+        $this->assertSame('fail', $this->gateway->proccessPaymentInternal($order)['result']);
     }
 
     public function testProcessPaymentFail()
@@ -248,6 +290,83 @@ class BasicGatewayTest extends TestCase
         $this->assertEquals('Translated error message', $result['message']);
     }
 
+    public function testRenderOrderFormShowsOnlyTheNoticeWhenGiftCardAmountsAreInconsistent(): void
+    {
+        $order = Mockery::mock('WC_Order');
+        $gift = Mockery::mock('WC_Order_Item_PW_Gift_Card');
+        $gift->expects()->get_type()->andReturn('pw_gift_card');
+        $gift->expects()->get_amount()->andReturn('30');
+        $gift->expects()->get_id()->andReturn(101);
+        WP_Mock::onFilter('pwgc_to_order_currency')->with('30', $order)->reply('30');
+        WP_Mock::userFunction('wc_get_order_item_meta')->with(101, '_pw_gift_card_debited', true)->andReturn('1');
+        WP_Mock::userFunction('wc_get_price_decimals')->andReturn(2);
+        $order->expects()->get_items('pw_gift_card')->andReturn([$gift]);
+        $order->expects()->has_status('failed')->andReturn(false);
+        $order->expects()->get_total()->andReturn('75');
+        $order->expects()->get_items()->withNoArgs()->andReturn([]);
+        $order->expects()->get_fees()->andReturn([]);
+        $order->expects()->get_shipping_total()->andReturn('100');
+        $order->expects()->get_cart_tax()->andReturn('0');
+        $order->expects()->get_shipping_tax()->andReturn('0');
+        $order->shouldNotReceive('get_checkout_payment_url');
+        WP_Mock::userFunction('wc_get_cart_url')->never();
+        $this->gateway->storeTranslations = [];
+        WP_Mock::userFunction('wc_get_order')->with(1)->andReturn($order);
+        $printedNotice = null;
+        WP_Mock::userFunction('wc_print_notice')->andReturnUsing(static function (string $message, string $type) use (&$printedNotice) {
+            $printedNotice = [$message, $type];
+        });
+
+        Mockery::mock('overload:' . BasicTransaction::class)->shouldNotReceive('createPreference');
+        $this->gateway->shouldReceive('processReturnFail')
+            ->with(Mockery::type(InvalidCheckoutDataException::class), 'buyer_checkout_pro_preference_unavailable', BasicGateway::LOG_SOURCE)
+            ->andReturn(['message' => 'We could not prepare your payment.'])
+            ->once();
+        $this->gateway->mercadopago->hooks->template->shouldNotReceive('getWoocommerceTemplate');
+        $this->gateway->mercadopago->orderMetadata->shouldNotReceive('addPreferenceId');
+
+        $this->gateway->renderOrderForm(1);
+
+        $this->assertSame([
+            'We could not prepare your payment.',
+            'error',
+        ], $printedNotice);
+    }
+
+    /**
+     * @testWith [true]
+     *           [false]
+     */
+    public function testRenderOrderFormPointsToCartWhenGiftCardRedemptionNeedsConfirmation(bool $failed): void
+    {
+        $order = Mockery::mock('WC_Order');
+        $this->orderWithUnconfirmedGiftCard($order, $failed);
+        $order->shouldNotReceive('get_checkout_payment_url');
+        WP_Mock::userFunction('wc_get_order')->with(1)->andReturn($order);
+        WP_Mock::userFunction('wc_get_cart_url')->andReturn('https://shop.example/cart/');
+        WP_Mock::userFunction('esc_url')->with('https://shop.example/cart/')->andReturnArg(0);
+        WP_Mock::userFunction('esc_html')->with('View cart')->andReturn('View cart');
+        $this->gateway->storeTranslations = ['recovery_cart' => 'View cart'];
+        $printedNotice = null;
+        WP_Mock::userFunction('wc_print_notice')->andReturnUsing(static function (string $message, string $type) use (&$printedNotice) {
+            $printedNotice = [$message, $type];
+        });
+
+        Mockery::mock('overload:' . BasicTransaction::class)->shouldNotReceive('createPreference');
+        $this->gateway->allows('processReturnFail')
+            ->with(Mockery::type(InvalidCheckoutDataException::class), 'buyer_gift_card_redemption_unavailable', BasicGateway::LOG_SOURCE)
+            ->andReturn(['message' => 'The gift card redemption could not be confirmed.']);
+        $this->gateway->mercadopago->hooks->template->shouldNotReceive('getWoocommerceTemplate');
+        $this->gateway->mercadopago->orderMetadata->shouldNotReceive('addPreferenceId');
+
+        $this->gateway->renderOrderForm(1);
+
+        $this->assertSame([
+            'The gift card redemption could not be confirmed. <a href="https://shop.example/cart/">View cart</a>',
+            'error',
+        ], $printedNotice);
+    }
+
     public function testRenderOrderForm()
     {
         $preferenceId = 123;
@@ -258,6 +377,7 @@ class BasicGatewayTest extends TestCase
         $gateway = Mockery::mock(BasicGateway::class)->makePartial()->shouldAllowMockingProtectedMethods();
 
         $order = Mockery::mock('WC_Order');
+        $this->orderWithoutGiftCard($order);
         $order->shouldReceive('get_cancel_order_url')
             ->once()
             ->andReturn($cancelOrderUrl);

@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 
-const PUBLIC_EXPORT_COMMIT = '500a98471610b247c91aee49ede8d0f079011cec';
+const PUBLIC_EXPORT_COMMIT = 'a096cf1ebafeed78318107c02d0a3b8aaf9e3c58';
 function present(filename) {
   try { return fs.lstatSync(filename); } catch (error) {
     if (error.code === 'ENOENT') return null;

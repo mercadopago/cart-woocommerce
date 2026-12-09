@@ -173,6 +173,8 @@ class ErrorMessages
             'buyer_rejected_by_bank'                    => $this->storeTranslations->buyerRefusedMessages['buyer_rejected_by_bank'],
             'buyer_cc_rejected_blacklist'               => $this->storeTranslations->buyerRefusedMessages['buyer_cc_rejected_blacklist'],
             'buyer_default'                             => $this->storeTranslations->buyerRefusedMessages['buyer_default'],
+            'buyer_checkout_pro_preference_unavailable' => $this->storeTranslations->buyerRefusedMessages['buyer_checkout_pro_preference_unavailable'],
+            'buyer_gift_card_redemption_unavailable'    => $this->storeTranslations->buyerRefusedMessages['buyer_gift_card_redemption_unavailable'],
             'buyer_yape_default'                        => $this->storeTranslations->buyerRefusedMessages['buyer_yape_default'],
             'buyer_yape_cc_rejected_call_for_authorize' => $this->storeTranslations->buyerRefusedMessages['buyer_yape_cc_rejected_call_for_authorize'],
             'buyer_yape_cc_unsupported_unsupported'     => $this->storeTranslations->buyerRefusedMessages['buyer_yape_cc_unsupported_unsupported'],

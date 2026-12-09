@@ -126,6 +126,13 @@ class WoocommerceMercadoPagoTest extends TestCase
         WP_Mock::expectActionAdded('mp_smart_pix_reconcile_order', WP_Mock\Functions::type(\Closure::class), 10, 2);
         WP_Mock::expectActionAdded('woocommerce_blocks_payment_method_type_registration', WP_Mock\Functions::type(\Closure::class));
         WP_Mock::expectActionAdded('template_redirect', WP_Mock\Functions::type(\Closure::class), 1);
+        WP_Mock::expectFilterAdded(
+            'woocommerce_create_order',
+            [Helpers\CheckoutProRecovery::class, 'beforeClassicOrderCreation'],
+            100,
+            2
+        );
+        WP_Mock::expectActionAdded('woocommerce_resume_order', [Helpers\CheckoutProRecovery::class, 'guardClassicOrderResume']);
         WP_Mock::expectFilterAdded('woocommerce_my_account_my_orders_actions', WP_Mock\Functions::type(\Closure::class), 50, 2);
         foreach ([
             'woocommerce_valid_order_statuses_for_payment' => 'filterValidStatusesForPayment',

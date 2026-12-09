@@ -17,6 +17,9 @@ import {
 } from '@super-token/core/checkoutSession/ErrorClassification';
 import type { PaymentMethod } from '@super-token/types/external-globals';
 
+/** Checkout adapter that started the finalization. */
+export type SubmittingCheckout = 'classic' | 'blocks';
+
 export type FinalizeStatus = 'success' | 'validation_error' | 'recoverable_error' | 'fatal_error';
 
 export interface FinalizeResult {
@@ -37,7 +40,7 @@ export interface FinalizationPaymentMethods {
   validateInstallmentSelection(): boolean;
   /** Telemetry only; optional so a caller-supplied subset without it still finalizes. */
   reportInstallmentsMismatch?(): void;
-  updateSecurityCode(): Promise<void>;
+  updateSecurityCode(submittedFrom?: SubmittingCheckout): Promise<void>;
   unmountCardForm(): void;
 }
 
@@ -52,11 +55,13 @@ export interface FinalizeContext {
   authenticator: FinalizationAuthenticator | null | undefined;
   /** Classic order-pay-page unmounts the card form before authorizing; false on Blocks. */
   isOrderPayPage: boolean;
+  /** Telemetry label of the finalizing adapter; omitted callers keep registry detection. */
+  submittedFrom?: SubmittingCheckout;
 }
 
 export class FinalizeSuperTokenPayment {
   async execute(ctx: FinalizeContext): Promise<FinalizeResult> {
-    const { paymentMethods, authenticator, isOrderPayPage } = ctx;
+    const { paymentMethods, authenticator, isOrderPayPage, submittedFrom } = ctx;
 
     try {
       if (!paymentMethods) {
@@ -89,7 +94,7 @@ export class FinalizeSuperTokenPayment {
         paymentMethods.unmountCardForm();
       }
 
-      await paymentMethods.updateSecurityCode();
+      await paymentMethods.updateSecurityCode(submittedFrom);
       await authenticator.authorizePayment(activeMethod.token);
       authenticator.setSuperTokenValidation(true);
 

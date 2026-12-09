@@ -16,13 +16,13 @@ class BasicTransaction extends AbstractPreferenceTransaction
      *
      * @param AbstractGateway $gateway
      * @param WC_Order $order
+     * @param array{gift_card: float, payable: float}|null $giftCardAmounts Validated PW amounts, or null when no redemption exists.
      *
      * @throws Exception
      */
-    public function __construct(AbstractGateway $gateway, WC_Order $order)
+    public function __construct(AbstractGateway $gateway, WC_Order $order, ?array $giftCardAmounts)
     {
-        parent::__construct($gateway, $order);
-
+        parent::__construct($gateway, $order, $giftCardAmounts);
         $this->setPaymentMethodsTransaction();
     }
 

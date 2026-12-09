@@ -3,6 +3,36 @@
 require $argv[1] . '/vendor/autoload.php';
 require_once __DIR__ . '/php-shapes.php';
 require_once __DIR__ . '/php-compilation-context.php';
+// Read the exact php-code-coverage 9.2.32 transport as data, without compiling its payload.
+function coverageReadNativeArtifact(string $filename)
+{
+    $prefix = "<?php\nreturn \\unserialize(<<<'END_OF_COVERAGE_SERIALIZATION'\n";
+    $suffix = "\nEND_OF_COVERAGE_SERIALIZATION\n);";
+    $stream = fopen($filename, 'rb');
+    if ($stream === false) {
+        throw new RuntimeException('Cannot read PHPUnit coverage artifact');
+    }
+    try {
+        $stat = fstat($stream);
+        if ($stat === false || $stat['size'] <= strlen($prefix) + strlen($suffix)
+            || fread($stream, strlen($prefix)) !== $prefix
+            || fseek($stream, -strlen($suffix), SEEK_END) !== 0
+            || fread($stream, strlen($suffix)) !== $suffix) {
+            throw new RuntimeException('Invalid PHPUnit coverage artifact wrapper');
+        }
+        $payloadLength = $stat['size'] - strlen($prefix) - strlen($suffix);
+        if (fseek($stream, strlen($prefix), SEEK_SET) !== 0) {
+            throw new RuntimeException('Cannot read PHPUnit coverage artifact');
+        }
+        $payload = stream_get_contents($stream, $payloadLength);
+        if ($payload === false || strlen($payload) !== $payloadLength) {
+            throw new RuntimeException('Cannot read complete PHPUnit coverage artifact');
+        }
+    } finally {
+        fclose($stream);
+    }
+    return unserialize($payload);
+}
 function coverageTestIds($filename)
 {
     $ids = [];
@@ -35,14 +65,14 @@ if ($testInventory) {
     }
 }
 $compilation = coverageCompilationExportReceipts($context);
-$coverage = require $argv[2];
+$coverage = coverageReadNativeArtifact($argv[2]);
 if (!$coverage instanceof \SebastianBergmann\CodeCoverage\CodeCoverage) {
     throw new RuntimeException('Invalid PHPUnit coverage artifact');
 }
 $knownGraphs = [];
 coverageAssertCompatible($knownGraphs, $coverage, $argv[2]);
 foreach (array_slice($argv, 4) as $artifact) {
-    $part = require $artifact;
+    $part = coverageReadNativeArtifact($artifact);
     if (!$part instanceof \SebastianBergmann\CodeCoverage\CodeCoverage) {
         throw new RuntimeException('Invalid PHPUnit partition artifact');
     }

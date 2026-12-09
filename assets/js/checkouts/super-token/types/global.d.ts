@@ -166,7 +166,8 @@ declare global {
     mpCustomCheckoutHandler?: {
       cardForm?: {
         createLoadSpinner(): void;
-        removeLoadSpinner(): void;
+        // `immediate` skips the wait for a pending Super Token load.
+        removeLoadSpinner(options?: { immediate?: boolean }): void;
         formMounted?: boolean;
         initCardForm(amount: string | null): void;
         form?: { unmount(): void };

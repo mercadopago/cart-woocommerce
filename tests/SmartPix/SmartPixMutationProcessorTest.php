@@ -284,7 +284,14 @@ class SmartPixMutationProcessorTest extends TestCase
         $this->client->shouldReceive('cancel')->once()->with($this->request() + ['operation_context' => $this->mutationContext()])
             ->andReturn($this->response('cancel'));
         $this->operations->shouldReceive('finish')->once()->with($this->order, Mockery::type('array'), 'succeeded');
-        $this->assertTrue($this->processor()->cancel($this->order, true)['success']);
+        $observed = [];
+        $result = $this->processor()->cancel($this->order, true, function (string $paymentState) use (&$observed): void {
+            $observed[] = [$paymentState, count($this->approvals)];
+            throw new RuntimeException('Telemetry failed before applying the terminal status.');
+        });
+        $this->assertTrue($result['success']);
+        $this->assertSame([['cancelled', 0]], $observed);
+        $this->assertCount(1, $this->approvals);
         $this->assertSame(['smart_pix_pending_expiration', 'cancel_requested', null], $this->metrics[0]);
     }
 
@@ -337,8 +344,12 @@ class SmartPixMutationProcessorTest extends TestCase
         $this->operations->shouldReceive('finish')->once()->with($this->order, Mockery::type('array'), 'succeeded');
 
         // When Orders confirms a canonical rejection, then apply the failure through the shared applicator.
-        $result = $this->processor()->cancel($this->order);
+        $observed = [];
+        $result = $this->processor()->cancel($this->order, false, function (string $paymentState) use (&$observed): void {
+            $observed[] = [$paymentState, count($this->approvals)];
+        });
         $this->assertSame(['success' => true, 'reason' => 'remote_terminal_confirmed'], $result);
+        $this->assertSame([['rejected', 0]], $observed);
         $this->assertCount(1, $this->approvals);
         $this->assertSame('rejected', $this->approvals[0][2]['payments'][0]['state']);
         $this->assertArrayNotHasKey('order_context', $this->approvals[0][2]);
@@ -361,7 +372,12 @@ class SmartPixMutationProcessorTest extends TestCase
         $this->client->shouldReceive('cancel')->once()->andReturn($this->rejection('insufficient_amount'));
         $this->operations->shouldReceive('finish')->once()->with($this->order, Mockery::type('array'), 'succeeded');
 
-        $this->assertTrue($this->processor()->cancel($this->order)['success']);
+        $observed = [];
+        $result = $this->processor()->cancel($this->order, false, static function (string $paymentState) use (&$observed): void {
+            $observed[] = $paymentState;
+        });
+        $this->assertTrue($result['success']);
+        $this->assertSame(['rejected'], $observed);
         $this->assertCount(1, $this->approvals);
         $this->assertSame('SMART_PIX_REJECTED_INSUFFICIENT_AMOUNT', $this->approvals[0][2]['error']['code']);
     }

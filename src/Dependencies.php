@@ -58,6 +58,8 @@ use MercadoPago\Woocommerce\HealthMonitor\ScriptHealthMonitor;
 use MercadoPago\Woocommerce\Libraries\Logs\Logs;
 use MercadoPago\Woocommerce\Libraries\Logs\Transports\File;
 use MercadoPago\Woocommerce\Libraries\Logs\Transports\Remote;
+use MercadoPago\Woocommerce\Order\CancellationObservationStore;
+use MercadoPago\Woocommerce\Order\OrderCancellationTelemetry;
 use MercadoPago\Woocommerce\Order\OrderShipping;
 use MercadoPago\Woocommerce\Order\OrderStatus;
 use MercadoPago\Woocommerce\Order\PixStatusRetry;
@@ -185,6 +187,8 @@ class Dependencies
 
     public OrderStatus $orderStatus;
 
+    private OrderCancellationTelemetry $cancellationTelemetry;
+
     public PixStatusRetry $pixStatusRetry;
 
     public PaymentReconciliation $paymentReconciliation;
@@ -255,6 +259,12 @@ class Dependencies
         $this->funnel                  = $this->setFunnel();
         $this->gatewayHook             = $this->setGateway();
         $this->nonceHelper             = $this->setNonce();
+        $this->cancellationTelemetry   = new OrderCancellationTelemetry(
+            $this->storeConfig,
+            $this->sellerConfig,
+            $this->orderMetadata,
+            new CancellationObservationStore()
+        );
         $this->orderStatus             = $this->setOrderStatus();
         $this->pixStatusRetry          = new PixStatusRetry(
             $this->orderStatus,
@@ -420,7 +430,11 @@ class Dependencies
             $this->orderMetadata,
             $this->sellerConfig,
             $this->requesterHelper,
-            $this->logs
+            $this->logs,
+            null,
+            null,
+            null,
+            $this->cancellationTelemetry
         );
     }
 
@@ -477,7 +491,8 @@ class Dependencies
             $this->orderStatus,
             $this->requesterHelper,
             $this->logs,
-            $this->smartPixOperations
+            $this->smartPixOperations,
+            $this->cancellationTelemetry
         );
     }
 
@@ -606,7 +621,8 @@ class Dependencies
             $this->requesterHelper,
             $this->logs,
             $this->smartPixOperations,
-            $this->smartPixOrderSync
+            $this->smartPixOrderSync,
+            $this->cancellationTelemetry
         );
     }
 

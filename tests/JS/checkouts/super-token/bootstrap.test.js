@@ -18,14 +18,20 @@ const mockPublishEnsureEmailListener = jest.fn();
 const mockPublishCheckoutValidationResolver = jest.fn();
 const mockPublishWooCommerceValidationErrors = jest.fn();
 
-jest.mock('@super-token/adapters/platform', () => ({
+jest.mock('@super-token/adapters/platform/CoreMonitorMetricsAdapter', () => ({
   CoreMonitorMetricsAdapter: jest.fn(),
+}));
+jest.mock('@super-token/adapters/platform/SdkReadinessWatcher', () => ({
   SdkReadinessWatcher: jest.fn().mockImplementation(() => ({
     start: mockStart,
     recoverIfSdkIsNowAvailable: mockRecover,
   })),
-  InitializationHealthChecker: jest.fn().mockImplementation(() => ({ check: mockCheck })),
   CARD_FORM_MOUNTED_EVENT: 'mp_card_form_mounted',
+}));
+jest.mock('@super-token/adapters/platform/InitializationHealthChecker', () => ({
+  InitializationHealthChecker: jest.fn().mockImplementation(() => ({ check: mockCheck })),
+}));
+jest.mock('@super-token/adapters/platform/createDomainConfig', () => ({
   createDomainConfig: jest.fn(() => ({ paymentMethodsOrder: 'cards_first', copy: {}, thumbnails: {} })),
 }));
 
@@ -49,7 +55,9 @@ jest.mock('@super-token/adapters/legacy/globalBridge', () => ({
   publishWooCommerceValidationErrors: mockPublishWooCommerceValidationErrors,
 }));
 
-const platform = require('@super-token/adapters/platform');
+const { CoreMonitorMetricsAdapter } = require('@super-token/adapters/platform/CoreMonitorMetricsAdapter');
+const { InitializationHealthChecker } = require('@super-token/adapters/platform/InitializationHealthChecker');
+const { SdkReadinessWatcher } = require('@super-token/adapters/platform/SdkReadinessWatcher');
 
 describe('super-token/bootstrap wiring', () => {
   beforeAll(async () => {
@@ -80,14 +88,14 @@ describe('super-token/bootstrap wiring', () => {
     expect(mockPublishEnsureEmailListener).toHaveBeenCalledTimes(1);
     expect(mockPublishCheckoutValidationResolver).toHaveBeenCalledTimes(1);
     expect(mockPublishWooCommerceValidationErrors).toHaveBeenCalledTimes(1);
-    expect(platform.CoreMonitorMetricsAdapter).toHaveBeenCalledTimes(1);
-    expect(platform.SdkReadinessWatcher).toHaveBeenCalledTimes(1);
-    expect(platform.InitializationHealthChecker).toHaveBeenCalledTimes(1);
+    expect(CoreMonitorMetricsAdapter).toHaveBeenCalledTimes(1);
+    expect(SdkReadinessWatcher).toHaveBeenCalledTimes(1);
+    expect(InitializationHealthChecker).toHaveBeenCalledTimes(1);
     expect(mockStart).toHaveBeenCalledTimes(1);
   });
 
   it('Given the health checker, When constructed, Then getInstances returns null until the legacy instances exist', () => {
-    const { getInstances } = platform.InitializationHealthChecker.mock.calls[0][0];
+    const { getInstances } = InitializationHealthChecker.mock.calls[0][0];
 
     expect(getInstances()).toBeNull();
 

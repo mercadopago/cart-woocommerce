@@ -1,11 +1,17 @@
 const mockPublish = jest.fn();
 const noop = jest.fn();
 
-jest.mock('@super-token/adapters/platform', () => ({
+jest.mock('@super-token/adapters/platform/CoreMonitorMetricsAdapter', () => ({
   CoreMonitorMetricsAdapter: jest.fn().mockImplementation(() => ({ kind: 'metrics' })),
+}));
+jest.mock('@super-token/adapters/platform/SdkReadinessWatcher', () => ({
   SdkReadinessWatcher: jest.fn().mockImplementation(() => ({ start: jest.fn(), recoverIfSdkIsNowAvailable: jest.fn() })),
-  InitializationHealthChecker: jest.fn().mockImplementation(() => ({ check: jest.fn() })),
   CARD_FORM_MOUNTED_EVENT: 'mp_card_form_mounted',
+}));
+jest.mock('@super-token/adapters/platform/InitializationHealthChecker', () => ({
+  InitializationHealthChecker: jest.fn().mockImplementation(() => ({ check: jest.fn() })),
+}));
+jest.mock('@super-token/adapters/platform/createDomainConfig', () => ({
   createDomainConfig: jest.fn(() => ({ paymentMethodsOrder: 'cards_first', copy: {}, thumbnails: {} })),
 }));
 

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.11.1] 2026-12-08
+### Added
+- Better diagnosis when a saved-card payment fails in Fast Payments after the security code is requested. Nothing changes for buyers.
+- Better tracking of automatic cancellations on orders that were already paid.
+### Fixed
+- PW WooCommerce Gift Cards: Checkout Pro, Wallet Button and Checkout Credits now charge only the remaining amount.
+- PW WooCommerce Gift Cards: after a failed payment, the classic checkout shows an error if it can't safely reuse the gift card.
+- Fast Payments: the card loading indicator now waits for saved payment methods before showing the card form.
+
 ## [8.11.0] 2026-12-02
 ### Added
 - Mercado Pago will gradually roll out the option for eligible buyers to pay directly in Checkout Pro with saved cards or their Mercado Pago balance.
@@ -25,22 +34,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [8.10.4] 2026-11-25
 ### Added
-- Add Spanish translations for Uruguay and Peru, with "Cuotas" for installments in Fast Payments and in the card checkout
+- Add Uruguayan Spanish translations with local wording and "Cuotas" in Fast Payments and the new-card checkout.
+- Add neutral Peruvian Spanish translations with "Cuotas" in Fast Payments, the new-card checkout and the rest of the plugin.
 
 ### Changed
-- Show the new Uruguay and Peru Fast Payments texts also on stores with older plugin versions, keeping the texts customized by the store
+- Update Uruguayan Fast Payments text on older plugin versions while preserving merchant customizations, selected payment methods and accessible card names.
+- Update Peruvian Fast Payments and installment copy to "Cuotas" on older plugin versions.
 
 ### Fixed
-- Prevent duplicate Mercado Pago registrations when the plugin is activated more than once at the same time
-- Keep the saved card security code on mobile when Fast Payments is active
-- Complete Fast Payments orders on stores whose theme or checkout plugin changes the checkout form
-- Show the full balance text in Fast Payments
-- Ask for an offline payment method outside Brazil and for the document in Uruguay before finishing the order, also on customized checkouts
-- Keep the document field format after checkout updates, without erasing what the buyer typed
-- Prevent a Pix order from being completed more than once when its payment status arrives several times
-- Prevent the same Pix refund from being counted more than once
-- Retry the Pix payment status update when it fails temporarily
-- Let the buyer fix the offline payment choice or the document and pay again on the order payment page after an error
+- Prevent concurrent store activation requests from creating duplicate Mercado Pago onboarding registrations.
+- Preserve saved-card CVV when mobile checkout recovery runs while Fast Payments is active.
+- Submit authorized Fast Payments orders when a theme or checkout extension omits WooCommerce checkout form data.
+- Correct incomplete Fast Payments balance labels.
+- Apply Uruguayan translations when the payment SDK uses a historical language fallback, preserving the store language chosen by the merchant.
+- Require an offline payment method outside Brazil and a document in Uruguay.
+- Keep offline payment validation working with customized layouts and repeated checkout updates.
+- Restore document masks after checkout updates without overwriting newer input.
+- Reject payment notifications larger than 16 KiB before processing them.
+- Prevent repeated or concurrent Pix status updates from completing the same order more than once.
+- Prevent repeated payment notifications from counting the same Pix refund more than once.
+- Retry pending Pix status updates after concurrent requests or temporary failures.
+- Keep the Order Pay Ticket form unlocked after an invalid submit, so the buyer can correct the offline payment choice or the document and submit again.
 
 ## [8.10.3] 2026-11-18
 ### Changed

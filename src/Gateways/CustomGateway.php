@@ -6,6 +6,7 @@ use Exception;
 use MercadoPago\Woocommerce\Exceptions\InvalidCheckoutDataException;
 use MercadoPago\Woocommerce\Exceptions\RejectedPaymentException;
 use MercadoPago\Woocommerce\Helpers\Arrays;
+use MercadoPago\Woocommerce\Helpers\CheckoutProRecovery;
 use MercadoPago\Woocommerce\Helpers\Form;
 use MercadoPago\Woocommerce\Helpers\Numbers;
 use MercadoPago\Woocommerce\Transactions\CustomTransaction;
@@ -16,6 +17,7 @@ use MercadoPago\Woocommerce\Helpers\Device;
 use MercadoPago\Woocommerce\Helpers\SubscriptionsHelper;
 use MercadoPago\Woocommerce\Helpers\WebhookUrl;
 use MercadoPago\Woocommerce\Hooks\Scripts;
+use MercadoPago\Woocommerce\Order\CheckoutProGiftCardAmounts;
 use MercadoPago\Woocommerce\SmartPix\Adapters\Telemetry\SmartPixEnvironment;
 
 if (!defined('ABSPATH')) {
@@ -29,6 +31,8 @@ class CustomGateway extends AbstractGateway
     public const WEBHOOK_API_NAME = 'WC_WooMercadoPago_Custom_Gateway';
 
     public const LOG_SOURCE = 'MercadoPago_CustomGateway';
+
+    public const WALLET_BUTTON_CHECKOUT_TYPE = 'wallet_button';
 
     protected const WALLET_BUTTON_ENABLED_OPTION = 'wallet_button';
 
@@ -2117,12 +2121,14 @@ window.mpSdkInstance = null;",
     {
         $checkout = $this->getCheckoutFormData($order);
 
+        $checkoutType = $checkout['checkout_type'];
+
         $handlers = [
-            'wallet_button' => fn() => $this->processWalletButtonCheckout($order),
+            self::WALLET_BUTTON_CHECKOUT_TYPE => fn() => $this->processWalletButtonCheckout($order),
             'super_token'   => fn() => $this->mercadopago->superTokenPaymentProcessor->process($this, $order, $checkout),
         ];
 
-        $handler = $handlers[$checkout['checkout_type']] ?? fn() => $this->processCustomCheckout($order, $checkout);
+        $handler = $handlers[$checkoutType] ?? fn() => $this->processCustomCheckout($order, $checkout);
 
         return $handler();
     }
@@ -2235,9 +2241,21 @@ window.mpSdkInstance = null;",
         if ($this->mercadopago->helpers->url->validateQueryVar('wallet_button')) {
             $order = wc_get_order($orderId);
 
-            $this->transaction = new WalletButtonTransaction($this, $order);
-
-            $preference = $this->transaction->createPreference();
+            try {
+                $this->transaction = new WalletButtonTransaction($this, $order, CheckoutProGiftCardAmounts::read($order));
+                $preference = $this->transaction->createPreference();
+            } catch (InvalidCheckoutDataException $error) {
+                $messageKey = CheckoutProRecovery::errorMessageKey($error);
+                $failure = parent::processReturnFail($error, $messageKey, self::LOG_SOURCE);
+                $message = CheckoutProRecovery::notice(
+                    $failure['message'],
+                    $messageKey,
+                    $order,
+                    $this->mercadopago->storeTranslations->basicCheckout
+                );
+                wc_print_notice($message, 'error');
+                return;
+            }
             if (isset($preference['id'])) {
                 $this->mercadopago->orderMetadata->addPreferenceId($order, $preference['id']);
             }

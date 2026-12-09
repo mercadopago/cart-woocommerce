@@ -66,7 +66,7 @@ class AbstractNotificationTest extends TestCase
         $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
         $this->notification->orderStatus->shouldReceive('processStatus')
             ->once()
-            ->with('approved', $data, $order, $gatewayClass)
+            ->with('approved', $data, $order, $gatewayClass, 'ipn')
             ->andReturn(true);
 
         $this->assertTrue($this->notification->processStatus('approved', $order, $data));

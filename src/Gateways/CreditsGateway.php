@@ -3,8 +3,10 @@
 namespace MercadoPago\Woocommerce\Gateways;
 
 use Exception;
+use MercadoPago\Woocommerce\Helpers\CheckoutProRecovery;
 use MercadoPago\Woocommerce\Helpers\CreditsPresentation;
 use MercadoPago\Woocommerce\Helpers\Template;
+use MercadoPago\Woocommerce\Order\CheckoutProGiftCardAmounts;
 use MercadoPago\Woocommerce\Transactions\CreditsTransaction;
 
 if (!defined('ABSPATH')) {
@@ -258,7 +260,7 @@ class CreditsGateway extends AbstractGateway
                 isset($_POST['wc-woo-mercado-pago-credits-new-payment-method']) ? "yes" : "no"
             );
 
-            $this->transaction  = new CreditsTransaction($this, $order);
+            $this->transaction  = new CreditsTransaction($this, $order, CheckoutProGiftCardAmounts::read($order));
 
             $this->mercadopago->logs->file->info('Customer being redirected to Mercado Pago.', self::LOG_SOURCE);
             $preference        = $this->transaction->createPreference();
@@ -273,7 +275,7 @@ class CreditsGateway extends AbstractGateway
         } catch (Exception $e) {
             return $this->processReturnFail(
                 $e,
-                'buyer_default',
+                CheckoutProRecovery::errorMessageKey($e),
                 self::LOG_SOURCE,
                 (array) $order,
                 true

@@ -25,6 +25,22 @@ class SpanishCatalogParityTest extends TestCase
 
     private const LOCALES = ['es', 'es_AR', 'es_CL', 'es_CO', 'es_MX', 'es_UY', 'es_PE', 'pt'];
 
+    public function testGiftCardRecoveryIsTranslatedInEveryShippedCatalog(): void
+    {
+        $messages = [
+            'The gift card redemption could not be confirmed. Apply your gift card again at checkout or contact the store.',
+            'We could not prepare your payment. Please try again or contact the store.',
+            'View cart',
+            'Pay for order',
+        ];
+        foreach (self::LOCALES as $locale) {
+            $catalog = $this->readMo($locale);
+            foreach ($messages as $message) {
+                $this->assertNotEmpty($catalog[$message] ?? null, "$locale is missing gift card recovery copy: $message");
+            }
+        }
+    }
+
     private const REGIONAL_SHARED_CARD_IDS = [
         'Pay in one tap<br>with your saved cards',
         'Use Mercado Pago\'s payment methods without real charges. ',

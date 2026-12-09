@@ -9,7 +9,8 @@ use WC_Order;
 
 abstract class AbstractPreferenceTransaction extends AbstractTransaction
 {
-    public function __construct(AbstractGateway $gateway, WC_Order $order)
+    /** @param array{gift_card: float, payable: float}|null $giftCardAmounts */
+    public function __construct(AbstractGateway $gateway, WC_Order $order, ?array $giftCardAmounts = null)
     {
         parent::__construct($gateway, $order);
 
@@ -44,6 +45,15 @@ abstract class AbstractPreferenceTransaction extends AbstractTransaction
         $this->setItemsTransaction($this->transaction['items']);
         $this->setShippingTransaction($this->transaction['items']);
         $this->setFeeTransaction($this->transaction['items']);
+        if ($giftCardAmounts !== null) {
+            $this->transaction['items'] = CheckoutProGiftCardAdjustment::apply(
+                $this->transaction['items'],
+                $this->countryConfigs['currency'],
+                $this->ratio,
+                $giftCardAmounts['gift_card'],
+                $giftCardAmounts['payable']
+            );
+        }
         $this->setAdditionalInfoTransaction();
     }
 

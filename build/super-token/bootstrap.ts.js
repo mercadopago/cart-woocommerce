@@ -219,7 +219,7 @@ function sendToCoreMonitor(metricName, payload, transport = 'fetch') {
 }
 ;// ./assets/js/checkouts/super-token/adapters/platform/constants.ts
 /** Canonical Super Token experience and telemetry stamp (PSW-4853). */
-const SUPER_TOKEN_JS_VERSION = '1.2.15';
+const SUPER_TOKEN_JS_VERSION = '1.2.16';
 const V21_VARIANT = 'v2.1';
 
 /** No confirmed assignment for this operation; legacy cookies are not current participation. */
@@ -628,7 +628,7 @@ const resolveErrorMessage = (errorCode, allowRetry, copy) => {
  * itself is not transmitted); `error_to_update_security_code` reports the payment-method
  * `id`, not its token — mirroring `error_to_mount_cvv_field`.
  */
-class CoreMonitorMetricsAdapter_CoreMonitorMetricsAdapter {
+class CoreMonitorMetricsAdapter {
   PLATFORM_NAME = 'woocommerce';
   CUSTOM_CHECKOUT_STEPS = {
     LOAD_SUPER_TOKEN: 'load_super_token',
@@ -1019,353 +1019,6 @@ class CoreMonitorMetricsAdapter_CoreMonitorMetricsAdapter {
     }));
   }
 }
-;// ./assets/js/checkouts/super-token/adapters/platform/createDomainConfig.ts
-/**
- * Composition-root mapper: turns the localized store params
- * (`wc_mercadopago_supertoken_bundle_params`) into the domain's `SuperTokenDomainConfig`
- * value object, so the core (PaymentMethodCatalog + PaymentMethodRegistry) never reads
- * `window.*`. The field mapping mirrors the legacy controller's SCREAMING_CASE reads
- * (`super-token-payment-methods.js` constructor) 1:1.
- */
-
-/**
- * The subset of `wc_mercadopago_supertoken_bundle_params` the domain config is built from.
- * Grounded in `getSuperTokenLocalizeData()` (CustomGateway.php) and the legacy controller reads.
- */
-
-function createDomainConfig(params) {
-  var _params$mercado_pago_, _ref, _params$interest_free, _params$interest_rate, _params$effective_tot, _params$iof_mlb_text, _params$borrowed_amou, _params$per_month, _params$per_year, _params$cat_mlm_text, _params$no_iva_text, _params$tna_mlm_text, _params$system_amorti, _params$cftea_mla_tex, _params$tna_mla_text, _params$tea_mla_text, _params$fixed_rate_te, _params$mp_logo_blue_, _params$mp_logo_dark_;
-  return {
-    siteId: params.site_id.toUpperCase(),
-    intl: params.intl,
-    currency: params.currency,
-    paymentMethodsOrder: params.payment_methods_order,
-    // This mapper is the domain's boundary against the localized store params. Older plugin
-    // versions still served the CDN bundle (< 8.8.0 for saved-methods/logo keys) may omit some
-    // keys, so coalesce here to keep a literal "undefined" out of the rendered UI. The core
-    // consumers stay clean of retro-compat concerns.
-    copy: {
-      accountMoneyText: params.account_money_text,
-      accountMoneyWalletWithInvestmentText: params.account_money_wallet_with_investment_text,
-      accountMoneyWalletText: params.account_money_wallet_text,
-      accountMoneyInvestmentText: params.account_money_investment_text,
-      accountMoneyAvailableText: params.account_money_available_text,
-      mercadoPagoCardName: params.mercado_pago_card_name,
-      mercadoPagoCreditCardName: (_params$mercado_pago_ = params.mercado_pago_credit_card_name) !== null && _params$mercado_pago_ !== void 0 ? _params$mercado_pago_ : '',
-      lastDigitsText: params.last_digits_text,
-      interestFreePartOneText: params.interest_free_part_one_text,
-      interestFreePartTwoText: params.interest_free_part_two_text,
-      // Legacy contract exposes this only nested under input_helper_message.installments.
-      installmentsInterestFreeOptionText: (_ref = (_params$interest_free = params.interest_free_option_text) !== null && _params$interest_free !== void 0 ? _params$interest_free : params.input_helper_message?.installments?.interest_free_option_text) !== null && _ref !== void 0 ? _ref : '',
-      consumerCreditsHint: {
-        interestRateMlb: (_params$interest_rate = params.interest_rate_mlb_text) !== null && _params$interest_rate !== void 0 ? _params$interest_rate : '',
-        effectiveTotalCostMlb: (_params$effective_tot = params.effective_total_cost_mlb_text) !== null && _params$effective_tot !== void 0 ? _params$effective_tot : '',
-        iofMlb: (_params$iof_mlb_text = params.iof_mlb_text) !== null && _params$iof_mlb_text !== void 0 ? _params$iof_mlb_text : '',
-        borrowedAmountMlb: (_params$borrowed_amou = params.borrowed_amount_mlb_text) !== null && _params$borrowed_amou !== void 0 ? _params$borrowed_amou : '',
-        perMonth: (_params$per_month = params.per_month) !== null && _params$per_month !== void 0 ? _params$per_month : '',
-        perYear: (_params$per_year = params.per_year) !== null && _params$per_year !== void 0 ? _params$per_year : '',
-        catMlm: (_params$cat_mlm_text = params.cat_mlm_text) !== null && _params$cat_mlm_text !== void 0 ? _params$cat_mlm_text : '',
-        noIvaMlm: (_params$no_iva_text = params.no_iva_text) !== null && _params$no_iva_text !== void 0 ? _params$no_iva_text : '',
-        tnaMlm: (_params$tna_mlm_text = params.tna_mlm_text) !== null && _params$tna_mlm_text !== void 0 ? _params$tna_mlm_text : '',
-        systemAmortizationMlm: (_params$system_amorti = params.system_amortization_mlm_text) !== null && _params$system_amorti !== void 0 ? _params$system_amorti : '',
-        cfteaMla: (_params$cftea_mla_tex = params.cftea_mla_text) !== null && _params$cftea_mla_tex !== void 0 ? _params$cftea_mla_tex : '',
-        tnaMla: (_params$tna_mla_text = params.tna_mla_text) !== null && _params$tna_mla_text !== void 0 ? _params$tna_mla_text : '',
-        teaMla: (_params$tea_mla_text = params.tea_mla_text) !== null && _params$tea_mla_text !== void 0 ? _params$tea_mla_text : '',
-        fixedRate: (_params$fixed_rate_te = params.fixed_rate_text) !== null && _params$fixed_rate_te !== void 0 ? _params$fixed_rate_te : ''
-      }
-    },
-    thumbnails: {
-      paymentMethodsThumbnails: params.payment_methods_thumbnails,
-      whiteCardPath: params.white_card_path,
-      yellowWalletPath: params.yellow_wallet_path,
-      yellowMoneyPath: params.yellow_money_path,
-      mpLogoBluePath: (_params$mp_logo_blue_ = params.mp_logo_blue_path) !== null && _params$mp_logo_blue_ !== void 0 ? _params$mp_logo_blue_ : '',
-      mpLogoDarkPath: (_params$mp_logo_dark_ = params.mp_logo_dark_path) !== null && _params$mp_logo_dark_ !== void 0 ? _params$mp_logo_dark_ : ''
-    }
-  };
-}
-;// ./assets/js/checkouts/super-token/adapters/platform/createPlatformAdapters.ts
-
-
-
-
-/** The platform edge the domain (TASK-006) is built on. */
-
-const PARAMS_FALLBACK = {
-  plugin_version: '',
-  platform_version: '',
-  site_id: '',
-  cust_id: '',
-  location: '',
-  platform_id: ''
-};
-
-/**
- * Step 1 of the composition root (TASK-005): build the platform adapters.
- *
- * All `window.*` reads happen here once so the individual adapters stay free of
- * globals and are testable with injected values. `params` defaults to
- * `window.wc_mercadopago_supertoken_bundle_params`; if neither is present the
- * metrics adapter is built with empty strings, which the Core Monitor endpoint
- * will reject — this is intentional fail-visible behaviour rather than silent
- * success with useless telemetry.
- */
-function createPlatformAdapters(options = {}) {
-  var _options$sdk, _options$superTokenJs, _ref, _options$params;
-  const sdk = (_options$sdk = options.sdk) !== null && _options$sdk !== void 0 ? _options$sdk : window.mpSdkInstance;
-  if (!sdk) {
-    // Fail-visible: the MP JS SDK is required to build the payment adapter. Casting
-    // undefined away would defer the failure to the first SDK call deep in the domain.
-    throw new Error('createPlatformAdapters: MP JS SDK instance unavailable (window.mpSdkInstance is undefined).');
-  }
-  const superTokenJsVersion = (_options$superTokenJs = options.superTokenJsVersion) !== null && _options$superTokenJs !== void 0 ? _options$superTokenJs : null;
-  const params = (_ref = (_options$params = options.params) !== null && _options$params !== void 0 ? _options$params : window.wc_mercadopago_supertoken_bundle_params) !== null && _ref !== void 0 ? _ref : PARAMS_FALLBACK;
-  return {
-    paymentSdk: new MpSdkAdapter(sdk),
-    metrics: new CoreMonitorMetricsAdapter(sdk, superTokenJsVersion, params),
-    dom: new WooDomAdapter()
-  };
-}
-;// ./assets/js/checkouts/super-token/adapters/platform/SdkReadinessWatcher.ts
-const MP_SDK_INSTANCE_READY_EVENT = 'mp_sdk_instance_ready';
-const CARD_FORM_MOUNTED_EVENT = 'mp_card_form_mounted';
-const FALLBACK_POLL_INTERVAL_MS = 50;
-const FALLBACK_POLL_MAX_WAIT_MS = 15000;
-const COMPOSE_RETRY_INTERVAL_MS = 1000;
-const INIT_SOURCE = {
-  ALREADY_READY: 'already_ready',
-  SDK_INSTANCE_EVENT: 'sdk_event',
-  SDK_INSTANCE_EVENT_AFTER_LEGACY_WINDOW: 'sdk_event_recovered',
-  FALLBACK_POLL: 'fallback_poll',
-  CARD_FORM_RECOVERY: 'card_form_recovery'
-};
-/**
- * Watches for the MP SDK instance and completes Super Token composition exactly once,
- * using three tiers in order of availability:
- *
- *   1. Already present at construction time  → compose immediately (ALREADY_READY)
- *   2. Arrives via `mp_sdk_instance_ready`   → compose on event (SDK_INSTANCE_EVENT
- *                                               or SDK_INSTANCE_EVENT_AFTER_LEGACY_WINDOW if >15s)
- *   3. Appears in `window.mpSdkInstance`     → discover on the 50ms poll (FALLBACK_POLL),
- *                                               retry failed composition every 1s, capped at 15s
- *
- * After the poll cap, temporary load delays can still be recovered via
- * recoverIfSdkIsNowAvailable() — call it at natural page checkpoints
- * (e.g. when the card form mounts) to give a second chance before giving up.
- *
- * Reports `super_token_sdk_loaded` and `super_token_init_source` (with elapsed_ms)
- * through the MetricsPort. Never writes to `window.*`.
- */
-class SdkReadinessWatcher {
-  initialized = false;
-  pendingCompose = null;
-  activePoll = null;
-  nextComposeAttemptAt = 0;
-  failedComposeAttempts = 0;
-  reportRetryExhausted = null;
-  constructor(deps) {
-    var _deps$readSdkInstance, _deps$now;
-    this.metrics = deps.metrics;
-    this.readSdkInstance = (_deps$readSdkInstance = deps.readSdkInstance) !== null && _deps$readSdkInstance !== void 0 ? _deps$readSdkInstance : () => window.mpSdkInstance;
-    this.now = (_deps$now = deps.now) !== null && _deps$now !== void 0 ? _deps$now : () => Date.now();
-    this.startedAt = this.now();
-  }
-
-  /**
-   * Begins watching for SDK availability and retries `compose` at a bounded cadence until the
-   * first successful composition.
-   * The compose callback is stored so recoverIfSdkIsNowAvailable() can use it later.
-   *
-   * Idempotent: a second call is silently ignored to guard against accidental
-   * double-registration of the event listener and poll (TASK-013 wiring safety).
-   *
-   * Note for TASK-013: in the already_ready path compose() is called synchronously
-   * and any exception it throws propagates out of start(). Wrap start() in a
-   * try-catch at the bundle entrypoint so a temporary compose failure does not abort
-   * the bundle bootstrap before recoverIfSdkIsNowAvailable() has a chance to retry.
-   */
-  start(compose, reportRetryExhausted) {
-    if (this.pendingCompose !== null) {
-      return;
-    }
-    this.pendingCompose = compose;
-    this.reportRetryExhausted = reportRetryExhausted !== null && reportRetryExhausted !== void 0 ? reportRetryExhausted : null;
-    if (this.readSdkInstance()) {
-      this.composeWith(INIT_SOURCE.ALREADY_READY);
-      if (this.initialized) {
-        return;
-      }
-    }
-    document.addEventListener(MP_SDK_INSTANCE_READY_EVENT, () => this.composeWith(INIT_SOURCE.SDK_INSTANCE_EVENT), {
-      once: true
-    });
-    this.activePoll = setInterval(() => {
-      if (this.readSdkInstance() && this.now() >= this.nextComposeAttemptAt) {
-        this.composeWith(INIT_SOURCE.FALLBACK_POLL);
-      }
-    }, FALLBACK_POLL_INTERVAL_MS);
-    setTimeout(() => {
-      if (this.activePoll !== null) {
-        clearInterval(this.activePoll);
-        this.activePoll = null;
-      }
-      if (!this.initialized && this.failedComposeAttempts > 0) {
-        this.reportRetryExhausted?.(this.failedComposeAttempts);
-      }
-    }, FALLBACK_POLL_MAX_WAIT_MS);
-  }
-
-  /**
-   * Registers a listener that calls recoverIfSdkIsNowAvailable() when the card form
-   * mounts. Call this after start() to cover the case where the SDK arrives after the
-   * 15s poll window.
-   *
-   * Intended wiring point for the composition root (TASK-013):
-   *   watcher.start(compose);
-   *   watcher.registerFormMountedRecovery();
-   */
-  registerFormMountedRecovery() {
-    document.addEventListener(CARD_FORM_MOUNTED_EVENT, () => this.recoverIfSdkIsNowAvailable());
-  }
-
-  /**
-   * Recovery entry point for temporary SDK load delays.
-   *
-   * Call this at a natural page checkpoint after the poll window closes (e.g. when
-   * the card form mounts). If the SDK is now available and composition has not yet
-   * happened, composes with source CARD_FORM_RECOVERY. Does nothing if already
-   * initialized or if the SDK is still unavailable.
-   */
-  recoverIfSdkIsNowAvailable() {
-    if (this.initialized || !this.pendingCompose) {
-      return;
-    }
-    if (!this.readSdkInstance()) {
-      return;
-    }
-    this.composeWith(INIT_SOURCE.CARD_FORM_RECOVERY);
-  }
-  composeWith(source) {
-    if (this.initialized || !this.readSdkInstance() || !this.pendingCompose) {
-      return;
-    }
-    const composed = this.pendingCompose();
-    if (composed === false) {
-      this.failedComposeAttempts += 1;
-      // The 50 ms poll discovers SDK availability; it must not also hammer a failing composition.
-      // Keep recovery automatic, but retry the expensive construction at a bounded cadence.
-      this.nextComposeAttemptAt = this.now() + COMPOSE_RETRY_INTERVAL_MS;
-      return;
-    }
-    if (this.activePoll !== null) {
-      clearInterval(this.activePoll);
-      this.activePoll = null;
-    }
-    this.initialized = true;
-    this.metrics.superTokenSdkLoaded();
-    this.reportInitSource(source);
-  }
-  reportInitSource(source) {
-    const elapsedMs = this.now() - this.startedAt;
-    const arrivedLateViaSdkEvent = source === INIT_SOURCE.SDK_INSTANCE_EVENT && elapsedMs > FALLBACK_POLL_MAX_WAIT_MS;
-    const reportedSource = arrivedLateViaSdkEvent ? INIT_SOURCE.SDK_INSTANCE_EVENT_AFTER_LEGACY_WINDOW : source;
-    this.metrics.reportInitSource(reportedSource, elapsedMs);
-  }
-}
-;// ./assets/js/checkouts/super-token/adapters/platform/InitializationHealthChecker.ts
-
-const INIT_CHECK_SESSION_KEY = 'mp_super_token_init_checked';
-/**
- * Checks the health of the Super Token initialization after the card form mounts,
- * and reports the outcome through the MetricsPort exactly once per session.
- *
- * Validates against the composition-root instances (not `window.*`), using a
- * fail-fast chain: SDK present → all classes present → trigger handler listening →
- * success. The first failure found is reported and remaining checks are skipped.
- *
- * The sessionStorage dedup key ensures the check fires at most once per page load,
- * regardless of how many times the form mounts.
- */
-class InitializationHealthChecker {
-  constructor(deps) {
-    var _deps$readSdkInstance, _deps$session;
-    this.metrics = deps.metrics;
-    this.getInstances = deps.getInstances;
-    this.readSdkInstance = (_deps$readSdkInstance = deps.readSdkInstance) !== null && _deps$readSdkInstance !== void 0 ? _deps$readSdkInstance : () => window.mpSdkInstance;
-    this.session = (_deps$session = deps.session) !== null && _deps$session !== void 0 ? _deps$session : window.sessionStorage;
-  }
-
-  /**
-   * Registers a listener that calls check() when the card form mounts.
-   *
-   * Intended wiring point for the composition root (TASK-013):
-   *   checker.registerFormMountedCheck();
-   */
-  registerFormMountedCheck() {
-    document.addEventListener(CARD_FORM_MOUNTED_EVENT, () => this.check(CARD_FORM_MOUNTED_EVENT));
-  }
-
-  /**
-   * Runs the initialization health check.
-   * `dispatchedFrom` identifies the event or trigger that called this method
-   * (e.g. `'mp_card_form_mounted'`); it is included in every metric message.
-   *
-   * The sessionStorage dedup flag is only consumed on conclusive outcomes
-   * (trigger not listening, success, unexpected error). When the SDK or instances
-   * are absent the flag is NOT set, so a subsequent call can re-evaluate once the
-   * composition root has had a chance to compose (e.g. after SdkReadinessWatcher
-   * recovers on the same event). This prevents a false-permanent failure when the
-   * health check runs before the recovery watcher on the same mp_card_form_mounted
-   * dispatch — see adapters/platform/README.md TASK-013 pre-conditions.
-   */
-  check(dispatchedFrom) {
-    const origin = dispatchedFrom || 'unknown';
-    if (this.session.getItem(INIT_CHECK_SESSION_KEY) === 'true') {
-      return;
-    }
-    let conclusive = false;
-    try {
-      if (!this.readSdkInstance()) {
-        this.metrics.mpSdkInstanceNotExists(origin);
-        return;
-      }
-      const instances = this.getInstances();
-      if (!this.allInstancesArePresent(instances)) {
-        this.metrics.superTokenClassesNotExist(this.buildMissingSummary(instances), origin);
-        return;
-      }
-      conclusive = true;
-      if (!instances.triggerHandler.isAlreadyListeningForm) {
-        this.metrics.superTokenTriggerHandlerNotListening(origin);
-        return;
-      }
-      this.metrics.superTokenInitializationSuccess(origin);
-    } catch (error) {
-      conclusive = true;
-      this.metrics.superTokenInitializationError(error, origin);
-    } finally {
-      if (conclusive) {
-        this.session.setItem(INIT_CHECK_SESSION_KEY, 'true');
-      }
-    }
-  }
-  allInstancesArePresent(instances) {
-    return Boolean(instances && instances.metrics && instances.paymentMethods && instances.authenticator && instances.errorHandler && instances.triggerHandler);
-  }
-  buildMissingSummary(instances) {
-    return `${instances?.metrics ? '' : 'Metrics class did not load. '}` + `${instances?.paymentMethods ? '' : 'Payment Methods class did not load. '}` + `${instances?.authenticator ? '' : 'Authenticator class did not load. '}` + `${instances?.errorHandler ? '' : 'Error Handler class did not load. '}` + `${instances?.triggerHandler ? '' : 'Trigger Handler class did not load.'}`;
-  }
-}
-;// ./assets/js/checkouts/super-token/adapters/platform/index.ts
-
-
-
-
-
-
-
-
-
 ;// ./assets/js/checkouts/super-token/useCases/FinalizeSuperTokenPayment.ts
 /**
  * Canonical Super Token finalization (RN-1) — the single source shared by the Classic
@@ -1382,6 +1035,8 @@ class InitializationHealthChecker {
 
 
 
+/** Checkout adapter that started the finalization. */
+
 /** Subset of `MPSuperTokenPaymentMethods` the finalization spine drives. */
 
 /** Subset of `MPSuperTokenAuthenticator` the finalization spine drives. */
@@ -1391,7 +1046,8 @@ class FinalizeSuperTokenPayment {
     const {
       paymentMethods,
       authenticator,
-      isOrderPayPage
+      isOrderPayPage,
+      submittedFrom
     } = ctx;
     try {
       if (!paymentMethods) {
@@ -1422,7 +1078,7 @@ class FinalizeSuperTokenPayment {
       if (isOrderPayPage) {
         paymentMethods.unmountCardForm();
       }
-      await paymentMethods.updateSecurityCode();
+      await paymentMethods.updateSecurityCode(submittedFrom);
       await authenticator.authorizePayment(activeMethod.token);
       authenticator.setSuperTokenValidation(true);
       return {
@@ -2526,7 +2182,8 @@ class ClassicCheckout {
     const result = await this.deps.finalize.execute({
       paymentMethods: this.deps.paymentMethods,
       authenticator: this.deps.authenticator,
-      isOrderPayPage
+      isOrderPayPage,
+      submittedFrom: 'classic'
     });
     this.applyResult(result, isOrderPayPage);
   }
@@ -2604,7 +2261,8 @@ class BlocksCheckout {
       const result = await this.deps.finalize.execute({
         paymentMethods: this.deps.paymentMethods,
         authenticator: this.deps.authenticator,
-        isOrderPayPage: false
+        isOrderPayPage: false,
+        submittedFrom: 'blocks'
       });
       return this.applyResult(result);
     } catch (error) {
@@ -3151,6 +2809,13 @@ function hasWooCommerceValidationErrors(metrics) {
 ;// ./assets/js/checkouts/super-token/adapters/legacy/globalBridge.ts
 
 const FAST_PAYMENTS_BRIDGE_READY_EVENT = 'mp_fast_payments_bridge_ready';
+
+/** Inspect the registry because hybrid checkouts can render both Classic and Blocks markup. */
+function isClassicCheckoutByRegistry() {
+  var _window$wc$wcBlocksRe;
+  const registeredMethods = (_window$wc$wcBlocksRe = window.wc?.wcBlocksRegistry?.getPaymentMethods?.()) !== null && _window$wc$wcBlocksRe !== void 0 ? _window$wc$wcBlocksRe : {};
+  return Object.keys(registeredMethods).length === 0;
+}
 
 /** The classic script declares a lexical class, which is not a Window property. */
 function getCheckoutFieldsDispatcher() {
@@ -5263,6 +4928,93 @@ function createVariantViewDeps(params, emailListener) {
 ;// ./assets/js/checkouts/super-token/adapters/view/index.ts
 
 
+;// ./assets/js/checkouts/super-token/adapters/platform/securityCodeUpdateTelemetry.ts
+
+const METRIC_NAME = 'super_token_cvv_update_attempt';
+const UNKNOWN_OBSERVATION = Object.freeze({
+  cvv: 'unobserved',
+  secureField: 'unknown',
+  cardForm: 'unknown'
+});
+function conventionalCardNumberIframe() {
+  const iframe = document.getElementById('form-checkout__cardNumber-container')?.querySelector('iframe');
+  return iframe?.isConnected ? iframe : null;
+}
+function rememberValidatedSecurityCode(host) {
+  try {
+    return {
+      host,
+      iframe: host.querySelector('iframe'),
+      conventionalIframe: conventionalCardNumberIframe()
+    };
+  } catch {
+    return undefined;
+  }
+}
+function conventionalFormChange(before, current) {
+  if (!current) return 'missing';
+  if (!before) return 'appeared';
+  return before === current ? 'unchanged' : 'replaced';
+}
+function observeSecurityCodeUpdate(hostId, validated) {
+  if (hostId === undefined) return UNKNOWN_OBSERVATION;
+  try {
+    const host = document.getElementById(hostId);
+    const iframe = host?.querySelector('iframe');
+    const secureField = !iframe ? 'missing' : !validated ? 'unknown' : validated.host === host && validated.iframe === iframe ? 'same' : 'changed';
+    return {
+      cvv: validated ? 'valid' : 'unobserved',
+      secureField,
+      cardForm: validated ? conventionalFormChange(validated.conventionalIframe, conventionalCardNumberIframe()) : 'unknown'
+    };
+  } catch {
+    return UNKNOWN_OBSERVATION;
+  }
+}
+function securityCodeCheckoutLayout(submittedFrom) {
+  try {
+    if (document.body?.classList.contains('woocommerce-order-pay') || document.querySelector('form#order_review')) {
+      return 'order_pay';
+    }
+    // Hybrid checkouts can fill the Blocks registry during a Classic submit.
+    if (submittedFrom) return submittedFrom;
+    return isClassicCheckoutByRegistry() ? 'classic' : 'blocks';
+  } catch {
+    return 'unknown';
+  }
+}
+function classifySecurityCodeUpdateError(stage, error) {
+  if (stage !== 'create_card_token') return 'other_error';
+  try {
+    const items = Array.isArray(error) ? error : [error];
+    if (items.some(item => item?.code === '221' || item?.code === 221)) {
+      return 'cardholder_name_required_221';
+    }
+    const emptyFields = new Set(items.filter(item => item?.details?.reason === 'empty_value').map(item => item?.field));
+    const expirationEmpty = ['expirationDate', 'expirationMonth', 'expirationYear'].some(field => emptyFields.has(field));
+    if (emptyFields.has('cardNumber') && emptyFields.has('securityCode') && expirationEmpty) {
+      return 'number_expiration_cvv_empty';
+    }
+  } catch {
+    // Some SDK rejections have getters or other shapes outside the validation contract.
+  }
+  return 'other_error';
+}
+function reportSecurityCodeUpdateAttempt(metrics, attempt) {
+  try {
+    const {
+      layout,
+      stage,
+      reason,
+      cardId,
+      observation
+    } = attempt;
+    const message = [layout, stage, reason, cardId, observation.cvv, observation.secureField, observation.cardForm].join('__');
+    metrics?.sendMetric(METRIC_NAME, reason === 'none' ? 'success' : 'failure', message);
+  } catch {
+    // Diagnostics run independently of the checkout result.
+  }
+}
 ;// ./assets/js/checkouts/super-token/adapters/runtime/SuperTokenPaymentMethods.ts
 
 /**
@@ -5296,6 +5048,7 @@ function createVariantViewDeps(params, emailListener) {
  * SDK/metrics/e-mail-listener collaborators and the localized bundle params, then publishes it
  * through `globalBridge.publish`.
  */
+
 
 
 
@@ -5470,6 +5223,8 @@ class SuperTokenPaymentMethods {
   attemptsByErrorCode = {};
   isRendering = false;
   escSelectionGeneration = 0;
+  // Explicit unmounts end the field without a new selection; pending CVV attempts compare it.
+  securityCodeUnmounts = 0;
   securityFieldDispatcherMissingReported = false;
   installmentsDispatcherMissingReported = false;
   creditsInstallmentsDispatcherMissingReported = false;
@@ -5556,6 +5311,7 @@ class SuperTokenPaymentMethods {
   }
   reset() {
     this.escSelectionGeneration++;
+    this.validatedSecurityCode = undefined;
     const customCheckoutEntireElement = this.getCustomCheckoutEntireElement();
     this.isRendering = false;
     this.paymentMethods = [];
@@ -6189,6 +5945,13 @@ class SuperTokenPaymentMethods {
     }
   }
   unmountActiveSecurityCodeInstance() {
+    this.securityCodeUnmounts++;
+    this.validatedSecurityCode = undefined;
+    this.releaseActiveSecurityCodeInstance();
+  }
+
+  // A remount in the same checkout keeps the snapshot, so a replaced field stays observable.
+  releaseActiveSecurityCodeInstance() {
     if (this.securityFieldsActiveInstance) {
       this.securityFieldsActiveInstance.unmount();
       this.securityFieldsActiveInstance = null;
@@ -6244,29 +6007,54 @@ class SuperTokenPaymentMethods {
     }
     paymentMethodsListElement.style.display = 'flex';
   }
-  async updateSecurityCode() {
+  async updateSecurityCode(submittedFrom) {
     const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     const paymentMethod = this.activePaymentMethod;
     if (!paymentMethod || !this.securityCodeIsRequired('security_code_settings' in paymentMethod ? paymentMethod.security_code_settings : undefined)) {
       return;
     }
+    const generation = this.escSelectionGeneration;
+    const unmounts = this.securityCodeUnmounts;
+    const isCurrentSelection = () => generation === this.escSelectionGeneration && unmounts === this.securityCodeUnmounts && this.activePaymentMethod?.token === paymentMethod.token;
+    const observeAttempt = () => {
+      const validated = this.validatedSecurityCode;
+      const currentSelection = isCurrentSelection();
+      return observeSecurityCodeUpdate(currentSelection ? `mp-super-token-security-code-input-${paymentMethod.token}` : undefined, currentSelection && validated?.generation === generation ? validated.field : undefined);
+    };
+    const attempt = {
+      layout: securityCodeCheckoutLayout(submittedFrom),
+      stage: 'get_card_id',
+      cardId: 'not_checked',
+      reason: 'none',
+      observation: observeAttempt()
+    };
     try {
       const {
         card_id
       } = await this.mpSdkInstance.getCardId(this.getSuperToken(), paymentMethod.token);
       metrics?.updateSecurityCodeGetCardIdSuccess();
+      attempt.stage = 'create_card_token';
+      attempt.cardId = typeof card_id === 'string' && card_id.trim().length > 0 ? 'present' : 'missing';
+      attempt.observation = observeAttempt();
       const {
         id
       } = await this.mpSdkInstance.fields.createCardToken({
         cardId: card_id
       });
       metrics?.updateSecurityCodeCardTokenCreated();
+      attempt.stage = 'update_pseudotoken';
       await this.mpSdkInstance.updatePseudotoken(this.getSuperToken(), paymentMethod.token, id);
       metrics?.updateSecurityCodePseudotokenUpdated();
       metrics?.updateSecurityCodeSuccess();
     } catch (error) {
+      if (attempt.stage === 'get_card_id' && !isCurrentSelection()) {
+        attempt.observation = observeAttempt();
+      }
+      attempt.reason = classifySecurityCodeUpdateError(attempt.stage, error);
       metrics.errorToUpdateSecurityCode(error, paymentMethod);
       throw new Error(ErrorClassification_MPSuperTokenErrorCodes.UPDATE_SECURITY_CODE_ERROR);
+    } finally {
+      reportSecurityCodeUpdateAttempt(metrics, attempt);
     }
   }
   toggleSecurityCodeErrorMessage(errorMessage, paymentMethod) {
@@ -6314,8 +6102,9 @@ class SuperTokenPaymentMethods {
       return;
     }
     this.unmountCardForm();
-    this.unmountActiveSecurityCodeInstance();
+    this.releaseActiveSecurityCodeInstance();
     this.setSecurityCodeReferenceFalse(paymentMethod);
+    const generation = this.escSelectionGeneration;
     const waitSecurityCodeFieldMountInterval = setInterval(() => {
       const securityCodeSource = document.getElementById(`mp-super-token-security-code-input-${paymentMethod.token}`);
       if (securityCodeSource) {
@@ -6355,7 +6144,15 @@ class SuperTokenPaymentMethods {
         }).on('validityChange', e => {
           var _e$errorMessages$0$ca;
           this.setSecurityCodeReferenceTrue(paymentMethod);
+          const tracksCurrentField = generation === this.escSelectionGeneration && this.activePaymentMethod?.token === paymentMethod.token && securityCodeSource.isConnected;
           if (e.errorMessages.length === 0) {
+            if (tracksCurrentField && this.validatedSecurityCode?.generation !== generation) {
+              const field = rememberValidatedSecurityCode(securityCodeSource);
+              if (field) this.validatedSecurityCode = {
+                generation,
+                field
+              };
+            }
             const interactionContext = securityCodeSource.isConnected ? {
               ...getCheckoutTelemetryContext(),
               checkout_row: checkoutRowFromElement(securityCodeSource)
@@ -6373,6 +6170,9 @@ class SuperTokenPaymentMethods {
             this.toggleSecurityCodeErrorMessage('', paymentMethod);
           } else {
             this.setSecurityCodeReferenceFalse(paymentMethod);
+            if (tracksCurrentField && this.validatedSecurityCode?.generation === generation) {
+              this.validatedSecurityCode = undefined;
+            }
           }
           const errorMessage = (_e$errorMessages$0$ca = e.errorMessages[0]?.cause) !== null && _e$errorMessages$0$ca !== void 0 ? _e$errorMessages$0$ca : '';
           this.toggleSecurityCodeErrorMessage(errorMessage, paymentMethod);
@@ -7264,6 +7064,71 @@ class SuperTokenDebounce {
       inputTimeout = setTimeout(() => callback(inputEvent), this.DEBOUNCE_TIME);
     };
   }
+}
+;// ./assets/js/checkouts/super-token/adapters/platform/createDomainConfig.ts
+/**
+ * Composition-root mapper: turns the localized store params
+ * (`wc_mercadopago_supertoken_bundle_params`) into the domain's `SuperTokenDomainConfig`
+ * value object, so the core (PaymentMethodCatalog + PaymentMethodRegistry) never reads
+ * `window.*`. The field mapping mirrors the legacy controller's SCREAMING_CASE reads
+ * (`super-token-payment-methods.js` constructor) 1:1.
+ */
+
+/**
+ * The subset of `wc_mercadopago_supertoken_bundle_params` the domain config is built from.
+ * Grounded in `getSuperTokenLocalizeData()` (CustomGateway.php) and the legacy controller reads.
+ */
+
+function createDomainConfig(params) {
+  var _params$mercado_pago_, _ref, _params$interest_free, _params$interest_rate, _params$effective_tot, _params$iof_mlb_text, _params$borrowed_amou, _params$per_month, _params$per_year, _params$cat_mlm_text, _params$no_iva_text, _params$tna_mlm_text, _params$system_amorti, _params$cftea_mla_tex, _params$tna_mla_text, _params$tea_mla_text, _params$fixed_rate_te, _params$mp_logo_blue_, _params$mp_logo_dark_;
+  return {
+    siteId: params.site_id.toUpperCase(),
+    intl: params.intl,
+    currency: params.currency,
+    paymentMethodsOrder: params.payment_methods_order,
+    // This mapper is the domain's boundary against the localized store params. Older plugin
+    // versions still served the CDN bundle (< 8.8.0 for saved-methods/logo keys) may omit some
+    // keys, so coalesce here to keep a literal "undefined" out of the rendered UI. The core
+    // consumers stay clean of retro-compat concerns.
+    copy: {
+      accountMoneyText: params.account_money_text,
+      accountMoneyWalletWithInvestmentText: params.account_money_wallet_with_investment_text,
+      accountMoneyWalletText: params.account_money_wallet_text,
+      accountMoneyInvestmentText: params.account_money_investment_text,
+      accountMoneyAvailableText: params.account_money_available_text,
+      mercadoPagoCardName: params.mercado_pago_card_name,
+      mercadoPagoCreditCardName: (_params$mercado_pago_ = params.mercado_pago_credit_card_name) !== null && _params$mercado_pago_ !== void 0 ? _params$mercado_pago_ : '',
+      lastDigitsText: params.last_digits_text,
+      interestFreePartOneText: params.interest_free_part_one_text,
+      interestFreePartTwoText: params.interest_free_part_two_text,
+      // Legacy contract exposes this only nested under input_helper_message.installments.
+      installmentsInterestFreeOptionText: (_ref = (_params$interest_free = params.interest_free_option_text) !== null && _params$interest_free !== void 0 ? _params$interest_free : params.input_helper_message?.installments?.interest_free_option_text) !== null && _ref !== void 0 ? _ref : '',
+      consumerCreditsHint: {
+        interestRateMlb: (_params$interest_rate = params.interest_rate_mlb_text) !== null && _params$interest_rate !== void 0 ? _params$interest_rate : '',
+        effectiveTotalCostMlb: (_params$effective_tot = params.effective_total_cost_mlb_text) !== null && _params$effective_tot !== void 0 ? _params$effective_tot : '',
+        iofMlb: (_params$iof_mlb_text = params.iof_mlb_text) !== null && _params$iof_mlb_text !== void 0 ? _params$iof_mlb_text : '',
+        borrowedAmountMlb: (_params$borrowed_amou = params.borrowed_amount_mlb_text) !== null && _params$borrowed_amou !== void 0 ? _params$borrowed_amou : '',
+        perMonth: (_params$per_month = params.per_month) !== null && _params$per_month !== void 0 ? _params$per_month : '',
+        perYear: (_params$per_year = params.per_year) !== null && _params$per_year !== void 0 ? _params$per_year : '',
+        catMlm: (_params$cat_mlm_text = params.cat_mlm_text) !== null && _params$cat_mlm_text !== void 0 ? _params$cat_mlm_text : '',
+        noIvaMlm: (_params$no_iva_text = params.no_iva_text) !== null && _params$no_iva_text !== void 0 ? _params$no_iva_text : '',
+        tnaMlm: (_params$tna_mlm_text = params.tna_mlm_text) !== null && _params$tna_mlm_text !== void 0 ? _params$tna_mlm_text : '',
+        systemAmortizationMlm: (_params$system_amorti = params.system_amortization_mlm_text) !== null && _params$system_amorti !== void 0 ? _params$system_amorti : '',
+        cfteaMla: (_params$cftea_mla_tex = params.cftea_mla_text) !== null && _params$cftea_mla_tex !== void 0 ? _params$cftea_mla_tex : '',
+        tnaMla: (_params$tna_mla_text = params.tna_mla_text) !== null && _params$tna_mla_text !== void 0 ? _params$tna_mla_text : '',
+        teaMla: (_params$tea_mla_text = params.tea_mla_text) !== null && _params$tea_mla_text !== void 0 ? _params$tea_mla_text : '',
+        fixedRate: (_params$fixed_rate_te = params.fixed_rate_text) !== null && _params$fixed_rate_te !== void 0 ? _params$fixed_rate_te : ''
+      }
+    },
+    thumbnails: {
+      paymentMethodsThumbnails: params.payment_methods_thumbnails,
+      whiteCardPath: params.white_card_path,
+      yellowWalletPath: params.yellow_wallet_path,
+      yellowMoneyPath: params.yellow_money_path,
+      mpLogoBluePath: (_params$mp_logo_blue_ = params.mp_logo_blue_path) !== null && _params$mp_logo_blue_ !== void 0 ? _params$mp_logo_blue_ : '',
+      mpLogoDarkPath: (_params$mp_logo_dark_ = params.mp_logo_dark_path) !== null && _params$mp_logo_dark_ !== void 0 ? _params$mp_logo_dark_ : ''
+    }
+  };
 }
 ;// ./assets/js/checkouts/super-token/adapters/platform/localizedFlag.ts
 /**
@@ -8609,12 +8474,13 @@ function resolveLegacyPresentationCopy(params, htmlLanguage, pluginLocale) {
 
 
 
+
 // SDK-readiness gate, mirroring the legacy v2.1/mp-super-token.js: run once the SDK instance
 // exists (immediately if already there, else on the ready event, with a bounded poll fallback for
 // stores where the event fired before this module loaded — see checkout-resilience rules).
-const runtimeComposition_MP_SDK_INSTANCE_READY_EVENT = 'mp_sdk_instance_ready';
-const runtimeComposition_FALLBACK_POLL_INTERVAL_MS = 50;
-const runtimeComposition_FALLBACK_POLL_MAX_WAIT_MS = 15000;
+const MP_SDK_INSTANCE_READY_EVENT = 'mp_sdk_instance_ready';
+const FALLBACK_POLL_INTERVAL_MS = 50;
+const FALLBACK_POLL_MAX_WAIT_MS = 15000;
 function whenSdkReady(run) {
   if (window.mpSdkInstance) {
     run();
@@ -8625,16 +8491,16 @@ function whenSdkReady(run) {
       clearInterval(poll);
       run();
     }
-  }, runtimeComposition_FALLBACK_POLL_INTERVAL_MS);
+  }, FALLBACK_POLL_INTERVAL_MS);
   // Clear the poll here too: without it, if the ready event fires first the interval keeps
   // ticking (no-ops) until the timeout, and run() could fire twice (event + a later poll tick).
-  document.addEventListener(runtimeComposition_MP_SDK_INSTANCE_READY_EVENT, () => {
+  document.addEventListener(MP_SDK_INSTANCE_READY_EVENT, () => {
     clearInterval(poll);
     run();
   }, {
     once: true
   });
-  setTimeout(() => clearInterval(poll), runtimeComposition_FALLBACK_POLL_MAX_WAIT_MS);
+  setTimeout(() => clearInterval(poll), FALLBACK_POLL_MAX_WAIT_MS);
 }
 
 // window.mpCustomCheckoutHandler is assigned on mp-custom-checkout.js's own DOMContentLoaded
@@ -8715,7 +8581,7 @@ function composeRuntime(domainParams, recompose, metrics) {
         return;
       }
       const bundleParams = localizedParams;
-      const entityMetrics = new CoreMonitorMetricsAdapter_CoreMonitorMetricsAdapter(sdk, SUPER_TOKEN_JS_VERSION, window.wc_mercadopago_supertoken_bundle_params);
+      const entityMetrics = new CoreMonitorMetricsAdapter(sdk, SUPER_TOKEN_JS_VERSION, window.wc_mercadopago_supertoken_bundle_params);
       const emailListener = new SuperTokenEmailListener(new SuperTokenDebounce());
 
       // Lazy + memoized: created on first render and reused, so the e-mail header listener
@@ -8789,6 +8655,236 @@ function composeRuntime(domainParams, recompose, metrics) {
     metrics.sendMetric('super_token_compose_failed', 'mp_super_token_init', toTelemetryErrorMessage(error));
   });
 }
+;// ./assets/js/checkouts/super-token/adapters/platform/SdkReadinessWatcher.ts
+const SdkReadinessWatcher_MP_SDK_INSTANCE_READY_EVENT = 'mp_sdk_instance_ready';
+const CARD_FORM_MOUNTED_EVENT = 'mp_card_form_mounted';
+const SdkReadinessWatcher_FALLBACK_POLL_INTERVAL_MS = 50;
+const SdkReadinessWatcher_FALLBACK_POLL_MAX_WAIT_MS = 15000;
+const COMPOSE_RETRY_INTERVAL_MS = 1000;
+const INIT_SOURCE = {
+  ALREADY_READY: 'already_ready',
+  SDK_INSTANCE_EVENT: 'sdk_event',
+  SDK_INSTANCE_EVENT_AFTER_LEGACY_WINDOW: 'sdk_event_recovered',
+  FALLBACK_POLL: 'fallback_poll',
+  CARD_FORM_RECOVERY: 'card_form_recovery'
+};
+/**
+ * Watches for the MP SDK instance and completes Super Token composition exactly once,
+ * using three tiers in order of availability:
+ *
+ *   1. Already present at construction time  → compose immediately (ALREADY_READY)
+ *   2. Arrives via `mp_sdk_instance_ready`   → compose on event (SDK_INSTANCE_EVENT
+ *                                               or SDK_INSTANCE_EVENT_AFTER_LEGACY_WINDOW if >15s)
+ *   3. Appears in `window.mpSdkInstance`     → discover on the 50ms poll (FALLBACK_POLL),
+ *                                               retry failed composition every 1s, capped at 15s
+ *
+ * After the poll cap, temporary load delays can still be recovered via
+ * recoverIfSdkIsNowAvailable() — call it at natural page checkpoints
+ * (e.g. when the card form mounts) to give a second chance before giving up.
+ *
+ * Reports `super_token_sdk_loaded` and `super_token_init_source` (with elapsed_ms)
+ * through the MetricsPort. Never writes to `window.*`.
+ */
+class SdkReadinessWatcher {
+  initialized = false;
+  pendingCompose = null;
+  activePoll = null;
+  nextComposeAttemptAt = 0;
+  failedComposeAttempts = 0;
+  reportRetryExhausted = null;
+  constructor(deps) {
+    var _deps$readSdkInstance, _deps$now;
+    this.metrics = deps.metrics;
+    this.readSdkInstance = (_deps$readSdkInstance = deps.readSdkInstance) !== null && _deps$readSdkInstance !== void 0 ? _deps$readSdkInstance : () => window.mpSdkInstance;
+    this.now = (_deps$now = deps.now) !== null && _deps$now !== void 0 ? _deps$now : () => Date.now();
+    this.startedAt = this.now();
+  }
+
+  /**
+   * Begins watching for SDK availability and retries `compose` at a bounded cadence until the
+   * first successful composition.
+   * The compose callback is stored so recoverIfSdkIsNowAvailable() can use it later.
+   *
+   * Idempotent: a second call is silently ignored to guard against accidental
+   * double-registration of the event listener and poll (TASK-013 wiring safety).
+   *
+   * Note for TASK-013: in the already_ready path compose() is called synchronously
+   * and any exception it throws propagates out of start(). Wrap start() in a
+   * try-catch at the bundle entrypoint so a temporary compose failure does not abort
+   * the bundle bootstrap before recoverIfSdkIsNowAvailable() has a chance to retry.
+   */
+  start(compose, reportRetryExhausted) {
+    if (this.pendingCompose !== null) {
+      return;
+    }
+    this.pendingCompose = compose;
+    this.reportRetryExhausted = reportRetryExhausted !== null && reportRetryExhausted !== void 0 ? reportRetryExhausted : null;
+    if (this.readSdkInstance()) {
+      this.composeWith(INIT_SOURCE.ALREADY_READY);
+      if (this.initialized) {
+        return;
+      }
+    }
+    document.addEventListener(SdkReadinessWatcher_MP_SDK_INSTANCE_READY_EVENT, () => this.composeWith(INIT_SOURCE.SDK_INSTANCE_EVENT), {
+      once: true
+    });
+    this.activePoll = setInterval(() => {
+      if (this.readSdkInstance() && this.now() >= this.nextComposeAttemptAt) {
+        this.composeWith(INIT_SOURCE.FALLBACK_POLL);
+      }
+    }, SdkReadinessWatcher_FALLBACK_POLL_INTERVAL_MS);
+    setTimeout(() => {
+      if (this.activePoll !== null) {
+        clearInterval(this.activePoll);
+        this.activePoll = null;
+      }
+      if (!this.initialized && this.failedComposeAttempts > 0) {
+        this.reportRetryExhausted?.(this.failedComposeAttempts);
+      }
+    }, SdkReadinessWatcher_FALLBACK_POLL_MAX_WAIT_MS);
+  }
+
+  /**
+   * Registers a listener that calls recoverIfSdkIsNowAvailable() when the card form
+   * mounts. Call this after start() to cover the case where the SDK arrives after the
+   * 15s poll window.
+   *
+   * Intended wiring point for the composition root (TASK-013):
+   *   watcher.start(compose);
+   *   watcher.registerFormMountedRecovery();
+   */
+  registerFormMountedRecovery() {
+    document.addEventListener(CARD_FORM_MOUNTED_EVENT, () => this.recoverIfSdkIsNowAvailable());
+  }
+
+  /**
+   * Recovery entry point for temporary SDK load delays.
+   *
+   * Call this at a natural page checkpoint after the poll window closes (e.g. when
+   * the card form mounts). If the SDK is now available and composition has not yet
+   * happened, composes with source CARD_FORM_RECOVERY. Does nothing if already
+   * initialized or if the SDK is still unavailable.
+   */
+  recoverIfSdkIsNowAvailable() {
+    if (this.initialized || !this.pendingCompose) {
+      return;
+    }
+    if (!this.readSdkInstance()) {
+      return;
+    }
+    this.composeWith(INIT_SOURCE.CARD_FORM_RECOVERY);
+  }
+  composeWith(source) {
+    if (this.initialized || !this.readSdkInstance() || !this.pendingCompose) {
+      return;
+    }
+    const composed = this.pendingCompose();
+    if (composed === false) {
+      this.failedComposeAttempts += 1;
+      // The 50 ms poll discovers SDK availability; it must not also hammer a failing composition.
+      // Keep recovery automatic, but retry the expensive construction at a bounded cadence.
+      this.nextComposeAttemptAt = this.now() + COMPOSE_RETRY_INTERVAL_MS;
+      return;
+    }
+    if (this.activePoll !== null) {
+      clearInterval(this.activePoll);
+      this.activePoll = null;
+    }
+    this.initialized = true;
+    this.metrics.superTokenSdkLoaded();
+    this.reportInitSource(source);
+  }
+  reportInitSource(source) {
+    const elapsedMs = this.now() - this.startedAt;
+    const arrivedLateViaSdkEvent = source === INIT_SOURCE.SDK_INSTANCE_EVENT && elapsedMs > SdkReadinessWatcher_FALLBACK_POLL_MAX_WAIT_MS;
+    const reportedSource = arrivedLateViaSdkEvent ? INIT_SOURCE.SDK_INSTANCE_EVENT_AFTER_LEGACY_WINDOW : source;
+    this.metrics.reportInitSource(reportedSource, elapsedMs);
+  }
+}
+;// ./assets/js/checkouts/super-token/adapters/platform/InitializationHealthChecker.ts
+
+const INIT_CHECK_SESSION_KEY = 'mp_super_token_init_checked';
+/**
+ * Checks the health of the Super Token initialization after the card form mounts,
+ * and reports the outcome through the MetricsPort exactly once per session.
+ *
+ * Validates against the composition-root instances (not `window.*`), using a
+ * fail-fast chain: SDK present → all classes present → trigger handler listening →
+ * success. The first failure found is reported and remaining checks are skipped.
+ *
+ * The sessionStorage dedup key ensures the check fires at most once per page load,
+ * regardless of how many times the form mounts.
+ */
+class InitializationHealthChecker {
+  constructor(deps) {
+    var _deps$readSdkInstance, _deps$session;
+    this.metrics = deps.metrics;
+    this.getInstances = deps.getInstances;
+    this.readSdkInstance = (_deps$readSdkInstance = deps.readSdkInstance) !== null && _deps$readSdkInstance !== void 0 ? _deps$readSdkInstance : () => window.mpSdkInstance;
+    this.session = (_deps$session = deps.session) !== null && _deps$session !== void 0 ? _deps$session : window.sessionStorage;
+  }
+
+  /**
+   * Registers a listener that calls check() when the card form mounts.
+   *
+   * Intended wiring point for the composition root (TASK-013):
+   *   checker.registerFormMountedCheck();
+   */
+  registerFormMountedCheck() {
+    document.addEventListener(CARD_FORM_MOUNTED_EVENT, () => this.check(CARD_FORM_MOUNTED_EVENT));
+  }
+
+  /**
+   * Runs the initialization health check.
+   * `dispatchedFrom` identifies the event or trigger that called this method
+   * (e.g. `'mp_card_form_mounted'`); it is included in every metric message.
+   *
+   * The sessionStorage dedup flag is only consumed on conclusive outcomes
+   * (trigger not listening, success, unexpected error). When the SDK or instances
+   * are absent the flag is NOT set, so a subsequent call can re-evaluate once the
+   * composition root has had a chance to compose (e.g. after SdkReadinessWatcher
+   * recovers on the same event). This prevents a false-permanent failure when the
+   * health check runs before the recovery watcher on the same mp_card_form_mounted
+   * dispatch — see adapters/platform/README.md TASK-013 pre-conditions.
+   */
+  check(dispatchedFrom) {
+    const origin = dispatchedFrom || 'unknown';
+    if (this.session.getItem(INIT_CHECK_SESSION_KEY) === 'true') {
+      return;
+    }
+    let conclusive = false;
+    try {
+      if (!this.readSdkInstance()) {
+        this.metrics.mpSdkInstanceNotExists(origin);
+        return;
+      }
+      const instances = this.getInstances();
+      if (!this.allInstancesArePresent(instances)) {
+        this.metrics.superTokenClassesNotExist(this.buildMissingSummary(instances), origin);
+        return;
+      }
+      conclusive = true;
+      if (!instances.triggerHandler.isAlreadyListeningForm) {
+        this.metrics.superTokenTriggerHandlerNotListening(origin);
+        return;
+      }
+      this.metrics.superTokenInitializationSuccess(origin);
+    } catch (error) {
+      conclusive = true;
+      this.metrics.superTokenInitializationError(error, origin);
+    } finally {
+      if (conclusive) {
+        this.session.setItem(INIT_CHECK_SESSION_KEY, 'true');
+      }
+    }
+  }
+  allInstancesArePresent(instances) {
+    return Boolean(instances && instances.metrics && instances.paymentMethods && instances.authenticator && instances.errorHandler && instances.triggerHandler);
+  }
+  buildMissingSummary(instances) {
+    return `${instances?.metrics ? '' : 'Metrics class did not load. '}` + `${instances?.paymentMethods ? '' : 'Payment Methods class did not load. '}` + `${instances?.authenticator ? '' : 'Authenticator class did not load. '}` + `${instances?.errorHandler ? '' : 'Error Handler class did not load. '}` + `${instances?.triggerHandler ? '' : 'Trigger Handler class did not load.'}`;
+  }
+}
 ;// ./assets/js/checkouts/super-token/composition/initializationResilience.ts
 /**
  * Initialization resilience (Phase 2): SDK-readiness reporting and post-mount health check.
@@ -8796,6 +8892,8 @@ function composeRuntime(domainParams, recompose, metrics) {
  * now owns after the equivalent code was stripped from the legacy mp-super-token.js — and the
  * checker validates the composed instances after the card form mounts.
  */
+
+
 
 
 
@@ -8991,7 +9089,7 @@ const recompose = {
 
 // One Core Monitor adapter shared by the runtime composition (compose failures) and the init
 // resilience (SDK-readiness + recovery). Lazy SDK read so it works before the SDK exists.
-const bootstrap_PARAMS_FALLBACK = {
+const PARAMS_FALLBACK = {
   plugin_version: '',
   platform_version: '',
   site_id: '',
@@ -8999,7 +9097,7 @@ const bootstrap_PARAMS_FALLBACK = {
   location: '',
   platform_id: ''
 };
-const metrics = new CoreMonitorMetricsAdapter_CoreMonitorMetricsAdapter(() => window.mpSdkInstance, SUPER_TOKEN_JS_VERSION, (_window$wc_mercadopag = window.wc_mercadopago_supertoken_bundle_params) !== null && _window$wc_mercadopag !== void 0 ? _window$wc_mercadopag : bootstrap_PARAMS_FALLBACK);
+const metrics = new CoreMonitorMetricsAdapter(() => window.mpSdkInstance, SUPER_TOKEN_JS_VERSION, (_window$wc_mercadopag = window.wc_mercadopago_supertoken_bundle_params) !== null && _window$wc_mercadopag !== void 0 ? _window$wc_mercadopag : PARAMS_FALLBACK);
 
 // Check cached CDN CSS independently; rendering and SDK readiness never await this repair.
 ensureSuperTokenCss(metrics);

@@ -7,6 +7,8 @@ use MercadoPago\Woocommerce\Helpers\Requester;
 use MercadoPago\Woocommerce\Hooks\OrderMeta;
 use MercadoPago\Woocommerce\Libraries\Logs\Logs;
 use MercadoPago\Woocommerce\Libraries\Logs\Transports\File;
+use MercadoPago\Woocommerce\Order\CancellationEvaluation;
+use MercadoPago\Woocommerce\Order\OrderCancellationTelemetry;
 use MercadoPago\Woocommerce\Order\OrderMetadata;
 use MercadoPago\Woocommerce\Order\OrderStatus;
 use MercadoPago\Woocommerce\Order\PaymentReconciliation;
@@ -68,18 +70,57 @@ class PaymentReconciliationTest extends TestCase
         );
     }
 
-    public function testSmartPixExpirationRoutesThroughOrdersWithoutLegacyQueries(): void
+    /**
+     * @testWith [true, "cancelled", "remote_cancellation_confirmed"]
+     *           [true, "rejected", "smart_pix_payment_rejected"]
+     *           [true, null, "smart_pix_reconciliation_allowed"]
+     *           [false, null, "smart_pix_reconciliation_unresolved"]
+     */
+    public function testSmartPixExpirationRoutesThroughOrdersWithoutLegacyQueries(
+        bool $allowed,
+        ?string $paymentState,
+        string $reason
+    ): void
     {
         $this->orderMetadata->shouldReceive('getPaymentContract')->with($this->order)->andReturn('orders_smart_pix_v1');
         $this->orderMetadata->shouldReceive('getPpOrderId')->once()->with($this->order)->andReturn('PPORD_TEST_75');
         $operations = Mockery::mock(\MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixOrderOperations::class);
-        $operations->shouldReceive('canCancel')->once()->with($this->order, true)->andReturn(true);
         $this->orderMetadata->shouldNotReceive('getPaymentIds');
         $this->orderMetadata->shouldNotReceive('getPreferenceIds');
         $this->requester->shouldNotReceive('get');
         $this->requester->shouldNotReceive('put');
-        $reconciliation = new PaymentReconciliation($this->orderMetadata, $this->orderStatus, $this->requester, $this->logs, $operations);
-        $this->assertTrue($reconciliation->canCancelOrder($this->order, 'LEGACY_REFERENCE', 'woo-mercado-pago-pix'));
+        $this->order->shouldReceive('get_id')->andReturn(75);
+        $this->order->shouldReceive('get_status')->with('edit')->andReturn('pending');
+        $evaluation = new CancellationEvaluation($this->order, 'cron', null);
+        $operations->shouldReceive('canCancel')->once()->with($this->order, true, Mockery::type('callable'))
+            ->andReturnUsing(function (WC_Order $order, bool $expiration, callable $observeTerminalState) use (
+                $allowed,
+                $paymentState,
+                $reason,
+                $evaluation
+            ): bool {
+                if ($paymentState !== null) {
+                    $observeTerminalState($paymentState);
+                    $this->assertSame($reason, $evaluation->reason);
+                }
+                return $allowed;
+            });
+        $telemetry = Mockery::mock(OrderCancellationTelemetry::class);
+        $telemetry->shouldReceive('begin')->once()->with($this->order, 'cron')->andReturn($evaluation);
+        $telemetry->shouldReceive('finish')->once()->with(
+            Mockery::on(static fn (CancellationEvaluation $actual): bool =>
+                $actual === $evaluation && $actual->reason === $reason && $actual->applyingFullApproval),
+            $allowed
+        );
+        $reconciliation = new PaymentReconciliation(
+            $this->orderMetadata,
+            $this->orderStatus,
+            $this->requester,
+            $this->logs,
+            $operations,
+            $telemetry
+        );
+        $this->assertSame($allowed, $reconciliation->canCancelOrder($this->order, 'LEGACY_REFERENCE', 'woo-mercado-pago-pix'));
     }
 
     public function testSmartPixWithoutCompositionFailsClosedWithoutLegacyQueries(): void
@@ -198,6 +239,43 @@ class PaymentReconciliationTest extends TestCase
         $this->assertFalse(
             $this->reconciliation->canCancelOrder($this->order, 'WC-75', 'woo-mercado-pago-basic')
         );
+    }
+
+    public function testReconciliationPassesApprovedPaymentAndReportsWhyItPreservedTheOrder(): void
+    {
+        $payment = $this->approvedPayment('100', 'WC-75');
+        $this->expectIdentifiers(['100'], []);
+        $this->expectAccessToken();
+        $this->requester->shouldReceive('get')->once()->with('/v1/payments/100', $this->headers())
+            ->andReturn($this->response(200, $payment));
+        $this->requester->shouldNotReceive('put');
+        $this->orderMetadata->shouldReceive('updateOrderCustomFieldsAfterReconciliation')
+            ->once()->with($this->order, [$payment])->andReturn(true);
+        $this->orderStatus->shouldReceive('processStatus')
+            ->once()->with('approved', $payment, $this->order, 'woo-mercado-pago-basic');
+
+        $this->order->shouldReceive('get_id')->andReturn(75);
+        $this->order->shouldReceive('get_status')->with('edit')->andReturn('pending');
+        $evaluation = new CancellationEvaluation($this->order, 'cron', null);
+        $telemetry = Mockery::mock(OrderCancellationTelemetry::class);
+        $telemetry->shouldReceive('begin')->once()->with($this->order, 'cron')->andReturn($evaluation);
+        $telemetry->shouldReceive('observePayments')->once()->with($this->order, ['payments_details' => [$payment]]);
+        $telemetry->shouldReceive('markFullApproval')->once()->with($evaluation, $payment);
+        $telemetry->shouldReceive('finish')->once()->with(
+            Mockery::on(static fn (CancellationEvaluation $actual): bool =>
+                $actual === $evaluation && $actual->reason === 'approved_payment_found'),
+            false
+        );
+        $reconciliation = new PaymentReconciliation(
+            $this->orderMetadata,
+            $this->orderStatus,
+            $this->requester,
+            $this->logs,
+            null,
+            $telemetry
+        );
+
+        $this->assertFalse($reconciliation->canCancelOrder($this->order, 'WC-75', 'woo-mercado-pago-basic'));
     }
 
     public function testPreferenceRecoversPaymentWithoutLocalPaymentId(): void

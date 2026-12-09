@@ -98,18 +98,43 @@ function validateFiles(files) {
   }
 }
 
-function sourceInventory(root, language, groups) {
+function sourceInventory(root, language, groups, snapshotEntries) {
+  // Only the original base tree can prove that a candidate policy root did not
+  // exist. Current filesystem absence alone must never authorize omitted input.
+  const manifest = language === 'php' && snapshotEntries !== undefined ? snapshotEntries.map(entry => entry.name) : null;
   const files = [];
+  const includesSource = relative => language === 'js'
+    ? /\.(js|ts)$/.test(relative) && !/\.(min\.js|bundle\.js|d\.ts)$/.test(relative)
+    : relative.endsWith('.php') && path.posix.basename(relative) !== 'index.php';
   const visit = directory => {
     for (const entry of fs.readdirSync(path.join(root, directory), { withFileTypes: true })) {
       const relative = path.posix.join(directory, entry.name);
       if (entry.isDirectory()) visit(relative);
-      else if (language === 'js' ? /\.(js|ts)$/.test(relative) && !/\.(min\.js|bundle\.js|d\.ts)$/.test(relative) : relative.endsWith('.php') && entry.name !== 'index.php') files.push(relative);
+      else if (includesSource(relative)) files.push(relative);
     }
   };
   const roots = language === 'js' ? ['assets/js', 'packages/narciso'] : Object.values(groups).filter(group => group.path !== './').map(group => group.path);
-  for (const directory of roots) visit(directory);
-  return [...new Set(files)].sort();
+  for (const directory of roots) {
+    const relative = path.posix.normalize(directory).replace(/\/$/, '');
+    const contains = name => name === relative || name.startsWith(`${relative}/`);
+    if (manifest && !manifest.some(contains) && !fs.lstatSync(path.join(root, relative), { throwIfNoEntry: false })) {
+      // A missing ancestor is acceptable only if it was also absent in Git.
+      // lstat/readdir errors for expected ancestors or existing roots propagate.
+      const parts = relative.split('/');
+      for (let count = 1; count < parts.length; count++) {
+        const ancestor = parts.slice(0, count).join('/');
+        if (manifest.some(name => name === ancestor || name.startsWith(`${ancestor}/`))) fs.lstatSync(path.join(root, ancestor));
+      }
+      continue;
+    }
+    visit(directory);
+  }
+  const inventory = [...new Set(files)].sort();
+  if (manifest) {
+    const expected = manifest.filter(name => includesSource(name) && roots.some(directory => name.startsWith(`${path.posix.normalize(directory).replace(/\/$/, '')}/`)));
+    validateInventory(inventory.map(filename => ({ path: filename })), expected);
+  }
+  return inventory;
 }
 
 function validateInventory(files, expected) {

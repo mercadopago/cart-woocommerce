@@ -312,6 +312,25 @@ class SellerTest extends TestCase
         $this->assertSame('', $seller->getSiteId());
     }
 
+    public function testGetConfiguredSiteIdSkipsRecoveryWhenTheOptionIsMissing(): void
+    {
+        $requester = Mockery::mock(Requester::class);
+        $requester->shouldNotReceive('get');
+        $options = Mockery::mock('MercadoPago\Woocommerce\Hooks\Options');
+        $options->shouldReceive('get')->with('_site_id_v1', '')->twice()->andReturn('', 'mlb');
+
+        $seller = new Seller(
+            Mockery::mock('MercadoPago\Woocommerce\Helpers\Cache'),
+            $options,
+            $requester,
+            Mockery::mock('MercadoPago\Woocommerce\Configs\Store'),
+            Mockery::mock('MercadoPago\Woocommerce\Libraries\Logs\Logs')
+        );
+
+        $this->assertSame('', $seller->getConfiguredSiteId());
+        $this->assertSame('MLB', $seller->getConfiguredSiteId());
+    }
+
     public function testGetSiteIdFetchesFromApiAndPersistsSiteIdWhenEmpty(): void
     {
         $mockResponse = Mockery::mock();

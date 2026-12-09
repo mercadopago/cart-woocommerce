@@ -3,6 +3,8 @@
 namespace MercadoPago\Woocommerce\Tests\Order;
 
 use MercadoPago\Woocommerce\Order\OrderStatus;
+use MercadoPago\Woocommerce\Order\CancellationEvaluation;
+use MercadoPago\Woocommerce\Order\OrderCancellationTelemetry;
 use MercadoPago\Woocommerce\Order\OrderMetadata;
 use MercadoPago\Woocommerce\Order\RefundReconciliationLock;
 use MercadoPago\Woocommerce\Hooks\OrderMeta;
@@ -1011,6 +1013,45 @@ class OrderStatusTest extends TestCase
 
         // Review (Tiago): the telemetry runs after the status flow, never before it.
         $this->assertSame('record', end($steps));
+    }
+
+    /**
+     * @testWith ["pending", true]
+     *           ["processing", false]
+     */
+    public function testCancellationNotificationReportsTheExistingStatusDecision(string $status, bool $allowed): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_id')->andReturn(75);
+        $order->shouldReceive('get_status')->andReturn($status);
+        $order->shouldReceive('get_payment_method')->andReturn('woo-mercado-pago-basic');
+        $order->shouldReceive('update_status')->times((int) $allowed)->with('cancelled', 'Mercado Pago: Cancelled');
+        $order->shouldReceive('add_order_note')->times((int) !$allowed)
+            ->with('Mercado Pago: Validate Order 1 201 Validate Order 2 cancelled');
+        $data = ['id' => '201', 'status' => 'cancelled'];
+        $evaluation = new CancellationEvaluation($order, 'webhook', null);
+        $telemetry = Mockery::mock(OrderCancellationTelemetry::class);
+        $telemetry->shouldReceive('begin')->once()->with($order, 'webhook')->andReturn($evaluation);
+        $telemetry->shouldReceive('markNotificationDecision')->once()->with($order, $allowed)
+            ->andReturnUsing(static function () use ($evaluation, $allowed): void {
+                $evaluation->notificationAllowed = $allowed;
+            });
+        $telemetry->shouldReceive('finish')->once()->with($evaluation, $allowed);
+        $telemetry->shouldReceive('observePayments')->once()->with($order, $data);
+
+        $orderStatus = new OrderStatus(
+            $this->storeTranslationsMock,
+            $this->orderMetadataMock,
+            $this->sellerMock,
+            $this->requesterMock,
+            $this->logsMock,
+            null,
+            null,
+            null,
+            $telemetry
+        );
+
+        $this->assertTrue($orderStatus->processStatus('cancelled', $data, $order, 'WC_WooMercadoPago_Basic_Gateway', 'webhook'));
     }
 
     public function testProcessStatusDoesNotRecordWhenTheStatusFlowFails(): void

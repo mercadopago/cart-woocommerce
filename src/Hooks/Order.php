@@ -17,6 +17,7 @@ use MercadoPago\Woocommerce\Helpers\Nonce;
 use MercadoPago\Woocommerce\Helpers\PaymentStatus;
 use MercadoPago\Woocommerce\Helpers\Requester;
 use MercadoPago\Woocommerce\Helpers\Url;
+use MercadoPago\Woocommerce\Order\OrderCancellationTelemetry;
 use MercadoPago\Woocommerce\Order\OrderStatus;
 use MercadoPago\Woocommerce\Order\PaymentReconciliation;
 use MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixOrderSync;
@@ -111,7 +112,8 @@ class Order
         Requester $requester,
         Logs $logs,
         ?\MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixOrderOperations $smartPixOperations = null,
-        ?SmartPixOrderSync $smartPixOrderSync = null
+        ?SmartPixOrderSync $smartPixOrderSync = null,
+        ?OrderCancellationTelemetry $cancellationTelemetry = null
     ) {
         $this->template          = $template;
         $this->orderMetadata     = $orderMetadata;
@@ -150,6 +152,20 @@ class Order
         add_action('woocommerce_before_order_object_save', [$this->orderMetadata, 'prepareSmartPixOrderIdCustomField']);
         add_action('woocommerce_order_status_changed', [$this->orderStatus, 'clearPixMediationMarker'], 10, 4);
         add_action('woocommerce_refund_created', [$this, 'addConfirmedCardRefundNote'], 10, 2);
+        if ($cancellationTelemetry !== null) {
+            add_action('woocommerce_before_order_object_save', [$cancellationTelemetry, 'beforeOrderSave'], PHP_INT_MAX, 1);
+            // A nested save from an update callback can dispatch the status hooks.
+            add_action('woocommerce_update_order', static function ($orderId, $order = null) use ($cancellationTelemetry): void {
+                if ($order instanceof WC_Order && $order->get_id() === (int) $orderId) {
+                    $cancellationTelemetry->afterOrderSave($order);
+                }
+            }, PHP_INT_MIN, 2);
+            add_action('woocommerce_after_order_object_save', [$cancellationTelemetry, 'afterOrderSave'], PHP_INT_MIN, 1);
+            add_action('woocommerce_cancel_unpaid_orders', [$cancellationTelemetry, 'clearCronCandidates'], PHP_INT_MAX, 0);
+            add_action('woocommerce_delete_order', [$cancellationTelemetry, 'deleteOrder']);
+            add_action('wp_scheduled_delete', [$cancellationTelemetry, 'cleanupExpiredObservations'], 10, 0);
+            add_action(OrderCancellationTelemetry::CLEANUP_HOOK, [$cancellationTelemetry, 'cleanupExpiredObservations'], 10, 0);
+        }
     }
 
     /** @param array<string, mixed> $args Arguments passed to wc_create_refund(). */

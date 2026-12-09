@@ -68,6 +68,10 @@ function checkoutJQuery(selector) {
       ? new URLSearchParams(new window.FormData(elements[0])).toString() : '',
     on: jest.fn(), ready: jest.fn(), submit: jest.fn(), block: jest.fn(), unblock: jest.fn(),
     prepend: (node) => elements[0]?.prepend(node),
+    remove: () => {
+      elements.forEach((element) => element?.remove());
+      return elements;
+    },
     trigger: (eventName) => {
       elements.forEach((element) => element.dispatchEvent(new window.Event(eventName, { bubbles: true, cancelable: true })));
       return elements;
@@ -1944,6 +1948,25 @@ describe.each(['event-handler.js', 'event-handler.min.js'])('MPEventHandler - Cu
     expect(post).toHaveBeenCalledTimes(token ? 1 : 0);
   });
 
+  it('closes the card spinner immediately when the Order Pay payment is declined', () => {
+    form.className = '';
+    form.id = 'order_review';
+    field('token').value = 'fixture-prepared-token';
+    cardForm.initCardForm = jest.fn();
+    post.mockImplementation(() => ({
+      done: (callback) => {
+        callback({ result: 'fail', messages: 'Fixture declined' });
+        return { error: jest.fn() };
+      },
+    }));
+
+    handler.handle3dsPayOrderFormSubmission();
+
+    // The declined card form must be visible now, not after a pending Super Token load.
+    expect(cardForm.removeLoadSpinner).toHaveBeenCalledWith({ immediate: true });
+    expect(cardForm.initCardForm).toHaveBeenCalledTimes(1);
+  });
+
   it('does not submit an incomplete Order Pay form after SDK completion', async () => {
     form.className = '';
     form.id = 'order_review';
@@ -1954,6 +1977,8 @@ describe.each(['event-handler.js', 'event-handler.min.js'])('MPEventHandler - Cu
     expect(cardForm.form.createCardToken).toHaveBeenCalledTimes(1);
     expect(post).not.toHaveBeenCalled();
     expect(cardForm.removeBlockOverlay).toHaveBeenCalled();
+    // The incomplete-payment error must show with the card form now.
+    expect(cardForm.removeLoadSpinner).toHaveBeenCalledWith({ immediate: true });
   });
 
   it('removes the later WooCommerce Order Pay overlay after a synchronous SDK failure', async () => {
@@ -2069,5 +2094,234 @@ describe('MPEventHandler - mercadoPagoFormHandler (branch routing)', () => {
     expect(global.window.fetch).not.toHaveBeenCalled();
     expect(handler.createToken).toHaveBeenCalledTimes(1);
     expect(result).toBe(false);
+  });
+});
+
+/**
+ * End to end on the Classic checkout: the real card spinner (MPCardForm), the real card
+ * handler (MPEventHandler.handleUpdatedCheckout) and the real Super Token coordinator
+ * (SuperTokenTriggerHandler: e-mail reset, load guard and reset tail). Only the SDK query and the
+ * list rendering of the saved methods are simulated.
+ */
+describe('MPEventHandler - card spinner shared with the Super Token e-mail reset', () => {
+  const { SuperTokenTriggerHandler } = require('@super-token/adapters/runtime/SuperTokenTriggerHandler');
+  const cardFormPath = resolveAlias('assets/js/checkouts/custom/entities/card-form.js');
+  let handler;
+  let trigger;
+  let authenticator;
+  let queries;
+  let dispatched;
+  let timers;
+  let paymentMethods;
+
+  const loader = () => document.querySelector('.mp-checkout-custom-load');
+  const waitTimeoutMetrics = () => timers.sendMetric.mock.calls
+    .filter(([action]) => action === 'MP_SUPER_TOKEN_LOAD_WAIT_TIMEOUT');
+  const isSpinnerShown = () => !loader().classList.contains('mp-display-none');
+  const loadingEvents = () => dispatched.mock.calls
+    .map(([event]) => event.type)
+    .filter((type) => type.startsWith('mp_super_token_loading_'));
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    mountPaymentForm('super_token');
+    document.body.insertAdjacentHTML('beforeend', `<style>.mp-display-none { display: none; }</style>
+      <div id="mp-checkout-custom-root" class="mp-checkout-container"></div>
+      <div class="mp-checkout-custom-load mp-hidden mp-display-none"></div>`);
+    window.melidataReady = Promise.resolve();
+    dispatched = jest.spyOn(document, 'dispatchEvent');
+
+    // The SDK boundary: each account-methods query waits until the test answers it.
+    queries = [];
+    authenticator = {
+      getAmountUsed: jest.fn(() => null),
+      getEmailUsed: jest.fn(() => null),
+      formatAmount: jest.fn((amount) => amount),
+      reset: jest.fn(),
+      setSuperTokenValidation: jest.fn(),
+      getAccountPaymentMethods: jest.fn(() => new Promise((resolve) => queries.push(resolve))),
+    };
+    paymentMethods = {
+      SUPER_TOKEN_STYLES: { PAYMENT_METHOD_LIST: 'mp-payment-method-list' },
+      clearRememberedSelections: jest.fn(), reset: jest.fn(),
+      renderAccountPaymentMethods: jest.fn().mockResolvedValue(undefined),
+      getStoredPaymentMethods: jest.fn(() => []), hasStoredPaymentMethods: jest.fn(() => false),
+      hideSuperTokenError: jest.fn(), unmountCardForm: jest.fn(), mountCardForm: jest.fn(),
+      getSelectedPreloadedPaymentMethod: jest.fn(() => null), hasCheckoutError: jest.fn(() => false),
+      selectLastPaymentMethodChoosen: jest.fn(), selectPreloadedPaymentMethod: jest.fn().mockResolvedValue(undefined),
+      storeSelectedPreloadedPaymentMethod: jest.fn(), getActivePaymentMethod: jest.fn(() => null),
+      getPaymentMethodElementFromDOM: jest.fn(() => null), showPaymentMethodDetails: jest.fn(),
+      paymentMethodIdentifier: jest.fn(() => 'visa'), getLastPaymentMethodChoosen: jest.fn(() => null),
+      deselectAllPaymentMethods: jest.fn(), hideAllPaymentMethodDetails: jest.fn(),
+      unmountActiveSecurityCodeInstance: jest.fn(), clearActivePaymentMethod: jest.fn(),
+    };
+    trigger = new SuperTokenTriggerHandler(
+      authenticator,
+      { getEmail: jest.fn(() => null), isValid: jest.fn(() => true), onEmailChange: jest.fn(), setupEmailChangeHandlers: jest.fn() },
+      paymentMethods,
+      { handleError: jest.fn() },
+      { sendMetric: jest.fn(), sendStaleCacheMetrics: jest.fn().mockResolvedValue(undefined) },
+      'buyer@example.test',
+    );
+
+    timers = { Date, setTimeout, clearTimeout, setInterval, clearInterval, sendMetric: jest.fn() };
+    const CardForm = loadFile(cardFormPath, 'MPCardForm', { ...global, ...timers });
+    const cardForm = Object.create(CardForm.prototype);
+    cardForm.amount = '10.00';
+    cardForm.formMounted = false;
+    const Handler = loadFile(eventHandlerPath, 'MPEventHandler', {
+      ...timers, MobileCheckoutClassicObserver: MobileCheckoutClassicObserverStub, jQuery: checkoutJQuery,
+    });
+    handler = new Handler(cardForm, {});
+    handler.mpSuperTokenTriggerHandler = trigger;
+    handler.mpSuperTokenAuthenticator = authenticator;
+    window.mpSuperTokenTriggerHandler = trigger;
+    window.mpCustomCheckoutHandler = { cardForm, eventHandler: handler };
+  });
+
+  afterEach(() => {
+    delete window.melidataReady;
+    delete window.mpSuperTokenTriggerHandler;
+    delete window.mpCustomCheckoutHandler;
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+    document.body.replaceChildren();
+  });
+
+  it('keeps the spinner through a Classic refresh until the reset load settles, then shows the methods on the first fade-out', async () => {
+    // Page load: the first refresh loads the saved methods and closes its own cycle.
+    handler.handleUpdatedCheckout();
+    queries.shift()(null);
+    await jest.advanceTimersByTimeAsync(500 + 800);
+    expect(isSpinnerShown()).toBe(false);
+
+    // The buyer types another e-mail: the coordinator resets and starts a new load.
+    trigger.resetCustomCheckout(true);
+    expect(trigger.isFetchingPaymentMethods).toBe(true);
+
+    // WooCommerce refreshes the checkout meanwhile; its load call returns at once (same identity).
+    await handler.handleUpdatedCheckout();
+    await jest.advanceTimersByTimeAsync(2000);
+
+    expect(authenticator.getAccountPaymentMethods).toHaveBeenCalledTimes(2);
+    expect(isSpinnerShown()).toBe(true);
+    expect(loadingEvents()).toEqual([
+      'mp_super_token_loading_start', 'mp_super_token_loading_end', 'mp_super_token_loading_start',
+    ]);
+
+    // The reset load settles: the wait closes the cycle and the reset tail closes again 500 ms later.
+    queries.shift()([{ token: 'fixture-saved-card' }]);
+    await jest.advanceTimersByTimeAsync(100 + 800);
+
+    expect(trigger.isFetchingPaymentMethods).toBe(false);
+    expect(isSpinnerShown()).toBe(false);
+    expect(loadingEvents()).toEqual([
+      'mp_super_token_loading_start', 'mp_super_token_loading_end',
+      'mp_super_token_loading_start', 'mp_super_token_loading_end',
+    ]);
+  });
+
+  // The Jira scenario `classic_overlap_early_end`: a second Classic update with the same amount and
+  // e-mail finds the first load pending, so its load call returns at once.
+  it('keeps the spinner when a second Classic update finds the first load pending, then reports one cycle', async () => {
+    handler.handleUpdatedCheckout();
+    expect(trigger.isFetchingPaymentMethods).toBe(true);
+
+    await handler.handleUpdatedCheckout();
+    await jest.advanceTimersByTimeAsync(2000);
+
+    expect(authenticator.getAccountPaymentMethods).toHaveBeenCalledTimes(1);
+    expect(isSpinnerShown()).toBe(true);
+    expect(loadingEvents()).toEqual(['mp_super_token_loading_start']);
+
+    queries.shift()([{ token: 'fixture-saved-card' }]);
+    await jest.advanceTimersByTimeAsync(100 + 800);
+
+    expect(isSpinnerShown()).toBe(false);
+    expect(loadingEvents()).toEqual(['mp_super_token_loading_start', 'mp_super_token_loading_end']);
+  });
+
+  describe('when another e-mail replaces the awaited load near the wait deadline', () => {
+    // Page load closes its own cycle, then the buyer types an e-mail: the reset opens a cycle and a
+    // Classic refresh during its load starts the wait. At 29.5 s of that wait the buyer types another
+    // e-mail, which cancels the pending load and starts a new one inside the same cycle.
+    const replaceAwaitedLoadNearDeadline = async () => {
+      handler.handleUpdatedCheckout();
+      queries.shift()(null);
+      await jest.advanceTimersByTimeAsync(500 + 800);
+
+      trigger.resetCustomCheckout(true);
+      await handler.handleUpdatedCheckout();
+      // The Classic close starts the wait 500 ms after the update.
+      await jest.advanceTimersByTimeAsync(500 + 29500);
+      expect(isSpinnerShown()).toBe(true);
+
+      trigger.resetCustomCheckout(true);
+      expect(authenticator.getAccountPaymentMethods).toHaveBeenCalledTimes(3);
+    };
+
+    it('keeps the spinner until the replacing load answers, discarding the replaced answer', async () => {
+      await replaceAwaitedLoadNearDeadline();
+      await jest.advanceTimersByTimeAsync(2000);
+
+      expect(isSpinnerShown()).toBe(true);
+      expect(loadingEvents()).toEqual([
+        'mp_super_token_loading_start', 'mp_super_token_loading_end', 'mp_super_token_loading_start',
+      ]);
+
+      // The replaced load answers late: its stale result is dropped and the cycle stays open.
+      queries.shift()([{ token: 'fixture-stale-card' }]);
+      await jest.advanceTimersByTimeAsync(1000);
+      expect(trigger.isFetchingPaymentMethods).toBe(true);
+      expect(isSpinnerShown()).toBe(true);
+      expect(paymentMethods.renderAccountPaymentMethods).not.toHaveBeenCalled();
+
+      queries.shift()([{ token: 'fixture-saved-card' }]);
+      await jest.advanceTimersByTimeAsync(100 + 800);
+
+      expect(isSpinnerShown()).toBe(false);
+      expect(loadingEvents()).toEqual([
+        'mp_super_token_loading_start', 'mp_super_token_loading_end',
+        'mp_super_token_loading_start', 'mp_super_token_loading_end',
+      ]);
+      expect(paymentMethods.renderAccountPaymentMethods).toHaveBeenCalledTimes(1);
+      expect(paymentMethods.renderAccountPaymentMethods.mock.calls[0][0]).toEqual([{ token: 'fixture-saved-card' }]);
+    });
+
+    it('closes on the deadline of the replacing load when it never answers', async () => {
+      await replaceAwaitedLoadNearDeadline();
+
+      await jest.advanceTimersByTimeAsync(29800);
+      expect(isSpinnerShown()).toBe(true);
+      expect(waitTimeoutMetrics()).toHaveLength(0);
+
+      await jest.advanceTimersByTimeAsync(300 + 800);
+      expect(isSpinnerShown()).toBe(false);
+      expect(waitTimeoutMetrics()).toHaveLength(1);
+      expect(loadingEvents()).toEqual([
+        'mp_super_token_loading_start', 'mp_super_token_loading_end',
+        'mp_super_token_loading_start', 'mp_super_token_loading_end',
+      ]);
+    });
+  });
+
+  it('closes on the wait deadline even when the timeout metric throws', async () => {
+    timers.sendMetric.mockImplementation((action) => {
+      if (action === 'MP_SUPER_TOKEN_LOAD_WAIT_TIMEOUT') throw new Error('sessionStorage is blocked');
+    });
+    handler.handleUpdatedCheckout();
+    await handler.handleUpdatedCheckout();
+
+    // The Classic close runs 500 ms after the update, then the 30 s wait, one poll and the fade-out.
+    await jest.advanceTimersByTimeAsync(500 + 30000 + 100 + 800);
+
+    expect(isSpinnerShown()).toBe(false);
+    expect(waitTimeoutMetrics()).toHaveLength(1);
+    expect(loadingEvents()).toEqual(['mp_super_token_loading_start', 'mp_super_token_loading_end']);
+
+    // The close stopped the wait: the throwing metric is not retried while the load stays pending.
+    await jest.advanceTimersByTimeAsync(1000);
+    expect(waitTimeoutMetrics()).toHaveLength(1);
   });
 });

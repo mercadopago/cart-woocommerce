@@ -31,11 +31,23 @@ import { isLegacyCardPreValidation, serializeCheckoutPreValidation } from '../va
  * through `globalBridge.publish`.
  */
 import { captureTelemetryMetrics, getCheckoutTelemetryContext } from '@super-token/adapters/platform/checkoutTelemetryContext';
+import {
+  classifySecurityCodeUpdateError,
+  observeSecurityCodeUpdate,
+  rememberValidatedSecurityCode,
+  reportSecurityCodeUpdateAttempt,
+  securityCodeCheckoutLayout,
+} from '@super-token/adapters/platform/securityCodeUpdateTelemetry';
+import type {
+  SecurityCodeUpdateAttempt,
+  ValidatedSecurityCodeField,
+} from '@super-token/adapters/platform/securityCodeUpdateTelemetry';
 import { captureSelectionTelemetry, checkoutRowFromElement } from '@super-token/adapters/platform/checkoutSelectionTelemetry';
 import type { CheckoutSelectionTelemetry } from '@super-token/adapters/platform/checkoutSelectionTelemetry';
 import { getCheckoutFieldsDispatcher } from '@super-token/adapters/legacy/globalBridge';
 import { MPSuperTokenErrorCodes, toTelemetryErrorMessage } from '@super-token/core/checkoutSession/ErrorClassification';
 import type { VariantViewPort } from '@super-token/ports';
+import type { SubmittingCheckout } from '@super-token/useCases/FinalizeSuperTokenPayment';
 import { SelectSavedPaymentMethod } from '@super-token/useCases/SelectSavedPaymentMethod';
 import {
   findInstallmentsSelect,
@@ -394,6 +406,12 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   attemptsByErrorCode: Record<string, number> = {};
   isRendering = false;
   escSelectionGeneration = 0;
+  // Explicit unmounts end the field without a new selection; pending CVV attempts compare it.
+  private securityCodeUnmounts = 0;
+  private validatedSecurityCode?: {
+    generation: number;
+    field: ValidatedSecurityCodeField;
+  };
   securityFieldDispatcherMissingReported = false;
   installmentsDispatcherMissingReported = false;
   creditsInstallmentsDispatcherMissingReported = false;
@@ -486,6 +504,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
 
   reset(): void {
     this.escSelectionGeneration++;
+    this.validatedSecurityCode = undefined;
     const customCheckoutEntireElement = this.getCustomCheckoutEntireElement();
     this.isRendering = false;
     this.paymentMethods = [];
@@ -1371,6 +1390,13 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   }
 
   unmountActiveSecurityCodeInstance(): void {
+    this.securityCodeUnmounts++;
+    this.validatedSecurityCode = undefined;
+    this.releaseActiveSecurityCodeInstance();
+  }
+
+  // A remount in the same checkout keeps the snapshot, so a replaced field stays observable.
+  private releaseActiveSecurityCodeInstance(): void {
     if (this.securityFieldsActiveInstance) {
       this.securityFieldsActiveInstance.unmount();
       this.securityFieldsActiveInstance = null;
@@ -1442,7 +1468,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     paymentMethodsListElement.style.display = 'flex';
   }
 
-  async updateSecurityCode(): Promise<void> {
+  async updateSecurityCode(submittedFrom?: SubmittingCheckout): Promise<void> {
     const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     const paymentMethod = this.activePaymentMethod;
 
@@ -1455,20 +1481,51 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
       return;
     }
 
+    const generation = this.escSelectionGeneration;
+    const unmounts = this.securityCodeUnmounts;
+    const isCurrentSelection = () => generation === this.escSelectionGeneration &&
+      unmounts === this.securityCodeUnmounts &&
+      this.activePaymentMethod?.token === paymentMethod.token;
+    const observeAttempt = () => {
+      const validated = this.validatedSecurityCode;
+      const currentSelection = isCurrentSelection();
+      return observeSecurityCodeUpdate(
+        currentSelection ? `mp-super-token-security-code-input-${paymentMethod.token}` : undefined,
+        currentSelection && validated?.generation === generation ? validated.field : undefined,
+      );
+    };
+    const attempt: SecurityCodeUpdateAttempt = {
+      layout: securityCodeCheckoutLayout(submittedFrom),
+      stage: 'get_card_id',
+      cardId: 'not_checked',
+      reason: 'none',
+      observation: observeAttempt(),
+    };
+
     try {
       const { card_id } = await this.mpSdkInstance.getCardId(this.getSuperToken() as string, paymentMethod.token);
       metrics?.updateSecurityCodeGetCardIdSuccess();
 
+      attempt.stage = 'create_card_token';
+      attempt.cardId = typeof card_id === 'string' && card_id.trim().length > 0 ? 'present' : 'missing';
+      attempt.observation = observeAttempt();
       const { id } = await this.mpSdkInstance.fields.createCardToken({ cardId: card_id });
       metrics?.updateSecurityCodeCardTokenCreated();
 
+      attempt.stage = 'update_pseudotoken';
       await this.mpSdkInstance.updatePseudotoken(this.getSuperToken() as string, paymentMethod.token, id);
       metrics?.updateSecurityCodePseudotokenUpdated();
 
       metrics?.updateSecurityCodeSuccess();
     } catch (error) {
+      if (attempt.stage === 'get_card_id' && !isCurrentSelection()) {
+        attempt.observation = observeAttempt();
+      }
+      attempt.reason = classifySecurityCodeUpdateError(attempt.stage, error);
       metrics.errorToUpdateSecurityCode(error, paymentMethod);
       throw new Error(MPSuperTokenErrorCodes.UPDATE_SECURITY_CODE_ERROR);
+    } finally {
+      reportSecurityCodeUpdateAttempt(metrics, attempt);
     }
   }
 
@@ -1536,9 +1593,10 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     }
 
     this.unmountCardForm();
-    this.unmountActiveSecurityCodeInstance();
+    this.releaseActiveSecurityCodeInstance();
     this.setSecurityCodeReferenceFalse(paymentMethod);
 
+    const generation = this.escSelectionGeneration;
     const waitSecurityCodeFieldMountInterval = setInterval(() => {
       const securityCodeSource = document.getElementById(`mp-super-token-security-code-input-${paymentMethod.token}`);
       if (securityCodeSource) {
@@ -1609,8 +1667,15 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
           })
           .on('validityChange', (e: RawSdkSecurityCodeValidity) => {
             this.setSecurityCodeReferenceTrue(paymentMethod);
+            const tracksCurrentField = generation === this.escSelectionGeneration &&
+              this.activePaymentMethod?.token === paymentMethod.token &&
+              securityCodeSource.isConnected;
 
             if (e.errorMessages.length === 0) {
+              if (tracksCurrentField && this.validatedSecurityCode?.generation !== generation) {
+                const field = rememberValidatedSecurityCode(securityCodeSource);
+                if (field) this.validatedSecurityCode = { generation, field };
+              }
               const interactionContext = securityCodeSource.isConnected ? {
                 ...getCheckoutTelemetryContext(),
                 checkout_row: checkoutRowFromElement(securityCodeSource),
@@ -1635,6 +1700,9 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
               this.toggleSecurityCodeErrorMessage('', paymentMethod);
             } else {
               this.setSecurityCodeReferenceFalse(paymentMethod);
+              if (tracksCurrentField && this.validatedSecurityCode?.generation === generation) {
+                this.validatedSecurityCode = undefined;
+              }
             }
 
             const errorMessage = e.errorMessages[0]?.cause ?? '';

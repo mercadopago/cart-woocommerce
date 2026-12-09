@@ -3884,3 +3884,19 @@ msgstr ""
 #, php-format
 msgid "Mercado Pago: refund #%1$d confirmed for %2$s."
 msgstr ""
+
+#: src/Translations/StoreTranslations.php:733
+msgid "We could not prepare your payment. Please try again or contact the store."
+msgstr ""
+
+#: src/Translations/StoreTranslations.php
+msgid "The gift card redemption could not be confirmed. Apply your gift card again at checkout or contact the store."
+msgstr ""
+
+#: src/Translations/StoreTranslations.php
+msgid "View cart"
+msgstr ""
+
+#: src/Translations/StoreTranslations.php
+msgid "Pay for order"
+msgstr ""

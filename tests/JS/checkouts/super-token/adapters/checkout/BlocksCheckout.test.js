@@ -59,6 +59,14 @@ describe('BlocksCheckout', () => {
     expect(deps.removeLoader).not.toHaveBeenCalled();
   });
 
+  it('Given a Blocks submit, When finalizing, Then it labels the attempt as Blocks', async () => {
+    const deps = buildDeps({ status: 'success' });
+
+    await new BlocksCheckout(deps).finalize();
+
+    expect(deps.finalize.execute).toHaveBeenCalledWith(expect.objectContaining({ submittedFrom: 'blocks' }));
+  });
+
   it('Given an invalid selection, When applied, Then it removes the loader, shows the error, and returns an error response', async () => {
     const deps = buildDeps({
       status: 'validation_error',

@@ -4,12 +4,9 @@
  * now owns after the equivalent code was stripped from the legacy mp-super-token.js — and the
  * checker validates the composed instances after the card form mounts.
  */
-import {
-  CoreMonitorMetricsAdapter,
-  SdkReadinessWatcher,
-  InitializationHealthChecker,
-  CARD_FORM_MOUNTED_EVENT,
-} from '@super-token/adapters/platform';
+import type { CoreMonitorMetricsAdapter } from '@super-token/adapters/platform/CoreMonitorMetricsAdapter';
+import { CARD_FORM_MOUNTED_EVENT, SdkReadinessWatcher } from '@super-token/adapters/platform/SdkReadinessWatcher';
+import { InitializationHealthChecker } from '@super-token/adapters/platform/InitializationHealthChecker';
 import type { SuperTokenInstances } from '@super-token/types/instances';
 import { toTelemetryErrorMessage } from '@super-token/core/checkoutSession/ErrorClassification';
 
