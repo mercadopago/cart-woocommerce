@@ -62,7 +62,7 @@ class CreditsGateway extends AbstractGateway
 
         $this->mercadopago->hooks->gateway->registerUpdateOptions($this);
         $this->mercadopago->hooks->gateway->registerGatewayTitle($this);
-        $this->mercadopago->hooks->gateway->registerThankyouPage($this->id, [$this, 'saveOrderPaymentsId']);
+        $this->mercadopago->hooks->gateway->registerThankyouPage($this->id, [$this, 'reconcileReturnedPreference']);
 
         $this->mercadopago->hooks->endpoints->registerApiEndpoint(self::WEBHOOK_API_NAME, [$this, 'webhook']);
         $this->mercadopago->hooks->cart->registerCartCalculateFees([$this, 'registerDiscountAndCommissionFeesOnCart']);
@@ -263,7 +263,7 @@ class CreditsGateway extends AbstractGateway
             $this->transaction  = new CreditsTransaction($this, $order, CheckoutProGiftCardAmounts::read($order));
 
             $this->mercadopago->logs->file->info('Customer being redirected to Mercado Pago.', self::LOG_SOURCE);
-            $preference        = $this->transaction->createPreference();
+            $preference        = $this->createPreferenceForOrder($order);
             if (isset($preference['id'])) {
                 $this->mercadopago->orderMetadata->addPreferenceId($order, $preference['id']);
             }

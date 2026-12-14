@@ -117,6 +117,27 @@ abstract class AbstractTransaction
         $this->orderTotal     = 0;
     }
 
+    protected function logCreatedTransaction(string $message, array $details): void
+    {
+        try {
+            $this->mercadopago->logs->file->info($message, $this->gateway::LOG_SOURCE, $details);
+        } catch (\Throwable $ignored) {
+            // Checkout must receive the accepted ID even if the store's logger is unavailable.
+        }
+    }
+
+    protected function commonAttemptTerms(): array
+    {
+        return [
+            'reference' => $this->transaction['external_reference'],
+            'currency' => $this->countryConfigs['currency'],
+            'collector' => (string) ($this->transaction['metadata']['collector'] ?? ''),
+            'ratio' => $this->ratio,
+            'test_mode' => (bool) ($this->transaction['metadata']['test_mode'] ?? false),
+            'gateway' => $this->gateway::ID,
+        ];
+    }
+
     protected function getCoreRequestContext(): CoreRequestContext
     {
         return new CoreRequestContext(

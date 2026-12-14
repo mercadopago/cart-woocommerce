@@ -5,6 +5,7 @@ namespace MercadoPago\Woocommerce\Transactions;
 use Exception;
 use MercadoPago\Woocommerce\Api\Core\PreferencesClient;
 use MercadoPago\Woocommerce\Gateways\AbstractGateway;
+use MercadoPago\Woocommerce\Helpers\Numbers;
 use WC_Order;
 
 abstract class AbstractPreferenceTransaction extends AbstractTransaction
@@ -65,7 +66,7 @@ abstract class AbstractPreferenceTransaction extends AbstractTransaction
             $data = $this->mercadopago->coreApi->preferences
                 ->create($this->transaction, $this->getCoreRequestContext())
                 ->toArray();
-            $this->mercadopago->logs->file->info('Preference created', $this->gateway::LOG_SOURCE, [
+            $this->logCreatedTransaction('Preference created', [
                 'id' => isset($data['id']) ? (string) $data['id'] : '',
             ]);
             return $data;
@@ -73,6 +74,17 @@ abstract class AbstractPreferenceTransaction extends AbstractTransaction
             $this->sendApiErrorMetric(PreferencesClient::CREATE_PATH, $e);
             throw $e;
         }
+    }
+
+    public function getAttemptTerms(): array
+    {
+        return $this->commonAttemptTerms() + [
+            'amount' => Numbers::preferenceTotal(
+                $this->transaction['items'],
+                $this->countryConfigs['currency'],
+                $this->transaction['shipments']['cost'] ?? 0
+            ),
+        ];
     }
 
     public function setCommonTransaction(): void

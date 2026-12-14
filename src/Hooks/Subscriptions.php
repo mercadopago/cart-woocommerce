@@ -212,6 +212,9 @@ class Subscriptions
         $paymentId     = (string) ($result['data']['payment']['id'] ?? '');
 
         if ($result['status'] >= 200 && $result['status'] < 300) {
+            if ($paymentId !== '' && in_array($paymentStatus, ['approved', 'pending', 'in_process'], true)) {
+                \MercadoPago\Woocommerce\Order\PaymentAttempt::recordSubscription($renewalOrder, $paymentId, $payload['transaction'], !$this->store->isProductionMode());
+            }
             if ($paymentStatus === 'approved') {
                 // Must precede payment_complete: RefundHandler and the Sync button read
                 // _Mercado_Pago_Payment_IDs synchronously, before any webhook arrives.

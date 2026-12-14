@@ -169,6 +169,11 @@ class WoocommerceMercadoPagoTest extends TestCase
         $order->shouldReceive('read_meta_data')->once()->with(true);
         $order->shouldReceive('get_meta')->once()->with('_Mercado_Pago_Payment_IDs', true)->andReturn('12345');
         $order->shouldReceive('get_meta')->once()->with('is_production_mode', true)->andReturn('');
+        $order->shouldReceive('get_meta')->with('_mp_payment_contract', false)->andReturn([]);
+        $order->shouldReceive('get_meta')->with(OrderMetadata::PREFERENCE_IDS, false)->andReturn([]);
+        $order->shouldReceive('get_meta')->with('_Mercado_Pago_Payment_IDs', false)->andReturn(['12345']);
+        $order->shouldReceive('get_meta')->with('PAYMENT_ID: DATE', true)->andReturn('');
+        $order->shouldReceive('get_meta')->with('_mp_attempt_payment_' . hash('sha256', '12345'))->andReturn('');
         $order->shouldReceive('get_id')->once()->andReturn(41);
         $order->shouldNotReceive('save', 'update_meta_data', 'add_meta_data', 'update_status', 'payment_complete');
         WP_Mock::userFunction('wc_get_order')->once()->with(41)->andReturn($order);
@@ -177,7 +182,7 @@ class WoocommerceMercadoPagoTest extends TestCase
             ->with('/v1/payments/12345', ['Authorization: Bearer test-token'])
             ->andThrow(new \RuntimeException('Provider unavailable'));
         $fixture->logs->file->shouldReceive('error')->once()
-            ->with('Refund reconciliation deferred: RuntimeException', OrderStatus::class);
+            ->with('Refund reconciliation deferred: ' . \MercadoPago\Woocommerce\Exceptions\PaymentEvidenceUnavailableException::class, OrderStatus::class);
         $nextArgs = [41, '12345', '00102', 4];
         WP_Mock::userFunction('wp_next_scheduled')->once()
             ->withArgs(static function ($hook, array $args) use ($nextArgs): bool {

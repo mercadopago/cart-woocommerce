@@ -64,6 +64,15 @@ class OrderMetadataTest extends TestCase
         return $logsMock;
     }
 
+    public function testCreationEvidenceRequiresAValidIdentifierTimestampAndStoredHistory(): void
+    {
+        $timestamp = '2026-12-09T11:00:00.000Z';
+        $this->orderMetaMock->shouldReceive('get')->once()->with($this->orderMock, 'PAYMENT_ID: DATE')->andReturn([]);
+        $this->assertFalse($this->orderMetadata->hasCreatedPayment($this->orderMock, 'abc', $timestamp));
+        $this->assertFalse($this->orderMetadata->hasCreatedPayment($this->orderMock, '41', 'yesterday'));
+        $this->assertFalse($this->orderMetadata->hasCreatedPayment($this->orderMock, '41', $timestamp));
+    }
+
     public function testGetUsedGatewayData()
     {
         $this->orderMetaMock->shouldReceive('get')->with($this->orderMock, '_used_gateway')->andReturn('test_gateway');
@@ -1367,6 +1376,9 @@ class OrderMetadataTest extends TestCase
     public function testIncrementSyncCronErrorCountUpdatesAnExistingCountAndSavesTheOrder(): void
     {
         $this->orderMetaMock->shouldReceive('get')->with($this->orderMock, 'mp_sync_order_error_count')->andReturn(2);
+        $this->orderMock->shouldReceive('update_meta_data')->once()->with('_mp_sync_retry_after', Mockery::on(static function ($time) {
+            return abs($time - time() - 86400) < 5;
+        }));
         $this->orderMetaMock->shouldReceive('update')->once()->with($this->orderMock, 'mp_sync_order_error_count', 3);
         $this->orderMetaMock->shouldNotReceive('add');
         $this->orderMock->shouldReceive('save')->once();
@@ -1374,6 +1386,19 @@ class OrderMetadataTest extends TestCase
         $this->orderMetadata->incrementSyncCronErrorCount($this->orderMock);
 
         $this->addToAssertionCount(1);
+    }
+
+    public function testTimedRetryRecoversExpiredAndHistoricalFailures(): void
+    {
+        $this->orderMock->shouldReceive('get_meta')->with('_mp_sync_retry_after')
+            ->andReturn(time() + 300, time() - 1, '');
+        $this->assertTrue($this->orderMetadata->syncRetryDelayed($this->orderMock));
+        $this->assertFalse($this->orderMetadata->syncRetryDelayed($this->orderMock));
+        $this->assertFalse($this->orderMetadata->syncRetryDelayed($this->orderMock));
+        $this->orderMock->shouldReceive('delete_meta_data')->once()->with('mp_sync_order_error_count');
+        $this->orderMock->shouldReceive('delete_meta_data')->once()->with('_mp_sync_retry_after');
+        $this->orderMock->shouldReceive('save_meta_data')->once();
+        $this->orderMetadata->clearSyncCronErrors($this->orderMock);
     }
 
     public function testGetSyncCronErrorCountReturnsTheStoredCount(): void
@@ -2671,5 +2696,36 @@ class OrderMetadataTest extends TestCase
         $meta->value = $value;
 
         return $meta;
+    }
+
+    /** @testWith ["payment"]
+     *            ["preference"]
+     */
+    public function testSuccessfulCreationPersistsTheSubmittedTerms(string $kind): void
+    {
+        $key = '_mp_attempt_' . $kind . '_' . hash('sha256', '321');
+        $terms = ['reference' => 'WC-1', 'amount' => 10.15, 'currency' => 'BRL'];
+        $this->orderMock->shouldReceive('update_meta_data')->once()->with($key, $terms + ['order_id' => '1']);
+        $this->orderMock->shouldReceive('save_meta_data')->once();
+        $this->orderMetadata->recordCreatedAttempt($this->orderMock, $kind, ['id' => '321'], static function () use ($terms) {
+            return $terms;
+        });
+    }
+
+    public function testDeclinedCreationWithoutAnIdentifierDoesNotWriteAnAttempt(): void
+    {
+        $this->orderMock->shouldNotReceive('save_meta_data', 'update_meta_data');
+        $this->orderMetadata->recordCreatedAttempt($this->orderMock, 'payment', [], static function () {
+            self::fail('Terms should only be read after a payment ID was issued.');
+        });
+    }
+
+    public function testUnavailableAttemptTermsDoNotRetryAnAcceptedCharge(): void
+    {
+        $this->logsMock->file->shouldReceive('error')->once()->with('Payment attempt terms unavailable after creation', OrderMetadata::class);
+        $this->orderMock->shouldNotReceive('save_meta_data', 'update_meta_data');
+        $this->orderMetadata->recordCreatedAttempt($this->orderMock, 'payment', ['id' => '123'], static function () {
+            throw new \UnexpectedValueException('Incomplete attempt');
+        });
     }
 }

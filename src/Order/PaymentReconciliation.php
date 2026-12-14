@@ -15,8 +15,6 @@ if (!defined('ABSPATH')) {
 
 class PaymentReconciliation
 {
-    private const MERCHANT_ORDERS_SEARCH_ENDPOINT = '/merchant_orders/search?preference_id=';
-
     private const PAYMENTS_ENDPOINT = '/v1/payments/';
 
     private const KNOWN_PAYMENT_STATUSES = [
@@ -152,33 +150,17 @@ class PaymentReconciliation
 
             $reason = 'payment_credentials_unavailable';
             $headers = ['Authorization: Bearer ' . $this->orderStatus->getAccessTokenForOrder($order)];
-            $paymentIds = $localPaymentIds;
-
-            foreach ($preferenceIds as $preferenceId) {
-                $preferencePaymentIds = $this->findPaymentIdsByPreference(
-                    $preferenceId,
-                    $expectedExternalReference,
-                    $headers,
-                    $reason
-                );
-                $paymentIds = array_merge($paymentIds, $preferencePaymentIds);
+            $reason = 'payment_lookup_failed';
+            try {
+                $payments = $this->orderStatus->verifiedPayments($order, false, [], false, true);
+            } catch (\DomainException $mismatch) {
+                $reason = 'payment_link_mismatch';
+                throw $mismatch;
             }
-
-            $paymentIds = array_values(array_unique($paymentIds));
-            if (empty($paymentIds)) {
-                // At least one persisted preference was searched completely and no payment exists yet.
+            $paymentIds = array_map('strval', array_column($payments, 'id'));
+            if (!$payments) {
                 $reason = 'preference_without_payment';
-                return true;
-            }
-
-            $payments = [];
-            foreach ($paymentIds as $paymentId) {
-                $payments[] = $this->getCorrelatedPayment(
-                    $paymentId,
-                    $expectedExternalReference,
-                    $headers,
-                    $reason
-                );
+                return !$localPaymentIds;
             }
 
             if ($this->processApprovedPaymentIfPresent($order, $payments, $usedGateway, $reason, $evaluation)) {
@@ -199,11 +181,16 @@ class PaymentReconciliation
 
                 $payments[$index] = $this->cancelCorrelatedPayment(
                     (string) $payment['id'],
-                    $expectedExternalReference,
-                    $headers,
+                    (string) $payment['external_reference'],
+                    isset($payment['_mp_verified_test_mode'])
+                        ? ['Authorization: Bearer ' . $this->orderStatus->getAccessTokenForMode($payment['_mp_verified_test_mode'], !empty($payment['_mp_subscription']))]
+                        : $headers,
                     $reason
                 );
                 $cancelledRemotely = true;
+                if ($payments[$index]['status'] === 'approved') {
+                    $payments = $this->orderStatus->verifiedPayments($order, false, [], false, true);
+                }
 
                 if ($this->processApprovedPaymentIfPresent($order, $payments, $usedGateway, $reason, $evaluation)) {
                     return false;
@@ -240,115 +227,6 @@ class PaymentReconciliation
         if (isset($mercadopago->pixStatusRetry)) {
             $mercadopago->pixStatusRetry->enqueue((int) $order->get_id(), 'reconciliation', (string) $order->get_id());
         }
-    }
-
-    /**
-     * @return string[]
-     */
-    private function findPaymentIdsByPreference(
-        string $preferenceId,
-        string $expectedExternalReference,
-        array $headers,
-        string &$reason
-    ): array {
-        $reason = 'preference_lookup_failed';
-        $response = $this->requester->get(
-            self::MERCHANT_ORDERS_SEARCH_ENDPOINT . rawurlencode($preferenceId),
-            $headers
-        );
-
-        if ($response->getStatus() !== 200) {
-            throw new \RuntimeException('Merchant order search failed');
-        }
-
-        $reason = 'preference_lookup_incomplete';
-        $data = (array) $response->getData();
-        if (
-            !array_key_exists('elements', $data)
-            || !array_key_exists('total', $data)
-        ) {
-            throw new \RuntimeException('Invalid merchant order search response');
-        }
-
-        $total = $data['total'];
-        if (
-            (!is_int($total) && (!is_string($total) || !ctype_digit($total)))
-            || filter_var($total, FILTER_VALIDATE_INT, ['options' => ['min_range' => 0]]) === false
-        ) {
-            throw new \RuntimeException('Invalid merchant order search response');
-        }
-
-        $total = (int) $total;
-        if ($data['elements'] === null && $total === 0) {
-            $data['elements'] = [];
-        }
-
-        if (!is_array($data['elements'])) {
-            throw new \RuntimeException('Invalid merchant order search response');
-        }
-
-        if ($total !== count($data['elements'])) {
-            throw new \RuntimeException('Incomplete merchant order search response');
-        }
-
-        $paymentIds = [];
-        foreach ($data['elements'] as $merchantOrder) {
-            if (!is_array($merchantOrder) && !is_object($merchantOrder)) {
-                throw new \RuntimeException('Invalid merchant order');
-            }
-
-            $merchantOrder = (array) $merchantOrder;
-            if (
-                (string) ($merchantOrder['preference_id'] ?? '') !== $preferenceId
-                || (string) ($merchantOrder['external_reference'] ?? '') !== $expectedExternalReference
-            ) {
-                $reason = 'payment_link_mismatch';
-                throw new \RuntimeException('Merchant order correlation failed');
-            }
-
-            if (!isset($merchantOrder['payments']) || !is_array($merchantOrder['payments'])) {
-                throw new \RuntimeException('Invalid merchant order payments');
-            }
-
-            foreach ($merchantOrder['payments'] as $payment) {
-                if (!is_array($payment) && !is_object($payment)) {
-                    throw new \RuntimeException('Invalid merchant order payment');
-                }
-
-                $paymentId = (string) (((array) $payment)['id'] ?? '');
-                if (!ctype_digit($paymentId)) {
-                    throw new \RuntimeException('Invalid merchant order payment identifier');
-                }
-
-                $paymentIds[$paymentId] = $paymentId;
-            }
-        }
-
-        return array_values($paymentIds);
-    }
-
-    private function getCorrelatedPayment(
-        string $paymentId,
-        string $expectedExternalReference,
-        array $headers,
-        string &$reason
-    ): array {
-        $reason = 'payment_lookup_failed';
-        if (!ctype_digit($paymentId)) {
-            throw new \RuntimeException('Invalid payment identifier');
-        }
-
-        $response = $this->requester->get(self::PAYMENTS_ENDPOINT . $paymentId, $headers);
-        if ($response->getStatus() !== 200) {
-            throw new \RuntimeException('Payment lookup failed');
-        }
-
-        return $this->validateCorrelatedPayment(
-            (array) $response->getData(),
-            $paymentId,
-            $expectedExternalReference,
-            $reason
-        );
     }
 
     private function cancelCorrelatedPayment(
@@ -431,7 +309,9 @@ class PaymentReconciliation
             $telemetry->markFullApproval($evaluation, $approvedPayment);
         }
         $reason = 'approval_application_failed';
-        $this->orderStatus->processStatus('approved', $approvedPayment, $order, $usedGateway);
+        if (!$this->orderStatus->processStatus('approved', $approvedPayment, $order, $usedGateway)) {
+            throw new \RuntimeException('Confirmed payment status was not applied');
+        }
         $reason = 'approved_payment_found';
         return true;
     }

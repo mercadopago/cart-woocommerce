@@ -8,6 +8,7 @@ if (PHP_SAPI !== 'cli') {
 $allowedFiles = [
     'InvalidCheckoutDataException.php',
     'OrderStatusLockException.php',
+    'PaymentEvidenceUnavailableException.php',
     'PixCompletionException.php',
     'RefundException.php',
     'RejectedPaymentException.php',

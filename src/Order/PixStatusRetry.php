@@ -2,10 +2,7 @@
 
 namespace MercadoPago\Woocommerce\Order;
 
-use Exception;
-use MercadoPago\Woocommerce\Exceptions\OrderStatusLockException;
 use MercadoPago\Woocommerce\Gateways\PixGateway;
-use MercadoPago\Woocommerce\Helpers\Requester;
 use MercadoPago\Woocommerce\Libraries\Logs\Logs;
 use MercadoPago\Woocommerce\Libraries\Metrics\Datadog;
 use RuntimeException;
@@ -27,7 +24,6 @@ class PixStatusRetry
     public const HOOK         = 'mp_retry_pix_status';
     public const GROUP        = 'mercadopago-pix-status';
     public const MAX_ATTEMPTS = 10;
-    private const MAX_PAYMENTS_READ = 10;
     private const GUARD_PREFIX = 'mp_pix_retry_';
     private const SIGNAL_PREFIX = 'mp_pix_retry_signal_';
     private const GUARD_MAX_TTL = 3900;
@@ -40,25 +36,17 @@ class PixStatusRetry
 
     private OrderStatus $orderStatus;
 
-    private OrderMetadata $orderMetadata;
-
-    private Requester $requester;
-
     private Logs $logs;
 
     private Datadog $datadog;
 
     public function __construct(
         OrderStatus $orderStatus,
-        OrderMetadata $orderMetadata,
-        Requester $requester,
         Logs $logs,
         ?Datadog $datadog = null
     ) {
         $this->datadog       = $datadog ?? Datadog::getInstance();
         $this->orderStatus   = $orderStatus;
-        $this->orderMetadata = $orderMetadata;
-        $this->requester     = $requester;
         $this->logs          = $logs;
     }
 
@@ -281,7 +269,7 @@ class PixStatusRetry
         $this->consumeSignal($orderId);
 
         try {
-            $payment = $this->fetchPayment($order);
+            $payment = $this->orderStatus->pixStatusPayment($order);
             $status  = (string) ($payment['status'] ?? '');
 
             if ($status === '' || in_array($status, self::SKIPPED_STATUSES, true)) {
@@ -357,79 +345,6 @@ class PixStatusRetry
             __CLASS__,
             ['order_id' => $orderId, 'attempt' => $attempt + 1, 'action_id' => $actionId]
         );
-    }
-
-    /**
-     * Re-query Mercado Pago using only payment ids that already belong to the order, so a stored
-     * reference can never make the worker apply a payment from another order.
-     *
-     * The retry chain is shared by every trigger of the order (enqueue() reuses the live chain and
-     * drops the new reference), so the stored reference is never trusted to be the one that matters:
-     * every attempt is read. An approved attempt wins over a rejected or cancelled one, otherwise the
-     * current (latest) attempt is used. OrderMetadata::getPaymentIds() lists the current attempt first
-     * and the historical ones after it. An attempt that cannot be read is skipped, so it never hides an
-     * approval of another attempt; with no approval, any unreadable attempt makes the run fail and retry.
-     *
-     * @throws Exception
-     */
-    private function fetchPayment(WC_Order $order): array
-    {
-        $orderPaymentIds = array_slice($this->orderMetadata->getPaymentIds($order), 0, self::MAX_PAYMENTS_READ);
-        if (empty($orderPaymentIds)) {
-            throw new Exception('No payment id for order');
-        }
-
-        $headers = ['Authorization: Bearer ' . $this->orderStatus->getAccessTokenForOrder($order)];
-
-        $payments   = [];
-        $unreadable = [];
-        foreach ($orderPaymentIds as $paymentId) {
-            try {
-                $payments[] = $this->fetchOwnPayment((string) $paymentId, $headers);
-            } catch (Exception $exception) {
-                // One attempt that cannot be read (non-200, correlation) must not hide an approval.
-                $unreadable[] = (string) $paymentId;
-                $this->logs->file->warning(
-                    'pix_status_retry_payment_unreadable',
-                    __CLASS__,
-                    ['order_id' => $order->get_id(), 'payment_id' => (string) $paymentId]
-                );
-            }
-        }
-
-        foreach ($payments as $payment) {
-            if (($payment['status'] ?? '') === 'approved') {
-                return $payment;
-            }
-        }
-
-        // Without an approval the decision depends on the unreadable attempts (the current one may be
-        // among them): never apply an older attempt's status in their place; try again later.
-        if (!empty($unreadable) || empty($payments)) {
-            throw new Exception('Payment attempts could not be read');
-        }
-
-        // The current attempt comes first; end() would pick the oldest historical one.
-        return reset($payments);
-    }
-
-    /**
-     * @throws Exception
-     */
-    private function fetchOwnPayment(string $paymentId, array $headers): array
-    {
-        $response = $this->requester->get('/v1/payments/' . rawurlencode($paymentId), $headers);
-
-        if ($response->getStatus() !== 200) {
-            throw new Exception('Failed to get payment status');
-        }
-
-        $payment = (array) $response->getData();
-        if ((string) ($payment['id'] ?? '') !== $paymentId) {
-            throw new Exception('Payment correlation failed');
-        }
-
-        return $payment;
     }
 
     private function safeReference(string $reference): string

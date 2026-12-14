@@ -169,6 +169,7 @@ class SupertokenTransactionTest extends TestCase
 
     public function testCreatePaymentHappyPath(): void
     {
+        $this->prepareAttemptTerms();
         $superToken    = random()->uuid();
         $paymentTypeId = 'credit_card';
 

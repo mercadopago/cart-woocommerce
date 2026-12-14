@@ -10,6 +10,17 @@ if (!defined('ABSPATH')) {
 
 class Arrays
 {
+    /** Normalize nested JSON objects before provider payloads enter the array-based handlers. */
+    public static function fromJsonObject(array $data): array
+    {
+        foreach ($data as $key => $value) {
+            if (is_array($value) || $value instanceof \stdClass) {
+                $data[$key] = self::fromJsonObject((array) $value);
+            }
+        }
+        return $data;
+    }
+
     /**
      * Filter array elements then join them.
      *

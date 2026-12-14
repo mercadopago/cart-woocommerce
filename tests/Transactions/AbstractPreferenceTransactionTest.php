@@ -145,8 +145,12 @@ class AbstractPreferenceTransactionTest extends TestCase
         $this->assertSame(1, $transaction->additionalInfoCalls);
     }
 
-    public function testCreatePreference(): void
+    /** @testWith [false]
+     *            [true]
+     */
+    public function testCreatePreference(bool $loggerFails): void
     {
+        $this->prepareAttemptTerms();
         $this->transaction
             ->expects()
             ->logTransactionPayload();
@@ -163,12 +167,20 @@ class AbstractPreferenceTransactionTest extends TestCase
             ->create($this->transaction->transaction, $context)
             ->andReturn(Preference::fromArray($data));
 
-        $this->transaction->mercadopago->logs->file = Mockery::mock(File::class)
+        $logger = Mockery::mock(File::class);
+        $this->transaction->mercadopago->logs->file = $logger;
+        $write = $logger
             ->expects()
-            ->info('Preference created', '', ['id' => 'preference-id'])
-            ->getMock();
+            ->info('Preference created', '', ['id' => 'preference-id']);
+        if ($loggerFails) {
+            $write->andThrow(new \RuntimeException('Log transport unavailable'));
+        }
 
         $this->assertEquals($data, $this->transaction->createPreference());
+        $terms = $this->transaction->getAttemptTerms();
+        self::assertSame(60.0, $terms['amount']);
+        self::assertSame('WC-42', $terms['reference']);
+        self::assertSame('BRL', $terms['currency']);
     }
 
     public function testCreatePreferenceSendsApiErrorMetricAndRethrowsOnException(): void

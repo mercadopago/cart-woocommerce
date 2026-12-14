@@ -4,6 +4,7 @@ namespace MercadoPago\Woocommerce\Helpers;
 
 use Exception;
 use MercadoPago\Woocommerce\Api\Http\HttpClientInterface;
+use MercadoPago\Woocommerce\Api\Http\HttpGetInterface;
 use MercadoPago\Woocommerce\Api\Http\HttpResponse;
 use MercadoPago\Woocommerce\Libraries\Metrics\Datadog;
 
@@ -11,7 +12,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-class Requester
+class Requester implements HttpGetInterface
 {
     public const BASEURL_MP = 'https://api.mercadopago.com';
 

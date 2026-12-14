@@ -5,9 +5,9 @@ namespace MercadoPago\Woocommerce\Refund;
 use Exception;
 use MercadoPago\Woocommerce\Helpers\Device;
 use MercadoPago\Woocommerce\Helpers\Numbers;
-use MercadoPago\Woocommerce\Helpers\PaymentMetadata;
 use MercadoPago\Woocommerce\Helpers\Requester;
 use MercadoPago\Woocommerce\Helpers\RefundStatusCodes;
+use MercadoPago\Woocommerce\Exceptions\PaymentEvidenceUnavailableException;
 use MercadoPago\Woocommerce\Exceptions\RefundException;
 use MercadoPago\Woocommerce\Api\Http\HttpResponse;
 use MercadoPago\Woocommerce\WoocommerceMercadoPago;
@@ -72,66 +72,91 @@ class RefundHandler
                 return $this->mercadopago->smartPixOperations->refund($this->order, $amount);
             }
 
-            $currencyRatio = 1.0;
-            $currencyRatioMeta = $this->order->get_meta($this->mercadopago->orderMetadata::CURRENCY_RATIO);
-            if (!empty($currencyRatioMeta)) {
-                $currencyRatio = (float) $currencyRatioMeta;
-                $amount = $amount * $currencyRatio;
+            $payments = $this->verifiedRefundPayments();
+            if (!$payments) {
+                throw $this->refundStatusCodes->createException(
+                    RefundStatusCodes::NOT_FOUND,
+                    ['message' => 'Payment ID not found in order metadata'],
+                    null,
+                    $this->order->get_id(),
+                    ['meta_key_searched' => self::PAYMENT_ID_META_KEY]
+                );
             }
-
-            $paymentId = $this->getPaymentId();
-            $paymentIds = explode(', ', $paymentId);
-
-            if (count($paymentIds) > 1) {
-                $amountToRefund = $amount;
-                $amountRemainingInPayment = 0;
-                $response = [];
-                // Order-wide already-refunded before this refund, in the same currency as
-                // $amount (both scaled by $currencyRatio). Computed once; the same value is
-                // passed to every executeRefund of this call. Because get_total_refunded()
-                // advances between distinct refund actions (updated before process_refund),
-                // the "before" term advances synchronously across actions, while the distinct
-                // $refundingPaymentId per iteration keeps keys distinct within this call.
-                $alreadyRefundedBefore = max(0.0, (float) $this->order->get_total_refunded() * $currencyRatio - $amount);
-                foreach ($paymentIds as $refundingPaymentId) {
-                    $field = $this->order->get_meta(PaymentMetadata::getPaymentMetaKey($refundingPaymentId));
-
-                    $paymentData = PaymentMetadata::extractPaymentDataFromMeta($field);
-
-                    $paidAmount = $paymentData->paid ?? 0;
-                    $refundedAmount = $paymentData->refund ?? 0;
-                    $amountRemainingInPayment = max(0, $paidAmount - $refundedAmount);
-
-                    if ($amountRemainingInPayment <= 0) {
-                        continue;
-                    }
-
-                    if ($amountToRefund > $amountRemainingInPayment) {
-                        $amountToRefundInPayment = $amountRemainingInPayment;
-                        $amountToRefund = $amountToRefund - $amountRemainingInPayment;
-                    } else {
-                        $amountToRefundInPayment = $amountToRefund;
-                        $amountToRefund = 0;
-                    }
-
-                    // Order-wide "already refunded before this refund", same for each
-                    // iteration; the distinct $refundingPaymentId keeps per-iteration keys distinct.
-                    $result = $this->executeRefund($refundingPaymentId, $amountToRefundInPayment, $reason, $alreadyRefundedBefore);
-                    $response[] = $result;
-
-                    if ($amountToRefund === 0) {
-                        break;
-                    }
+            $legacyRatio = (float) ($this->order->get_meta($this->mercadopago->orderMetadata::CURRENCY_RATIO) ?: 1);
+            $allocations = [];
+            $remaining = $amount;
+            $remoteRefunded = 0.0;
+            $relevantPayments = 0;
+            foreach ($payments as $payment) {
+                if (!in_array($payment['status'] ?? '', ['approved', 'refunded'], true)) {
+                    continue;
                 }
-                $this->sendRefundLatencyMetric($start);
-                return $response;
-            } else {
-                // Order-wide already-refunded before this refund, in the same currency as $amount.
-                $alreadyRefundedBefore = max(0.0, (float) $this->order->get_total_refunded() * $currencyRatio - $amount);
-                $result = $this->executeRefund($paymentId, $amount, $reason, $alreadyRefundedBefore);
-                $this->sendRefundLatencyMetric($start);
-                return $result;
+                $principal = $payment['transaction_amount'] ?? null;
+                $refunded = $payment['transaction_amount_refunded'] ?? null;
+                if (!is_numeric($principal) || !is_numeric($refunded) || $refunded < 0 || $principal < $refunded) {
+                    throw $this->refundStatusCodes->createException(
+                        RefundStatusCodes::BAD_REQUEST,
+                        ['message' => 'Refund balance is unavailable'],
+                        (string) $payment['id'],
+                        $this->order->get_id()
+                    );
+                }
+                $ratio = (float) ($payment['_mp_attempt_ratio'] ?? $legacyRatio);
+                if (!is_finite($ratio) || $ratio <= 0) {
+                    throw $this->refundStatusCodes->createException(
+                        RefundStatusCodes::BAD_REQUEST,
+                        ['message' => 'Refund currency conversion is unavailable'],
+                        (string) $payment['id'],
+                        $this->order->get_id()
+                    );
+                }
+                $relevantPayments++;
+                $remoteRefunded += $refunded / $ratio;
+                if ($remaining <= 0 || $payment['status'] === 'refunded') {
+                    continue;
+                }
+                $scale = 10 ** Numbers::getDecimalsForCurrency($payment['currency_id']);
+                $targetUnits = (int) round($remaining * $ratio * $scale);
+                $availableUnits = (int) round($principal * $scale) - (int) round($refunded * $scale);
+                $portion = min($targetUnits, $availableUnits) / $scale;
+                if ($portion > 0) {
+                    $allocations[] = [$payment, $portion, $ratio];
+                    $remaining = $availableUnits >= $targetUnits ? 0 : $remaining - $portion / $ratio;
+                }
             }
+            if (!$allocations || $remaining > 0) {
+                throw $this->refundStatusCodes->createException(
+                    RefundStatusCodes::BAD_REQUEST,
+                    ['message' => 'Insufficient verified refundable balance'],
+                    null,
+                    $this->order->get_id()
+                );
+            }
+            $alreadyRefundedBefore = max(0.0, (float) $this->order->get_total_refunded() - $amount);
+            if ($relevantPayments > 1) {
+                $currency = $this->order->get_currency();
+                if ((float) Numbers::formatByCurrency($currency, $remoteRefunded) > (float) Numbers::formatByCurrency($currency, $alreadyRefundedBefore)) {
+                    throw $this->refundStatusCodes->createException(
+                        RefundStatusCodes::BAD_REQUEST,
+                        ['message' => 'Refund reconciliation required before allocating across payments'],
+                        null,
+                        $this->order->get_id()
+                    );
+                }
+            }
+            $results = [];
+            foreach ($allocations as [$payment, $portion, $ratio]) {
+                $results[] = $this->executeRefund(
+                    (string) $payment['id'],
+                    $portion,
+                    $reason,
+                    $alreadyRefundedBefore * $ratio,
+                    $payment['_mp_verified_test_mode'] ?? null,
+                    !empty($payment['_mp_subscription'])
+                );
+            }
+            $this->sendRefundLatencyMetric($start);
+            return count($payments) === 1 ? $results[0] : $results;
         } catch (RefundException $e) {
             $this->sendRefundErrorMetric(self::REFUND_METRIC_ERROR_MP, (string) $e->getCode(), $e->getMessage());
             $this->mercadopago->logs->file->error('Refund processing failed - ' . $e->getMessage(), self::LOG_SOURCE, $e->getLoggingContext());
@@ -142,6 +167,27 @@ class RefundHandler
             $this->mercadopago->logs->file->error('Unexpected refund error: ' . $e->getMessage(), self::LOG_SOURCE);
 
             throw $e;
+        }
+    }
+
+    private function verifiedRefundPayments(): array
+    {
+        try {
+            return $this->mercadopago->orderStatus->verifiedPayments($this->order, false, [], true, true);
+        } catch (\DomainException $mismatch) {
+            throw $this->refundStatusCodes->createException(
+                RefundStatusCodes::BAD_REQUEST,
+                ['message' => 'The payment could not be matched to this order'],
+                null,
+                $this->order->get_id()
+            );
+        } catch (PaymentEvidenceUnavailableException $unavailable) {
+            throw $this->refundStatusCodes->createException(
+                RefundStatusCodes::SERVICE_UNAVAILABLE,
+                ['message' => 'Payment verification is temporarily unavailable'],
+                null,
+                $this->order->get_id()
+            );
         }
     }
 
@@ -156,10 +202,10 @@ class RefundHandler
      * @return array
      * @throws Exception
      */
-    private function executeRefund(string $paymentId, float $amount, string $reason, float $alreadyRefundedBefore): array
+    private function executeRefund(string $paymentId, float $amount, string $reason, float $alreadyRefundedBefore, ?bool $testMode, bool $subscription): array
     {
         $payload = $this->buildRefundPayload($amount, $reason);
-        $headers = $this->buildRequestHeaders($this->buildIdempotencyKey($paymentId, $amount, $alreadyRefundedBefore));
+        $headers = $this->buildRequestHeaders($this->buildIdempotencyKey($paymentId, $amount, $alreadyRefundedBefore), $testMode, $subscription);
 
         $refundResponse = $this->executeRefundRequest($paymentId, $headers, $payload);
         $result = $this->processRefundResponse($refundResponse, $paymentId);
@@ -273,9 +319,11 @@ class RefundHandler
      * @return array
      * @throws Exception
      */
-    private function buildRequestHeaders(string $idempotencyKey): array
+    private function buildRequestHeaders(string $idempotencyKey, ?bool $testMode, bool $subscription): array
     {
-        $accessToken = $this->mercadopago->sellerConfig->getCredentialsAccessToken();
+        $accessToken = $testMode === null
+            ? $this->mercadopago->orderStatus->getAccessTokenForOrder($this->order)
+            : $this->mercadopago->orderStatus->getAccessTokenForMode($testMode, $subscription);
         return [
             'Authorization' => 'Bearer ' . $accessToken,
             'x-platform-id' => MP_PLATFORM_ID,
@@ -325,29 +373,6 @@ class RefundHandler
         }
 
         throw $this->refundStatusCodes->createException($statusCode, $data, $paymentId, $this->order->get_id());
-    }
-
-    /**
-     * Get payment ID from order
-     *
-     * @return string
-     * @throws RefundException
-     */
-    private function getPaymentId(): string
-    {
-        $paymentId = $this->order->get_meta(self::PAYMENT_ID_META_KEY);
-
-        if (empty($paymentId)) {
-            throw $this->refundStatusCodes->createException(
-                RefundStatusCodes::NOT_FOUND,
-                ['message' => 'Payment ID not found in order metadata'],
-                null,
-                $this->order->get_id(),
-                ['meta_key_searched' => self::PAYMENT_ID_META_KEY]
-            );
-        }
-
-        return $paymentId;
     }
 
     /**

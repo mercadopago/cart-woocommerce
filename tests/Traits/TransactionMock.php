@@ -34,6 +34,18 @@ trait TransactionMock
         $this->transaction->transaction = [];
     }
 
+    private function prepareAttemptTerms(): void
+    {
+        $order = $this->mockTransactionOrder();
+        $order->shouldNotReceive('update_meta_data', 'save_meta_data');
+        $this->setNotAccessibleProperty($this->transaction, 'countryConfigs', ['currency' => 'BRL']);
+        $this->setNotAccessibleProperty($this->transaction, 'ratio', 1.0);
+        $this->transaction->transaction = [
+            'external_reference' => 'WC-42', 'metadata' => ['collector' => '99'],
+            'transaction_amount' => 60.0, 'payment_method_id' => 'pix', 'items' => [['unit_price' => 20.0, 'quantity' => 3]],
+        ];
+    }
+
     private function setCommonTransactionMock(array $expected): void
     {
         $this->transaction

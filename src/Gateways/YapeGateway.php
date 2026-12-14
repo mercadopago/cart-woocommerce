@@ -52,7 +52,6 @@ class YapeGateway extends AbstractGateway
 
         $this->mercadopago->hooks->gateway->registerUpdateOptions($this);
         $this->mercadopago->hooks->gateway->registerGatewayTitle($this);
-        $this->mercadopago->hooks->gateway->registerThankYouPage($this->id, [$this, 'saveOrderPaymentsId']);
 
         $this->mercadopago->hooks->endpoints->registerApiEndpoint(self::WEBHOOK_API_NAME, [$this, 'webhook']);
 
@@ -171,7 +170,7 @@ class YapeGateway extends AbstractGateway
     {
         $checkout          = $this->getCheckoutMercadopagoYape($order);
         $this->transaction = new YapeTransaction($this, $order, $checkout);
-        $response          = $this->transaction->createPayment();
+        $response          = $this->createPaymentForOrder($order);
 
         $this->mercadopago->orderMetadata->setCustomMetadata($order, $response);
 

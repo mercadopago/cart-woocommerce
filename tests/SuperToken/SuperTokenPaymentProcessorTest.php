@@ -38,7 +38,7 @@ class SuperTokenPaymentProcessorTest extends TestCase
             $this->metadataWriter
         );
 
-        $this->gateway = Mockery::mock(AbstractGateway::class);
+        $this->gateway = Mockery::mock(AbstractGateway::class)->makePartial();
         $this->gateway->mercadopago = MercadoPagoMock::getWoocommerceMercadoPagoMock();
         $this->gateway->shouldReceive('setPaymentMethodName')->byDefault();
 

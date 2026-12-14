@@ -5,6 +5,7 @@ namespace MercadoPago\Woocommerce\Gateways;
 use Exception;
 use MercadoPago\Woocommerce\Exceptions\InvalidCheckoutDataException;
 use MercadoPago\Woocommerce\Exceptions\OrderStatusLockException;
+use MercadoPago\Woocommerce\Exceptions\PaymentEvidenceUnavailableException;
 use MercadoPago\Woocommerce\Exceptions\PixCompletionException;
 use MercadoPago\Woocommerce\Exceptions\ResponseStatusException;
 use MercadoPago\Woocommerce\Exceptions\RejectedPaymentException;
@@ -477,7 +478,7 @@ class PixGateway extends AbstractGateway
         $this->mercadopago->orderMetadata->endSmartPixAttempt($order);
 
         $this->transaction = new PixTransaction($this, $order, $checkout);
-        $response          = $this->transaction->createPayment();
+        $response          = $this->createPaymentForOrder($order);
 
         if ($this->hasPaymentStatus($response)) {
             return $this->verifyPixPaymentResponse($response, $order);
@@ -994,12 +995,22 @@ class PixGateway extends AbstractGateway
         }
     }
 
-    /** Identify the Classic template without rendering before WooCommerce's authorized hook. */
-    public function prepareSmartPixThankYouTemplate(string $templateName, string $templatePath, string $located, array $args): void
+    /**
+     * Identify the Classic template without rendering before WooCommerce's authorized hook.
+     *
+     * Untyped on purpose: this hook fires for every wc_get_template() call, and WooCommerce
+     * forwards the caller's values unchanged (themes may pass null as $args).
+     *
+     * @param mixed $templateName
+     * @param mixed $templatePath
+     * @param mixed $located
+     * @param mixed $args
+     */
+    public function prepareSmartPixThankYouTemplate($templateName, $templatePath = '', $located = '', $args = []): void
     {
         if ($templateName === 'checkout/thankyou.php') {
-            $order = $args['order'] ?? null;
-            $this->smartPixClassicThankYouOrderId = $order instanceof WC_Order ? $order->get_id() : null;
+            $order = $this->getSmartPixTemplateOrder($args);
+            $this->smartPixClassicThankYouOrderId = $order !== null ? $order->get_id() : null;
         }
     }
 
@@ -1018,22 +1029,42 @@ class PixGateway extends AbstractGateway
         }
     }
 
-    /** Classic: output immediately after the native subtitle, before the order overview. */
-    public function renderSmartPixAfterOrderReceived(string $templateName, string $templatePath, string $located, array $args): void
+    /**
+     * Classic: output immediately after the native subtitle, before the order overview.
+     *
+     * Untyped for the same reason as prepareSmartPixThankYouTemplate().
+     *
+     * @param mixed $templateName
+     * @param mixed $templatePath
+     * @param mixed $located
+     * @param mixed $args
+     */
+    public function renderSmartPixAfterOrderReceived($templateName, $templatePath = '', $located = '', $args = []): void
     {
         if ($templateName === 'checkout/thankyou.php') {
             $this->smartPixClassicThankYouOrderId = null;
             $this->smartPixThankYouOrder = null;
             return;
         }
+        $order = $this->getSmartPixTemplateOrder($args);
         if (
             $templateName === 'checkout/order-received.php' && $this->smartPixThankYouOrder !== null &&
-            ($args['order'] ?? null) instanceof WC_Order &&
-            $args['order']->get_id() === $this->smartPixThankYouOrder->get_id()
+            $order !== null && $order->get_id() === $this->smartPixThankYouOrder->get_id()
         ) {
             $this->renderSmartPixPendingPage($this->smartPixThankYouOrder);
             $this->smartPixThankYouOrder = null;
         }
+    }
+
+    /**
+     * Read the order from wc_get_template() args, treating any non-array value as "no order".
+     *
+     * @param mixed $args
+     */
+    private function getSmartPixTemplateOrder($args): ?WC_Order
+    {
+        $order = is_array($args) ? ($args['order'] ?? null) : null;
+        return $order instanceof WC_Order ? $order : null;
     }
 
     /** Blocks: append after the complete native heading/subtitle, using its authorized context. */
@@ -1315,13 +1346,20 @@ class PixGateway extends AbstractGateway
         try {
             $this->validateNonce();
             $order = $this->getOrderFromRequest();
-            $paymentId = $this->getPaymentIdFromOrder($order);
-            $paymentData = $this->fetchPaymentData($paymentId);
+        } catch (Exception $e) {
+            throw new ResponseStatusException('Unable to check Pix payment status');
+        }
+        try {
+            $paymentData = $this->mercadopago->orderStatus->pollPixStatusPayment($order);
             $status = $paymentData['status'] ?? null;
 
             $this->handlePaymentStatus($status, $paymentData, $order);
+        } catch (PaymentEvidenceUnavailableException $e) {
+            // A provider or storage outage is transient: the polling client keeps its next attempts.
+            wp_send_json_error(['message' => 'Payment status unavailable', 'retry' => true], 503);
         } catch (Exception $e) {
-            throw new ResponseStatusException('Unable to check pix payment status: ' . $e->getMessage());
+            wp_send_json_error(['message' => 'Payment status unavailable'], 503);
+            return;
         }
     }
 
@@ -1386,53 +1424,6 @@ class PixGateway extends AbstractGateway
         }
         wp_send_json_error(['message' => 'Forbidden'], 403);
         throw new Exception('Pix status request rejected: ' . $reason);
-    }
-
-    /**
-     * Get payment ID from order metadata
-     *
-     * @param \WC_Order $order
-     * @return string
-     * @throws Exception
-     */
-    private function getPaymentIdFromOrder(\WC_Order $order): string
-    {
-        $paymentIds = $this->mercadopago->orderMetadata->getPaymentsIdMeta($order);
-
-        if (empty($paymentIds)) {
-            wp_send_json_error(['message' => 'No payment ID found'], 404);
-            throw new Exception('No payment ID found');
-        }
-
-        return explode(',', $paymentIds)[0];
-    }
-
-    /**
-     * Fetch payment data from MercadoPago API
-     *
-     * @param string $paymentId
-     * @return array
-     * @throws Exception
-     */
-    private function fetchPaymentData(string $paymentId): array
-    {
-        $headers = ['Authorization: Bearer ' . $this->mercadopago->sellerConfig->getCredentialsAccessToken()];
-        $response = $this->mercadopago->helpers->requester->get("/v1/payments/$paymentId", $headers);
-
-        if ($response->getStatus() !== 200) {
-            wp_send_json_error(['message' => 'Failed to get payment status'], 500);
-            throw new Exception('Failed to get payment status');
-        }
-
-        $paymentData = $response->getData();
-
-        if (is_object($paymentData)) {
-            $paymentData = (array) $paymentData;
-        } elseif (!is_array($paymentData)) {
-            $paymentData = [];
-        }
-
-        return $paymentData;
     }
 
     /**

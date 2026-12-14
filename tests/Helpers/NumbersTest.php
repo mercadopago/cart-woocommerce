@@ -124,6 +124,21 @@ class NumbersTest extends TestCase
         $this->assertSame($expected, Numbers::calculateByCurrency($currency, $value, $ratio));
     }
 
+    /** @dataProvider preferenceTotals */
+    public function testPreferenceTotalRoundsAfterQuantitiesDiscountAndShipping(string $currency, array $items, float $shipping, float $expected): void
+    {
+        self::assertSame($expected, Numbers::preferenceTotal($items, $currency, $shipping));
+    }
+
+    public static function preferenceTotals(): array
+    {
+        return [
+            'converted fractional cents' => ['BRL', [['unit_price' => '0.005', 'quantity' => 3], ['unit_price' => '0.005', 'quantity' => 1]], 0, 0.02],
+            'shipping and discount' => ['BRL', [['unit_price' => 0.1, 'quantity' => 3], ['unit_price' => -0.11, 'quantity' => 1]], 1.21, 1.40],
+            'zero decimal final amount' => ['CLP', [['unit_price' => '5.25', 'quantity' => 2]], 0, 11.0],
+        ];
+    }
+
     public function convertedValues(): array
     {
         return [

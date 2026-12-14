@@ -32,6 +32,7 @@ use WP_Mock;
 class OrderStatusPixTest extends TestCase
 {
     use MockeryPHPUnitIntegration;
+    use UsesPaymentEvidence;
 
     private const LOCK = ['name' => 'mp_pix_status_x', 'connection_id' => 7];
 
@@ -39,6 +40,9 @@ class OrderStatusPixTest extends TestCase
     private $reader;
     private OrderStatus $orderStatus;
     private array $orderStatusArgs = [];
+    private OrderMetadata $metadata;
+    private Requester $requester;
+    private Seller $seller;
 
     protected function setUp(): void
     {
@@ -47,7 +51,7 @@ class OrderStatusPixTest extends TestCase
         WP_Mock::onFilter('woocommerce_mercadopago_pix_status_lock_enabled')->with(true)->reply(true);
 
         $translations = Mockery::mock(StoreTranslations::class);
-        $translations->orderStatus   = ['payment_approved' => 'Payment Approved', 'in_mediation' => 'In Mediation'];
+        $translations->orderStatus   = ['payment_approved' => 'Payment Approved', 'in_mediation' => 'In Mediation', 'pending' => 'Pending', 'rejected' => 'Rejected'];
         $translations->commonMessages = ['cho_default' => 'Default'];
 
         $logs       = Mockery::mock(Logs::class);
@@ -62,14 +66,16 @@ class OrderStatusPixTest extends TestCase
         $this->reader = Mockery::mock(FreshOrderReader::class);
         $this->lock->shouldReceive('isHeld')->andReturn(false)->byDefault();
 
-        $metadata = Mockery::mock(OrderMetadata::class);
-        $metadata->shouldReceive('getPaymentContract')->andReturn(null); // legacy (non Smart Pix) contract
+        $this->metadata = Mockery::mock(OrderMetadata::class);
+        $this->metadata->shouldReceive('getPaymentContract')->andReturn(null); // legacy (non Smart Pix) contract
 
+        $this->seller = Mockery::mock(Seller::class);
+        $this->requester = Mockery::mock(Requester::class);
         $this->orderStatusArgs = [
             $translations,
-            $metadata,
-            Mockery::mock(Seller::class),
-            Mockery::mock(Requester::class),
+            $this->metadata,
+            $this->seller,
+            $this->requester,
             $logs,
             $this->lock,
             $this->reader,
@@ -94,6 +100,54 @@ class OrderStatusPixTest extends TestCase
         $this->lock->shouldReceive('release')->once()->with(self::LOCK)->andReturn(true);
         $this->reader->shouldReceive('refresh')->atLeast()->once();
         WP_Mock::onFilter('woocommerce_payment_complete_order_status')->with('processing', 28, $order)->reply('processing');
+    }
+
+    /** @dataProvider normalPaymentResults */
+    public function testConfirmedPaymentAppliesExpectedWooCommerceStatus(
+        string $gateway,
+        string $method,
+        string $type,
+        string $status,
+        string $expectedStatus
+    ): void {
+        $order = $this->order(['method' => $gateway]);
+        $payment = [
+            'id' => '128', 'status' => $status, 'external_reference' => 'WC-28',
+            'payment_method_id' => $method, 'payment_type_id' => $type, 'collector_id' => 310,
+            'currency_id' => 'BRL', 'transaction_amount' => 100, 'transaction_amount_refunded' => 0,
+            'transaction_details' => ['total_paid_amount' => $status === 'approved' ? 100 : 0],
+        ];
+        $this->installOwnershipDatabase();
+        try {
+            $this->recordAttempts($order, ['128'], 'payment', 'WC-28');
+            $this->metadata->shouldReceive('getPreferenceIds')->with($order)->andReturn([]);
+            $this->metadata->shouldReceive('getPaymentIds')->with($order)->andReturn(['128']);
+            $this->metadata->shouldReceive('getIsProductionModeData')->with($order)->andReturn('no');
+            $this->seller->shouldReceive('getCredentialsAccessTokenTest')->andReturn('fixture-310');
+            $this->requester->shouldReceive('get')->once()->with('/v1/payments/128', ['Authorization: Bearer fixture-310'])
+                ->andReturn(new \MercadoPago\Woocommerce\Api\Http\HttpResponse(200, [], '', $payment));
+            if ($status === 'approved' || $method === 'pix') {
+                $this->expectLockCycle($order);
+            }
+
+            $this->orderStatus->verifyNotification($order, $payment);
+            $this->assertTrue($this->orderStatus->processStatus($status, $payment, $order, $gateway));
+            $this->assertSame($expectedStatus, $order->get_status());
+            $this->assertSame($status === 'approved' ? 1 : 0, $order->paymentCompleteCalls);
+        } finally {
+            $GLOBALS['wpdb'] = $this->previousDatabase;
+        }
+    }
+
+    public static function normalPaymentResults(): array
+    {
+        return [
+            'approved card' => ['woo-mercado-pago-custom', 'visa', 'credit_card', 'approved', 'processing'],
+            'refused card' => ['woo-mercado-pago-custom', 'visa', 'credit_card', 'rejected', 'failed'],
+            'paid Pix' => ['woo-mercado-pago-pix', 'pix', 'bank_transfer', 'approved', 'processing'],
+            'paid boleto' => ['woo-mercado-pago-ticket', 'bolbradesco', 'ticket', 'approved', 'processing'],
+            'unpaid boleto' => ['woo-mercado-pago-ticket', 'bolbradesco', 'ticket', 'pending', 'pending'],
+        ];
     }
 
     public function testApprovedOnPendingOrderCompletesOnceAndStoresTheCheckpoint(): void
@@ -520,16 +574,61 @@ class OrderStatusPixTest extends TestCase
         }
     }
 
-    public function testNonPixOrderKeepsTheExistingPathWithoutLockOrFlag(): void
+    public function testConventionalApprovalRespectsTheExplicitLockOptOut(): void
+    {
+        WP_Mock::onFilter('woocommerce_mercadopago_pix_status_lock_enabled')->with(true)->reply(false);
+        $order = $this->order(['method' => 'woo-mercado-pago-basic']);
+        $this->lock->shouldNotReceive('acquire', 'release', 'assertOwned');
+        $this->reader->shouldReceive('refresh')->with($order)->twice();
+        WP_Mock::onFilter('woocommerce_payment_complete_order_status')->with('processing', 28, $order)->reply('processing');
+        $this->orderStatus->processStatus('approved', ['id' => 1], $order, 'gw');
+        $this->orderStatus->processStatus('approved', ['id' => 1], $order, 'gw');
+        $this->assertSame(1, $order->paymentCompleteCalls);
+    }
+
+    public function testConventionalApprovalExposesReentryToCronUntilCompletionReturns(): void
+    {
+        WP_Mock::onFilter('woocommerce_mercadopago_pix_status_lock_enabled')->with(true)->reply(false);
+        $order = $this->order(['method' => 'woo-mercado-pago-basic']);
+        $this->reader->shouldReceive('refresh')->once()->with($order);
+        WP_Mock::onFilter('woocommerce_payment_complete_order_status')->with('processing', 28, $order)->reply('processing');
+        $order->onPaymentComplete = function (WC_Order $current) {
+            $this->assertTrue($this->orderStatus->isProcessingStatusInCurrentRequest($current->get_id()));
+            $this->assertFalse($this->orderStatus->isProcessingStatusInCurrentRequest(29));
+            $current->state['status'] = 'processing';
+            $current->state['paid'] = true;
+            return true;
+        };
+
+        $this->assertTrue($this->orderStatus->processStatus('approved', ['id' => 1], $order, 'gw'));
+        $this->assertFalse($this->orderStatus->isProcessingStatusInCurrentRequest(28));
+        $this->assertSame(1, $order->paymentCompleteCalls);
+    }
+
+    public function testConventionalApprovalCompletesTheOrderUnderLock(): void
     {
         $order = $this->order(['method' => 'woo-mercado-pago-basic']);
-        $this->lock->shouldReceive('acquire')->never();
-        $this->reader->shouldReceive('refresh')->never();
-        WP_Mock::onFilter('woocommerce_payment_complete_order_status')->with('processing', 28, $order)->reply('processing');
+        $this->expectLockCycle($order);
 
         $this->assertTrue($this->orderStatus->processStatus('approved', ['id' => 1], $order, 'gw'));
 
         $this->assertSame(1, $order->paymentCompleteCalls);
         $this->assertSame('', $order->state['flag'], 'no Pix flag for other gateways');
+    }
+
+    public function testRedeliveredConventionalApprovalReadsTheFirstCompletion(): void
+    {
+        $order = $this->order(['method' => 'woo-mercado-pago-basic']);
+        $this->lock->shouldReceive('acquire')->once()->with(28)->andReturn(self::LOCK);
+        $this->lock->shouldReceive('assertOwned')->atLeast()->once()->with(self::LOCK);
+        $this->lock->shouldReceive('release')->once()->with(self::LOCK)->andReturn(true);
+        $this->reader->shouldReceive('refresh')->once()->with($order)->andReturnUsing(static function ($freshOrder): void {
+            $freshOrder->state['status'] = 'processing';
+            $freshOrder->state['paid'] = true;
+        });
+
+        $this->assertTrue($this->orderStatus->processStatus('approved', ['id' => 1], $order, 'gw'));
+        $this->assertSame(0, $order->paymentCompleteCalls);
+        $this->assertSame([], $order->notes);
     }
 }

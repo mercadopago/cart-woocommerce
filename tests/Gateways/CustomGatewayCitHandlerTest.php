@@ -100,7 +100,7 @@ class CustomGatewayCitHandlerTest extends TestCase
         $this->gateway->shouldAllowMockingProtectedMethods();
         $this->gateway->shouldReceive('buildCitPayload')->andReturn([
             'token'       => 'tok_abc',
-            'transaction' => ['amount' => 99.90],
+            'transaction' => ['amount' => 99.90, 'external_reference' => 'WC-101', 'currency' => 'BRL'],
         ]);
         $this->gateway->shouldReceive('getCheckoutFormData')->andReturn([
             'token'             => 'tok_abc',
@@ -131,6 +131,10 @@ class CustomGatewayCitHandlerTest extends TestCase
         $order->shouldReceive('get_checkout_order_received_url')->andReturn('https://shop.example/order-received');
         $order->shouldReceive('update_status')->byDefault()->andReturnTrue();
         $order->shouldNotReceive('payment_complete');
+        $this->gateway->mercadopago->storeConfig->shouldReceive('isProductionMode')->andReturn(true);
+        $order->shouldReceive('get_meta')->with('_currency_ratio')->andReturn(1);
+        $order->shouldReceive('update_meta_data')->with(Mockery::pattern('/^_mp_attempt_payment_/'), Mockery::type('array'))->once();
+        $order->shouldReceive('save_meta_data')->once();
 
         $this->gateway->mercadopago->orderMetadata
             ->shouldReceive('setUsedGatewayData')

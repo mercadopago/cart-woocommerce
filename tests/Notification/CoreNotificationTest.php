@@ -180,6 +180,7 @@ class CoreNotificationTest extends TestCase
 
         $orderStatusMock = Mockery::mock(OrderStatus::class);
         $orderStatusMock->shouldReceive('isOwnedBySmartPixOrders')->once()->with($order)->andReturn(true);
+        $orderStatusMock->shouldReceive('verifyNotification')->once()->with($order, Mockery::type('array'), true);
         $orderStatusMock->shouldReceive('recordApprovedPaymentsOnSmartPixOrder')->once()->with($order, Mockery::any());
         $orderStatusMock->shouldNotReceive('processStatus');
 
@@ -217,6 +218,7 @@ class CoreNotificationTest extends TestCase
         $orderStatusMock->shouldReceive('isOwnedBySmartPixOrders')->once()->with($order)->andReturn(false);
 
         $data = ['external_reference' => 'WC-321', 'status' => 'approved'];
+        $orderStatusMock->shouldReceive('verifyNotification')->once()->with($order, $data);
         $notification = $this->guardedNotification($orderStatusMock, $this->ignoringFileLog());
         $notification->shouldReceive('handleSuccessfulRequestInternal')->once()->with($data, $order);
 
@@ -278,6 +280,7 @@ class CoreNotificationTest extends TestCase
 
         $orderStatusMock = Mockery::mock(OrderStatus::class);
         $orderStatusMock->shouldReceive('isOwnedBySmartPixOrders')->andReturn(true);
+        $orderStatusMock->shouldReceive('verifyNotification')->once()->with($order, Mockery::type('array'), true);
         $orderStatusMock->shouldReceive('recordApprovedPaymentsOnSmartPixOrder')->once();
 
         $fileMock = Mockery::mock(File::class);
@@ -1179,21 +1182,19 @@ class CoreNotificationTest extends TestCase
 
     }
 
-    /**
-     * Tests that a validation failure (missing refund_id) emits mp_refund_error
-     * with the order's checkout_type as the payment_method tag (PSW-4309).
-     */
-    public function testHandleRefundNotificationEmitsErrorMetricWhenRefundIdMissing(): void
+    public static function invalidRefundNotices(): array
     {
-
-        $data = [
-            'refunds_notifying' => [
-                ['amount' => 5.00], // no 'id' key → refundId=null
-            ],
-            'payments_details' => [
-                ['id' => '888', 'payment_type_id' => 'credit_card'],
-            ],
+        return [
+            'missing identifier' => [['amount' => 5], [['id' => '888']], 'Refund ID not found in notification'],
+            'zero amount' => [['id' => 12, 'amount' => 0], [['id' => '888']], 'Invalid refund amount: must be greater than 0'],
+            'missing payment details' => [['id' => 12, 'amount' => 5], [], 'Invalid payments_details structure in notification'],
         ];
+    }
+
+    /** @dataProvider invalidRefundNotices */
+    public function testInvalidRefundEmitsErrorMetricWithoutApplyingIt(array $refund, array $details, string $message): void
+    {
+        $data = ['refunds_notifying' => [$refund], 'payments_details' => $details];
 
         $order = Mockery::mock(WC_Order::class);
         $order->shouldReceive('get_status')->andReturn('processing');
@@ -1208,7 +1209,7 @@ class CoreNotificationTest extends TestCase
         $datadogMock->shouldReceive('getInstance')->andReturnSelf();
         $datadogMock->shouldReceive('sendEvent')
             ->once()
-            ->with('mp_refund_error', 'validation_failed', 'Refund ID not found in notification', 'custom');
+            ->with('mp_refund_error', 'validation_failed', $message, 'custom');
 
         $notification = Mockery::mock(CoreNotification::class, [
             Mockery::mock(MercadoPagoGatewayInterface::class),

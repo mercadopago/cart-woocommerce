@@ -20,8 +20,23 @@ class WordPressHttpClientTest extends TestCase
         WP_Mock::tearDown();
     }
 
-    public function testRequestUsesWordPressHttpApiWithSecureDefaults(): void
+    /** @testWith ["array"]
+     *            ["iterable"]
+     *            ["dictionary"]
+     */
+    public function testRequestUsesWordPressHttpApiWithSecureDefaults(string $shape): void
     {
+        $providerHeaders = ['x-request-id' => 'request'];
+        if ($shape === 'iterable') {
+            $providerHeaders = new \ArrayIterator($providerHeaders);
+        } elseif ($shape === 'dictionary') {
+            $providerHeaders = new class {
+                public function getAll(): array
+                {
+                    return ['x-request-id' => 'request'];
+                }
+            };
+        }
         $rawResponse = ['body' => '{"id":123}'];
 
         WP_Mock::userFunction('wp_remote_request')
@@ -38,7 +53,7 @@ class WordPressHttpClientTest extends TestCase
         WP_Mock::userFunction('is_wp_error')->once()->with($rawResponse)->andReturn(false);
         WP_Mock::userFunction('wp_remote_retrieve_body')->once()->with($rawResponse)->andReturn('{"id":123}');
         WP_Mock::userFunction('wp_remote_retrieve_response_code')->once()->with($rawResponse)->andReturn(200);
-        WP_Mock::userFunction('wp_remote_retrieve_headers')->once()->with($rawResponse)->andReturn(['x-request-id' => 'request']);
+        WP_Mock::userFunction('wp_remote_retrieve_headers')->once()->with($rawResponse)->andReturn($providerHeaders);
 
         $response = (new WordPressHttpClient('https://api.mercadopago.com', 15))->request(
             'get',
