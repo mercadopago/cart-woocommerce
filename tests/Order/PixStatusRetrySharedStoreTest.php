@@ -4,11 +4,9 @@ namespace MercadoPago\Woocommerce\Tests\Order;
 
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
-use MercadoPago\Woocommerce\Helpers\Requester;
 use MercadoPago\Woocommerce\Libraries\Logs\Logs;
 use MercadoPago\Woocommerce\Libraries\Logs\Transports\File;
 use MercadoPago\Woocommerce\Libraries\Metrics\Datadog;
-use MercadoPago\Woocommerce\Order\OrderMetadata;
 use MercadoPago\Woocommerce\Order\OrderStatus;
 use MercadoPago\Woocommerce\Order\PixStatusRetry;
 use PHPUnit\Framework\TestCase;
@@ -182,8 +180,6 @@ class PixStatusRetrySharedStoreTest extends TestCase
 
         return new PixStatusRetry(
             Mockery::mock(OrderStatus::class),
-            Mockery::mock(OrderMetadata::class),
-            Mockery::mock(Requester::class),
             $logs,
             Mockery::mock(Datadog::class)->shouldIgnoreMissing()
         );

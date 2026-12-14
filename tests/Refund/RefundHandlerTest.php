@@ -20,6 +20,7 @@ use WP_Mock;
 class RefundHandlerTest extends TestCase
 {
     use WoocommerceMock;
+    use \MercadoPago\Woocommerce\Tests\Order\UsesPaymentEvidence;
     use MockeryPHPUnitIntegration;
 
     private RefundHandler $refundHandler;
@@ -28,6 +29,25 @@ class RefundHandlerTest extends TestCase
     private $mercadopagoMock;
     private $sellerConfig;
     private bool $userCanManageWoocommerce = true;
+
+    private array $balances = [];
+
+    private function expectVerifiedPayments(?string $ids): void
+    {
+        $this->mercadopagoMock->orderStatus->shouldReceive('verifiedPayments')
+            ->with($this->order, false, [], true, true)
+            ->andReturnUsing(function () use ($ids): array {
+                $payments = [];
+                foreach (array_filter(array_map('trim', explode(',', (string) $ids))) as $id) {
+                    [$amount, $refunded] = $this->balances[$id] ?? [1000, 0];
+                    $payments[] = [
+                        'id' => $id, 'status' => 'approved', 'transaction_amount' => $amount,
+                        'transaction_amount_refunded' => $refunded, 'currency_id' => 'BRL',
+                    ];
+                }
+                return $payments;
+            });
+    }
 
     protected function setUp(): void
     {
@@ -88,6 +108,8 @@ class RefundHandlerTest extends TestCase
             ->with('checkout_type')
             ->andReturn(null)
             ->byDefault();
+
+        $this->order->shouldReceive('get_currency')->andReturn('BRL')->byDefault();
 
         // Default: no prior refunds on the order (used by the idempotency key)
         $this->order->shouldReceive('get_total_refunded')
@@ -194,15 +216,12 @@ class RefundHandlerTest extends TestCase
         $reason = 'Test refund';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(1);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -231,6 +250,28 @@ class RefundHandlerTest extends TestCase
         $this->assertEquals($responseData, $result['data']);
     }
 
+    /** @testWith [true, false]
+     *            [false, true]
+     */
+    public function testRefundUsesTheCredentialOfTheVerifiedAttempt(bool $testMode, bool $subscription): void
+    {
+        $this->order->shouldReceive('get_id')->andReturn(1);
+        $this->mercadopagoMock->orderStatus->shouldReceive('verifiedPayments')->once()
+            ->with($this->order, false, [], true, true)->andReturn([[
+                'id' => '123', 'status' => 'approved', 'transaction_amount' => 100,
+                'transaction_amount_refunded' => 0, 'currency_id' => 'BRL',
+                '_mp_verified_test_mode' => $testMode, '_mp_subscription' => $subscription,
+            ]]);
+        $this->mercadopagoMock->orderStatus->shouldNotReceive('getAccessTokenForOrder');
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForMode')->once()
+            ->with($testMode, $subscription)->andReturn('attempt-token');
+        $this->requester->shouldReceive('post')->once()->with('/ppcore/prod/transaction/v1/payments/123/refund',
+            Mockery::on(static fn (array $headers): bool => $headers['Authorization'] === 'Bearer attempt-token'),
+            Mockery::type('array'))->andReturn(new Response(201, [], '', ['id' => '12', 'status' => 'approved', 'amount' => 10]));
+        $this->mockDatadogSuccess();
+        $this->assertSame('approved', $this->refundHandler->processRefund(10, 'test refund')['status']);
+    }
+
     /**
      * Tests that a successful refund emits a latency metric with a non-negative integer
      * value and the order's checkout_type, following the same pattern as
@@ -241,14 +282,11 @@ class RefundHandlerTest extends TestCase
         $paymentId   = '123456789';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')->andReturn(99);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -301,10 +339,7 @@ class RefundHandlerTest extends TestCase
     {
         // Arrange
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn(null);
+        $this->expectVerifiedPayments(null);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(3);
@@ -346,15 +381,12 @@ class RefundHandlerTest extends TestCase
             ->with('checkout_type')
             ->andReturn('super_token');
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(2);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -403,15 +435,12 @@ class RefundHandlerTest extends TestCase
         $reason = 'Test refund';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(5);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -462,15 +491,12 @@ class RefundHandlerTest extends TestCase
         $reason = 'Test refund';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(7);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -508,15 +534,12 @@ class RefundHandlerTest extends TestCase
         $reason = 'Test refund';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(6);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -565,15 +588,12 @@ class RefundHandlerTest extends TestCase
         $reason = 'Test refund';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(8);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -622,15 +642,12 @@ class RefundHandlerTest extends TestCase
         $reason = 'Test refund';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(10);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -677,15 +694,12 @@ class RefundHandlerTest extends TestCase
         $reason = 'Test refund';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(4);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -734,15 +748,12 @@ class RefundHandlerTest extends TestCase
         $reason = 'Test refund';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(12);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -792,15 +803,12 @@ class RefundHandlerTest extends TestCase
         $amount = 100.00;
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(13);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -850,15 +858,12 @@ class RefundHandlerTest extends TestCase
         $amount = 100.00;
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(13);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -908,15 +913,12 @@ class RefundHandlerTest extends TestCase
         $amount = 100.00;
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(13);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -966,15 +968,12 @@ class RefundHandlerTest extends TestCase
         $amount = 100.00;
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(7);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -1024,32 +1023,21 @@ class RefundHandlerTest extends TestCase
         $reason = 'Multiple payments refund';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentIds);
+        $this->order->shouldReceive('get_total_refunded')->andReturn(200);
+        $this->expectVerifiedPayments($paymentIds);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(10);
 
         // Mock payment metadata for each payment
-        $payment1Meta = '[Date 2024-01-15 10:30:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method visa]/[Paid 100]/[Coupon 0]/[Refund 0]';
-        $payment2Meta = '[Date 2024-01-15 11:00:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method mastercard]/[Paid 100]/[Coupon 0]/[Refund 20]';
-        $payment3Meta = '[Date 2024-01-15 11:30:00]/[Amount 50]/[Payment Type pix]/[Payment Method pix]/[Paid 50]/[Coupon 0]/[Refund 0]';
 
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 123456789')
-            ->andReturn($payment1Meta);
+        $this->balances['123456789'] = [100, 0];
 
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 987654321')
-            ->andReturn($payment2Meta);
+        $this->balances['987654321'] = [100, 20];
 
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 555666777')
-            ->andReturn($payment3Meta);
+        $this->balances['555666777'] = [50, 0];
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->times(2)
             ->andReturn($accessToken);
 
@@ -1118,31 +1106,19 @@ class RefundHandlerTest extends TestCase
         $refundAmount = 50.00;
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentIds);
+        $this->order->shouldReceive('get_total_refunded')->andReturn(180);
+        $this->expectVerifiedPayments($paymentIds);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(11);
 
-        $payment1Meta = '[Date 2024-01-15 10:30:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method visa]/[Paid 100]/[Coupon 0]/[Refund 100]';
-        $payment2Meta = '[Date 2024-01-15 11:00:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method mastercard]/[Paid 100]/[Coupon 0]/[Refund 30]';
-        $payment3Meta = '[Date 2024-01-15 11:30:00]/[Amount 50]/[Payment Type pix]/[Payment Method pix]/[Paid 50]/[Coupon 0]/[Refund 0]';
+        $this->balances['111111111'] = [100, 100];
 
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 111111111')
-            ->andReturn($payment1Meta);
+        $this->balances['222222222'] = [100, 30];
 
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 222222222')
-            ->andReturn($payment2Meta);
+        $this->balances['333333333'] = [50, 0];
 
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 333333333')
-            ->andReturn($payment3Meta);
-
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -1188,31 +1164,21 @@ class RefundHandlerTest extends TestCase
         $refundAmount = 120.00;
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentIds);
+        $this->order->shouldReceive('get_total_refunded')->andReturn(140);
+        $this->expectVerifiedPayments($paymentIds);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(12);
 
-        $payment1Meta = '[Date 2024-01-15 10:30:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method visa]/[Paid 100]/[Coupon 0]/[Refund 0]';
-        $payment2Meta = '[Date 2024-01-15 11:00:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method mastercard]/[Paid 100]/[Coupon 0]/[Refund 20]';
-        $payment3Meta = '[Date 2024-01-15 11:30:00]/[Amount 50]/[Payment Type pix]/[Payment Method pix]/[Paid 50]/[Coupon 0]/[Refund 0]';
+        $this->balances['444444444'] = [100, 0];
 
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 444444444')
-            ->andReturn($payment1Meta);
-
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 555555555')
-            ->andReturn($payment2Meta);
+        $this->balances['555555555'] = [100, 20];
 
         $this->order->shouldReceive('get_meta')
             ->with('Mercado Pago - Payment 666666666')
             ->never();
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->times(2)
             ->andReturn($accessToken);
 
@@ -1267,24 +1233,16 @@ class RefundHandlerTest extends TestCase
         $refundAmount = 50.00;
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentIds);
+        $this->expectVerifiedPayments($paymentIds);
 
         $this->order->shouldReceive('get_id')
             ->andReturn(13);
 
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 777777777')
-            ->andReturn('');
+        $this->balances['777777777'] = [0, 0];
 
-        $payment2Meta = '[Date 2024-01-15 11:00:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method visa]/[Paid 100]/[Coupon 0]/[Refund 0]';
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 888888888')
-            ->andReturn($payment2Meta);
+        $this->balances['888888888'] = [100, 0];
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -1322,9 +1280,9 @@ class RefundHandlerTest extends TestCase
         $renewalPaymentId = 'RENEWAL-PAY-9001';
         $accessToken      = 'TEST-ACCESS-TOKEN';
 
-        $this->order->shouldReceive('get_meta')->once()->with('_Mercado_Pago_Payment_IDs')->andReturn($renewalPaymentId);
+        $this->expectVerifiedPayments($renewalPaymentId);
         $this->order->shouldReceive('get_id')->andReturn(500);
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')->once()->andReturn($accessToken);
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)->once()->andReturn($accessToken);
 
         $response = Mockery::mock(Response::class);
         $response->shouldReceive('getStatus')->andReturn(201);
@@ -1348,9 +1306,9 @@ class RefundHandlerTest extends TestCase
         $renewalPaymentId = 'RENEWAL-PAY-9001';
         $accessToken      = 'TEST-ACCESS-TOKEN';
 
-        $this->order->shouldReceive('get_meta')->once()->with('_Mercado_Pago_Payment_IDs')->andReturn($renewalPaymentId);
+        $this->expectVerifiedPayments($renewalPaymentId);
         $this->order->shouldReceive('get_id')->andReturn(500);
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')->once()->andReturn($accessToken);
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)->once()->andReturn($accessToken);
 
         $response = Mockery::mock(Response::class);
         $response->shouldReceive('getStatus')->andReturn(201);
@@ -1375,7 +1333,7 @@ class RefundHandlerTest extends TestCase
 
     public function testRefundFailsWhenRenewalHasNoPaymentId(): void
     {
-        $this->order->shouldReceive('get_meta')->once()->with('_Mercado_Pago_Payment_IDs')->andReturn('');
+        $this->expectVerifiedPayments('');
         $this->order->shouldReceive('get_id')->andReturn(500);
 
         $this->mockDatadogError('404', 'Not Found: Payment ID not found in order metadata');
@@ -1391,10 +1349,10 @@ class RefundHandlerTest extends TestCase
         $parentPaymentId  = 'PARENT-PAY-1001';
         $accessToken      = 'TEST-ACCESS-TOKEN';
 
-        $this->order->shouldReceive('get_meta')->once()->with('_Mercado_Pago_Payment_IDs')->andReturn($renewalPaymentId);
+        $this->expectVerifiedPayments($renewalPaymentId);
         $this->order->shouldReceive('get_id')->andReturn(500);
         $this->order->shouldNotReceive('get_parent_id');
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')->once()->andReturn($accessToken);
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)->once()->andReturn($accessToken);
 
         $response = Mockery::mock(Response::class);
         $response->shouldReceive('getStatus')->andReturn(201);
@@ -1471,13 +1429,11 @@ class RefundHandlerTest extends TestCase
         $this->order->shouldReceive('get_meta')
             ->with('_currency_ratio')
             ->andReturn(2.0);
-        $this->order->shouldReceive('get_meta')
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
         $this->order->shouldReceive('get_id')->andReturn(7);
         $this->order->shouldReceive('get_total_refunded')->andReturn(30.00);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')->andReturn('APP-TOKEN');
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)->andReturn('APP-TOKEN');
 
         $response = Mockery::mock(Response::class);
         $response->shouldReceive('getStatus')->andReturn(201);
@@ -1513,14 +1469,11 @@ class RefundHandlerTest extends TestCase
         $paymentId = '123456789';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
         $this->order->shouldReceive('get_id')->andReturn(1);
         $this->order->shouldReceive('get_total_refunded')->andReturn(100.00);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -1559,22 +1512,17 @@ class RefundHandlerTest extends TestCase
     {
         $paymentIds = '123456789, 987654321';
 
-        $this->order->shouldReceive('get_meta')
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentIds);
+        $this->order->shouldReceive('get_total_refunded')->andReturn(200);
+        $this->expectVerifiedPayments($paymentIds);
         $this->order->shouldReceive('get_id')->andReturn(10);
 
-        // No prior order-wide refunds -> order-wide before = max(0, 0 - 180) = 0 for both.
+        // Woo already includes the current refund of 180 and the previous refund of 20.
         // payment1: Paid 100, Refund 0 -> remaining 100 -> refund 100
         // payment2: Paid 100, Refund 20 -> remaining 80  -> refund 80
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 123456789')
-            ->andReturn('[Date 2024-01-15 10:30:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method visa]/[Paid 100]/[Coupon 0]/[Refund 0]');
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 987654321')
-            ->andReturn('[Date 2024-01-15 11:00:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method mastercard]/[Paid 100]/[Coupon 0]/[Refund 20]');
+        $this->balances['123456789'] = [100, 0];
+        $this->balances['987654321'] = [100, 20];
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')->andReturn('APP-TOKEN');
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)->andReturn('APP-TOKEN');
 
         $response = Mockery::mock(Response::class);
         $response->shouldReceive('getStatus')->andReturn(201);
@@ -1598,8 +1546,8 @@ class RefundHandlerTest extends TestCase
         // Refund 180 -> payment1 takes 100, payment2 takes 80; order-wide before = 0.00 for both.
         $this->refundHandler->processRefund(180.00);
 
-        $expected1 = hash('sha256', '123456789|100.00|10|0.00');
-        $expected2 = hash('sha256', '987654321|80.00|10|0.00');
+        $expected1 = hash('sha256', '123456789|100.00|10|20.00');
+        $expected2 = hash('sha256', '987654321|80.00|10|20.00');
 
         $this->assertCount(2, $capturedKeys);
         $this->assertEquals($expected1, $capturedKeys[0]);
@@ -1622,14 +1570,11 @@ class RefundHandlerTest extends TestCase
         $this->order->shouldReceive('get_meta')
             ->with('checkout_type')
             ->andReturn('custom');
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
         $this->order->shouldReceive('get_id')->andReturn(42);
         $this->order->shouldReceive('get_total_refunded')->andReturn(50.00);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn('APP-TOKEN');
 
@@ -1671,14 +1616,11 @@ class RefundHandlerTest extends TestCase
     {
         $paymentId = '170349036297';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
         $this->order->shouldReceive('get_id')->andReturn(43);
         $this->order->shouldReceive('get_total_refunded')->andReturn(0.0);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn('APP_USR-test');
 
@@ -1714,16 +1656,13 @@ class RefundHandlerTest extends TestCase
         $paymentId = '123456789';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
         $this->order->shouldReceive('get_id')->andReturn(1);
         // Explicit: no prior refunds on the order (fix A1 reads this before the loop to
         // compute already-refunded-before; do not rely on the setUp default).
         $this->order->shouldReceive('get_total_refunded')->andReturn(0.0);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -1758,14 +1697,11 @@ class RefundHandlerTest extends TestCase
         $paymentId = '123456789';
         $accessToken = 'TEST-123456789';
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
         $this->order->shouldReceive('get_id')->andReturn(1);
         $this->order->shouldReceive('get_total_refunded')->andReturn(0.0);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -1808,14 +1744,11 @@ class RefundHandlerTest extends TestCase
             ->with('checkout_type')
             ->andReturn('super_token');
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+        $this->expectVerifiedPayments($paymentId);
 
         $this->order->shouldReceive('get_id')->andReturn(21);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)
             ->once()
             ->andReturn($accessToken);
 
@@ -1848,21 +1781,22 @@ class RefundHandlerTest extends TestCase
      * testIdempotencyKeyAppliesCurrencyRatioToPriorRefunded already checks the ratio
      * is applied to the idempotency key; this test closes the gap by asserting the
      * scaled amount is what actually reaches the refund request body.
+     * @dataProvider roundedRefundAmounts
      */
-    public function testCurrencyRatioScalesRefundPayloadAmount(): void
+    public function testCurrencyRatioScalesRefundPayloadAmount(string $currency, float $ratio, float $requested, float $expected): void
     {
         $paymentId = '123456789';
 
         $this->order->shouldReceive('get_meta')
             ->with('_currency_ratio')
-            ->andReturn(3.0);
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentId);
+            ->andReturn($ratio);
+        $this->mercadopagoMock->orderStatus->shouldReceive('verifiedPayments')->andReturn([[
+            'id' => $paymentId, 'status' => 'approved', 'transaction_amount' => $expected,
+            'transaction_amount_refunded' => 0, 'currency_id' => $currency,
+        ]]);
         $this->order->shouldReceive('get_id')->andReturn(70);
 
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')->andReturn('APP-TOKEN');
+        $this->mercadopagoMock->orderStatus->shouldReceive('getAccessTokenForOrder')->with($this->order)->andReturn('APP-TOKEN');
 
         $response = Mockery::mock(Response::class);
         $response->shouldReceive('getStatus')->andReturn(201);
@@ -1879,130 +1813,59 @@ class RefundHandlerTest extends TestCase
 
         $this->mockDatadogSuccess();
 
-        // amount 10.00 * ratio 3.0 = 30.00 must be the value sent to the API.
-        $this->refundHandler->processRefund(10.00);
+        $this->refundHandler->processRefund($requested);
 
-        $this->assertEquals(30.00, $capturedPayload['amount'], 'currency_ratio must scale the amount sent to the API');
+        $this->assertEquals($expected, $capturedPayload['amount'], 'currency_ratio must scale the amount sent to the API');
     }
 
-    /**
-     * TC-08 — requested amount exceeds the total remaining balance (multi-payment).
-     *
-     * Documents the actual RefundHandler behaviour: it does NOT block or throw here.
-     * It distributes across every payment with a remaining balance and returns those
-     * results; the excess simply has nowhere to go and triggers no extra request.
-     *
-     * Note: the "reject with an error and no API call" guarantee described in the
-     * ticket lives upstream in WooCommerce core (WC_AJAX::refund_line_items validates
-     * amount <= max_refund before ever calling process_refund), so it is not
-     * reproducible at this unit level.
-     */
-    public function testRefundAmountExceedingTotalRemainingRefundsAllAvailable(): void
+    public static function roundedRefundAmounts(): array
     {
-        $paymentIds  = '123123123, 456456456';
-        $accessToken = 'TEST-123456789';
-
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentIds);
-        $this->order->shouldReceive('get_id')->andReturn(80);
-
-        // Total remaining across both payments = 100 + 50 = 150.
-        $payment1Meta = '[Date 2024-01-15 10:30:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method visa]/[Paid 100]/[Coupon 0]/[Refund 0]';
-        $payment2Meta = '[Date 2024-01-15 11:00:00]/[Amount 50]/[Payment Type pix]/[Payment Method pix]/[Paid 50]/[Coupon 0]/[Refund 0]';
-
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 123123123')
-            ->andReturn($payment1Meta);
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 456456456')
-            ->andReturn($payment2Meta);
-
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')
-            ->times(2)
-            ->andReturn($accessToken);
-
-        $response1 = Mockery::mock(Response::class);
-        $response1->shouldReceive('getStatus')->andReturn(201);
-        $response1->shouldReceive('getData')->andReturn(['id' => 'refund_1', 'amount' => 100.00, 'status' => 'approved']);
-
-        $response2 = Mockery::mock(Response::class);
-        $response2->shouldReceive('getStatus')->andReturn(201);
-        $response2->shouldReceive('getData')->andReturn(['id' => 'refund_2', 'amount' => 50.00, 'status' => 'approved']);
-
-        // Exactly two API calls — one per payment with balance; the excess (200 - 150)
-        // triggers no additional request. Capture each payload to assert the amount
-        // distributed per payment: a wrong split (e.g. 150/0, or sending the whole 200)
-        // would still pass a count-only check, so this pins the core guarantee.
-        $capturedAmounts = [];
-        $this->requester->shouldReceive('post')
-            ->twice()
-            ->with(Mockery::any(), Mockery::any(), Mockery::on(function ($payload) use (&$capturedAmounts) {
-                $capturedAmounts[] = $payload['amount'];
-                return true;
-            }))
-            ->andReturn($response1, $response2);
-
-        $this->mockDatadogSuccess(2);
-
-        // Request 200 while only 150 is refundable across the two payments.
-        $result = $this->refundHandler->processRefund(200.00);
-
-        $this->assertIsArray($result);
-        $this->assertCount(2, $result);
-        $this->assertEquals('approved', $result[0]['status']);
-        $this->assertEquals('approved', $result[1]['status']);
-        // The available balance is distributed: 100 to payment 1, then 50 to payment 2.
-        $this->assertSame([100.00, 50.00], $capturedAmounts, 'Should distribute 100 then 50 across the two payments');
+        return [
+            ['BRL', 3.0, 10, 30],
+            ['BRL', 5.123, 10.01, 51.28],
+            ['CLP', 5.123, 10.01, 51],
+            ['COP', 5.123, 10.01, 51],
+        ];
     }
 
-    /**
-     * TC-09 — every payment already fully refunded (multi-payment).
-     *
-     * When paid == refund for all payments, the handler skips them all, makes no API
-     * call, emits no success metric, and returns an empty array. Only the latency
-     * metric fires (once per processRefund call).
-     */
-    public function testRefundWhenAllPaymentsFullyRefundedMakesNoApiCall(): void
+    public function testUnreconciledRefundOnAnotherPaymentPreventsRedistribution(): void
     {
-        $paymentIds = '111222333, 444555666';
+        $this->mercadopagoMock->orderStatus->shouldReceive('verifiedPayments')->andReturn([
+            ['id' => '123', 'status' => 'approved', 'transaction_amount' => 200, 'transaction_amount_refunded' => 0, 'currency_id' => 'BRL'],
+            ['id' => '456', 'status' => 'refunded', 'transaction_amount' => 100, 'transaction_amount_refunded' => 100, 'currency_id' => 'BRL'],
+        ]);
+        $this->requester->shouldNotReceive('post');
+        $message = 'Refund reconciliation required before allocating across payments';
+        $this->mockDatadogError('400', 'Invalid Request: ' . $message);
+        $this->order->shouldReceive('get_id')->andReturn(70);
+        $this->expectException(RefundException::class);
+        $this->expectExceptionMessage($message);
+        $this->refundHandler->processRefund(200);
+    }
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn($paymentIds);
-        $this->order->shouldReceive('get_id')->andReturn(90);
+    /** @dataProvider insufficientBalances */
+    public function testRefundRequiresEnoughVerifiedBalanceBeforeFirstPost(array $balances): void
+    {
+        $this->mercadopagoMock->orderStatus->shouldReceive('verifiedPayments')
+            ->once()->with($this->order, false, [], true, true)->andReturn($balances);
+        $this->requester->shouldNotReceive('post');
+        $this->mockDatadogError('400', 'Invalid Request: Insufficient verified refundable balance');
+        $this->expectException(RefundException::class);
+        $this->order->shouldReceive('get_id')->andReturn(70);
+        $this->expectExceptionMessage('Insufficient verified refundable balance');
+        $this->refundHandler->processRefund(200);
+    }
 
-        // Both payments fully refunded: paid == refund -> remaining 0.
-        $payment1Meta = '[Date 2024-01-15 10:30:00]/[Amount 100]/[Payment Type credit_card]/[Payment Method visa]/[Paid 100]/[Coupon 0]/[Refund 100]';
-        $payment2Meta = '[Date 2024-01-15 11:00:00]/[Amount 50]/[Payment Type pix]/[Payment Method pix]/[Paid 50]/[Coupon 0]/[Refund 50]';
-
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 111222333')
-            ->andReturn($payment1Meta);
-        $this->order->shouldReceive('get_meta')
-            ->with('Mercado Pago - Payment 444555666')
-            ->andReturn($payment2Meta);
-
-        // No API call and no access token are needed since nothing is refundable.
-        $this->requester->shouldReceive('post')->never();
-        $this->sellerConfig->shouldReceive('getCredentialsAccessToken')->never();
-
-        // Only the latency metric fires; the success metric must never be emitted.
-        $datadogMock = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Metrics\Datadog::class);
-        $datadogMock->shouldReceive('sendEvent')
-            ->once()
-            ->with('woo_refund_latency', Mockery::type('int'), null, null);
-        $datadogMock->shouldReceive('sendEvent')
-            ->with('woo_refund_success', Mockery::any(), Mockery::any(), Mockery::any())
-            ->never();
-        $this->injectDatadogMock($datadogMock);
-
-        $result = $this->refundHandler->processRefund(75.00);
-
-        $this->assertIsArray($result);
-        $this->assertEmpty($result);
+    public static function insufficientBalances(): array
+    {
+        $first = ['id' => '123', 'status' => 'approved', 'transaction_amount' => 100, 'transaction_amount_refunded' => 0, 'currency_id' => 'BRL'];
+        $second = ['id' => '456', 'status' => 'approved', 'transaction_amount' => 50, 'transaction_amount_refunded' => 0, 'currency_id' => 'BRL'];
+        return [
+            'one unit below rounded target' => [[array_replace($first, ['transaction_amount' => 1024.59, '_mp_attempt_ratio' => 5.123])]],
+            'partial allocation' => [[$first, $second]],
+            'no refundable balance' => [[array_replace($first, ['transaction_amount_refunded' => 100]), array_replace($second, ['transaction_amount_refunded' => 50])]],
+            'rejected attempt adds no funds' => [[$first, array_replace($second, ['status' => 'rejected'])]],
+        ];
     }
 
     /**
@@ -2018,10 +1881,7 @@ class RefundHandlerTest extends TestCase
             ->with('checkout_type')
             ->andReturn('super_token');
 
-        $this->order->shouldReceive('get_meta')
-            ->once()
-            ->with('_Mercado_Pago_Payment_IDs')
-            ->andReturn(null);
+        $this->expectVerifiedPayments(null);
 
         $this->order->shouldReceive('get_id')->andReturn(50);
 
@@ -2097,7 +1957,7 @@ class RefundHandlerTest extends TestCase
     public function testUnexpectedMetadataFailureIsRethrownWithoutRefundRequestOrPersistence(): void
     {
         $failure = new \RuntimeException('Metadata read failed', 17);
-        $this->order->shouldReceive('get_meta')->with('_Mercado_Pago_Payment_IDs')->once()->andThrow($failure);
+        $this->mercadopagoMock->orderStatus->shouldReceive('verifiedPayments')->with($this->order, false, [], true, true)->once()->andThrow($failure);
         $this->order->shouldNotReceive('update_meta_data');
         $this->order->shouldNotReceive('save');
         $this->requester->shouldNotReceive('post');
@@ -2111,6 +1971,119 @@ class RefundHandlerTest extends TestCase
             $this->fail('Unexpected metadata failure must be rethrown');
         } catch (\RuntimeException $actual) {
             $this->assertSame($failure, $actual);
+        }
+    }
+
+    /** @dataProvider invalidRefundTerms */
+    public function testMalformedProviderBalanceRaisesTypedErrorBeforeAllocation(array $overrides, string $message): void
+    {
+        $payment = array_replace(['id' => '123', 'status' => 'approved', 'transaction_amount' => 100,
+            'transaction_amount_refunded' => 0, 'currency_id' => 'BRL'], $overrides);
+        $this->mercadopagoMock->orderStatus->shouldReceive('verifiedPayments')->once()->andReturn([$payment]);
+        $this->order->shouldReceive('get_id')->andReturn(70);
+        $this->requester->shouldNotReceive('post');
+        $this->mockDatadogError('400', 'Invalid Request: ' . $message);
+        try {
+            $this->refundHandler->processRefund(1);
+            self::fail('Expected a typed refund failure');
+        } catch (RefundException $error) {
+            self::assertStringContainsString($message, $error->getMessage());
+            self::assertSame(400, $error->getHttpStatusCode());
+            self::assertSame('123', $error->getLoggingContext()['payment_id']);
+            self::assertSame(70, $error->getLoggingContext()['order_id']);
+        }
+    }
+
+    public static function invalidRefundTerms(): array
+    {
+        return [
+            'missing refunded balance' => [['transaction_amount_refunded' => null], 'Refund balance is unavailable'],
+            'negative refunded balance' => [['transaction_amount_refunded' => -1], 'Refund balance is unavailable'],
+            'non-finite original conversion' => [['_mp_attempt_ratio' => INF], 'Refund currency conversion is unavailable'],
+            'missing principal' => [['transaction_amount' => null], 'Refund balance is unavailable'],
+            'refund exceeds principal' => [['transaction_amount_refunded' => 101], 'Refund balance is unavailable'],
+            'invalid original conversion' => [['_mp_attempt_ratio' => 0], 'Refund currency conversion is unavailable'],
+        ];
+    }
+
+    /** @testWith [51, 0]
+     *            [1, 11]
+     */
+    public function testTruncatedHistoryPreventsProviderRefund(int $paymentCount, int $preferenceCount): void
+    {
+        $metadata = $this->mercadopagoMock->orderMetadata;
+        $metadata->shouldReceive('getPaymentIds')->andReturn(range(1, $paymentCount));
+        $metadata->shouldReceive('getPreferenceIds')->andReturn(array_fill(0, $preferenceCount, 'pref'));
+        $status = $this->statusUsingEvidence($metadata, $this->requester, $this->mercadopagoMock->logs);
+        $status->shouldReceive('getAccessTokenForOrder')->andReturn('test');
+        $this->mercadopagoMock->orderStatus = $status;
+        $this->order->shouldReceive('get_id')->andReturn(70);
+        $this->requester->shouldNotReceive('post');
+        $this->mockDatadogError('400', 'Invalid Request: The payment could not be matched to this order');
+        $this->expectException(RefundException::class);
+        $this->expectExceptionMessage('The payment could not be matched to this order');
+        $this->refundHandler->processRefund(1);
+    }
+
+    /** @dataProvider refundEvidenceFailures */
+    public function testRefundEvidenceFailureIsTypedBeforeAnyRefundRequest(string $failureClass, int $httpCode, string $message): void
+    {
+        $this->mercadopagoMock->orderStatus->shouldReceive('verifiedPayments')->once()->andThrow(new $failureClass('Payment evidence failed'));
+        $this->order->shouldReceive('get_id')->andReturn(70);
+        $this->requester->shouldNotReceive('post');
+        $this->mockDatadogError((string) $httpCode, $message);
+        try {
+            $this->refundHandler->processRefund(1);
+            self::fail('The refund should require verified payment evidence.');
+        } catch (RefundException $error) {
+            self::assertSame($httpCode, $error->getHttpStatusCode());
+            self::assertStringContainsString($message, $error->getMessage());
+            self::assertSame(70, $error->getLoggingContext()['order_id']);
+        }
+    }
+
+    public static function refundEvidenceFailures(): array
+    {
+        return [
+            'order mismatch' => [\DomainException::class, 400, 'Invalid Request: The payment could not be matched to this order'],
+            'provider unavailable' => [\MercadoPago\Woocommerce\Exceptions\PaymentEvidenceUnavailableException::class, 503, 'Service Unavailable: Payment verification is temporarily unavailable'],
+        ];
+    }
+
+    public function testRefundStopsBeforeTheProviderWhenAnOwnedChargeCannotBeVerified(): void
+    {
+        $this->installOwnershipDatabase();
+        try {
+            $metadata = $this->mercadopagoMock->orderMetadata;
+            $metadata->shouldReceive('getPaymentIds')->andReturn(['1', '2']);
+            $metadata->shouldReceive('getPreferenceIds')->andReturn([]);
+            $metadata->shouldReceive('getPaymentContract')->andReturn('');
+            $this->order->shouldReceive('get_id')->andReturn(70);
+            $this->withAttemptStorage($this->order);
+            $this->recordAttempts($this->order, ['1', '2'], 'payment', 'WC-70');
+            $status = $this->statusUsingEvidence($metadata, $this->requester, $this->mercadopagoMock->logs);
+            $status->shouldReceive('getAccessTokenForOrder')->andReturn('test');
+            $this->mercadopagoMock->orderStatus = $status;
+            $charge = [
+                'status' => 'approved', 'payment_method_id' => 'pix', 'payment_type_id' => 'bank_transfer',
+                'collector_id' => '310', 'external_reference' => 'WC-70', 'currency_id' => 'BRL',
+                'transaction_amount' => 100, 'transaction_amount_refunded' => 0,
+                'transaction_details' => ['total_paid_amount' => 100],
+            ];
+            $this->requester->shouldReceive('get')->with('/v1/payments/1', Mockery::any())
+                ->andReturn(new \MercadoPago\Woocommerce\Api\Http\HttpResponse(200, [], '', ['id' => '1'] + $charge));
+            $this->requester->shouldReceive('get')->with('/v1/payments/2', Mockery::any())
+                ->andReturn(new \MercadoPago\Woocommerce\Api\Http\HttpResponse(200, [], '', array_replace(
+                    ['id' => '2'] + $charge,
+                    ['payment_type_id' => '', 'transaction_amount_refunded' => 40]
+                )));
+            $this->requester->shouldNotReceive('post');
+            $this->mockDatadogError('400', 'Invalid Request: The payment could not be matched to this order');
+            $this->expectException(RefundException::class);
+            $this->expectExceptionMessage('The payment could not be matched to this order');
+            $this->refundHandler->processRefund(1);
+        } finally {
+            $GLOBALS['wpdb'] = $this->previousDatabase;
         }
     }
 }

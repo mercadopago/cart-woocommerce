@@ -58,6 +58,49 @@ class AbstractGatewayTest extends TestCase
         parent::tearDown();
     }
 
+    /** @dataProvider returnOrderStates */
+    public function testReturningFromCheckoutReconcilesOnlyAnUnpaidOrderOfThisGateway(
+        string $paymentMethod,
+        bool $needsPayment,
+        bool $reconcile
+    ): void {
+        $this->gateway->id = 'woo-mercado-pago-basic';
+        $this->gateway->mercadopago = $this->mercadopagoMock;
+        $order = Mockery::mock(\WC_Order::class);
+        $order->shouldReceive('get_payment_method')->andReturn($paymentMethod);
+        $order->shouldReceive('needs_payment')->andReturn($needsPayment);
+        WP_Mock::userFunction('wc_get_order')->once()->with('45')->andReturn($order);
+        $this->mercadopagoMock->orderMetadata->shouldNotReceive('updatePaymentsOrderMetadata');
+        $this->mercadopagoMock->hooks->order->shouldNotReceive('syncOrderStatus');
+        WP_Mock::userFunction('wp_next_scheduled')->andReturn(false);
+        WP_Mock::userFunction('wp_schedule_single_event')->times($reconcile ? 1 : 0)
+            ->with(Mockery::type('int'), \MercadoPago\Woocommerce\Hooks\Order::RETURNED_PREFERENCE_HOOK, [45]);
+        $this->gateway->reconcileReturnedPreference('45');
+    }
+
+    public function testRefreshWhileReturnedPreferenceRetryIsPendingAvoidsDuplicateWork(): void
+    {
+        $this->gateway->id = 'woo-mercado-pago-basic';
+        $order = Mockery::mock(\WC_Order::class);
+        $order->shouldReceive('get_payment_method')->andReturn('woo-mercado-pago-basic');
+        $order->shouldReceive('needs_payment')->andReturn(true);
+        WP_Mock::userFunction('wc_get_order')->with('45')->andReturn($order);
+        WP_Mock::userFunction('wp_next_scheduled')->once()
+            ->with(\MercadoPago\Woocommerce\Hooks\Order::RETURNED_PREFERENCE_HOOK, [45, 1])->andReturn(123);
+        WP_Mock::userFunction('wp_schedule_single_event')->never();
+        $this->gateway->reconcileReturnedPreference('45');
+        $this->addToAssertionCount(1);
+    }
+
+    public static function returnOrderStates(): array
+    {
+        return [
+            'own unpaid checkout' => ['woo-mercado-pago-basic', true, true],
+            'own paid checkout' => ['woo-mercado-pago-basic', false, false],
+            'different gateway' => ['woo-mercado-pago-pix', true, false],
+        ];
+    }
+
     public function testProcessPayment()
     {
         $order = Mockery::mock('WC_Order');

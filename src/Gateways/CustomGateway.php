@@ -847,6 +847,9 @@ window.mpSdkInstance = null;",
         // subscription, so persisting the ID from a failed CIT would be wrong.
         // Must happen before delegating so the 3DS flow has metadata when it completes.
         if ($subscriptionId !== null && in_array($paymentStatus, ['approved', 'pending', 'in_process'], true)) {
+            if ($paymentId !== null && $payload['transaction']['amount'] > 0) {
+                \MercadoPago\Woocommerce\Order\PaymentAttempt::recordSubscription($order, (string) $paymentId, $payload['transaction'], !$this->mercadopago->storeConfig->isProductionMode());
+            }
             $metaToSet = [
                 '_mp_subscription_id'         => $subscriptionId,
                 '_mp_customer_id'             => $data['customer']['id'] ?? null,
@@ -2157,7 +2160,7 @@ window.mpSdkInstance = null;",
 
         if (empty($missingFields)) {
             $this->transaction = new CustomTransaction($this, $order, $checkout);
-            $response = $this->transaction->createPayment();
+            $response = $this->createPaymentForOrder($order);
 
             $this->mercadopago->orderMetadata->setCustomMetadata($order, $response);
             return $this->handleResponseStatus($order, $response);
@@ -2243,7 +2246,7 @@ window.mpSdkInstance = null;",
 
             try {
                 $this->transaction = new WalletButtonTransaction($this, $order, CheckoutProGiftCardAmounts::read($order));
-                $preference = $this->transaction->createPreference();
+                $preference = $this->createPreferenceForOrder($order);
             } catch (InvalidCheckoutDataException $error) {
                 $messageKey = CheckoutProRecovery::errorMessageKey($error);
                 $failure = parent::processReturnFail($error, $messageKey, self::LOG_SOURCE);

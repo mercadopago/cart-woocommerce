@@ -45,7 +45,7 @@ class DirectAccessGuardTest extends TestCase
     public static function exceptionFiles(): array
     {
         $cases = [];
-        foreach (['InvalidCheckoutDataException', 'OrderStatusLockException', 'PixCompletionException', 'RefundException', 'RejectedPaymentException', 'ResponseStatusException'] as $exception) {
+        foreach (['InvalidCheckoutDataException', 'OrderStatusLockException', 'PaymentEvidenceUnavailableException', 'PixCompletionException', 'RefundException', 'RejectedPaymentException', 'ResponseStatusException'] as $exception) {
             $cases[$exception . ' direct access'] = [$exception . '.php', false];
             $cases[$exception . ' WordPress'] = [$exception . '.php', true];
         }

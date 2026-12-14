@@ -268,8 +268,6 @@ class Dependencies
         $this->orderStatus             = $this->setOrderStatus();
         $this->pixStatusRetry          = new PixStatusRetry(
             $this->orderStatus,
-            $this->orderMetadata,
-            $this->requesterHelper,
             $this->logs
         );
         $this->smartPixNativeEffects   = new \MercadoPago\Woocommerce\SmartPix\Adapters\WooCommerce\SmartPixNativeEffects();

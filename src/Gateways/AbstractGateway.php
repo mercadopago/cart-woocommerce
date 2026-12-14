@@ -9,6 +9,7 @@ use MercadoPago\Woocommerce\Api\Http\TransportException;
 use MercadoPago\Woocommerce\Helpers\Arrays;
 use MercadoPago\Woocommerce\Helpers\Device;
 use MercadoPago\Woocommerce\Helpers\Form;
+use MercadoPago\Woocommerce\Hooks\Order;
 use MercadoPago\Woocommerce\Helpers\Numbers;
 use MercadoPago\Woocommerce\WoocommerceMercadoPago;
 use MercadoPago\Woocommerce\Endpoints\CheckoutValidation;
@@ -159,17 +160,35 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
         return $checkoutData;
     }
 
-    public function saveOrderPaymentsId(string $orderId)
+    public function reconcileReturnedPreference(string $orderId): void
     {
-        $order      = wc_get_order($orderId);
-        $paymentIds = Form::sanitizedGetData('payment_id');
-
-        if ($paymentIds) {
-            $this->mercadopago->orderMetadata->updatePaymentsOrderMetadata($order, ['id' => $paymentIds]);
-
+        $order = wc_get_order($orderId);
+        if (!$order instanceof \WC_Order || $order->get_payment_method() !== $this->id || !$order->needs_payment()) {
             return;
         }
-        $this->mercadopago->logs->file->info("no payment ids to update", "MercadoPago_AbstractGateway");
+        // A refresh during an outage must not start another retry chain.
+        for ($retry = 1; $retry <= Order::RETURNED_PREFERENCE_MAX_RETRIES; $retry++) {
+            if (wp_next_scheduled(Order::RETURNED_PREFERENCE_HOOK, [(int) $orderId, $retry])) {
+                return;
+            }
+        }
+        wp_schedule_single_event(time() + 60, Order::RETURNED_PREFERENCE_HOOK, [(int) $orderId]);
+    }
+
+    public function createPaymentForOrder(\WC_Order $order): ?array
+    {
+        $payment = $this->transaction->createPayment();
+        if ($payment !== null) {
+            $this->mercadopago->orderMetadata->recordCreatedAttempt($order, 'payment', $payment, [$this->transaction, 'getAttemptTerms']);
+        }
+        return $payment;
+    }
+
+    protected function createPreferenceForOrder(\WC_Order $order): array
+    {
+        $preference = $this->transaction->createPreference();
+        $this->mercadopago->orderMetadata->recordCreatedAttempt($order, 'preference', $preference, [$this->transaction, 'getAttemptTerms']);
+        return $preference;
     }
 
     /**

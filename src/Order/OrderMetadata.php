@@ -53,6 +53,8 @@ class OrderMetadata
     private const BLOCKS_PAYMENT = 'blocks_payment';
 
     private const SYNC_CRON_ERROR = 'mp_sync_order_error_count';
+    private const SYNC_RETRY_COOLDOWN_SECONDS = 86400;
+    private const SYNC_RETRY_AFTER = '_mp_sync_retry_after';
 
     private const CHECKOUT_TYPE = 'checkout_type';
     private const CHECKOUT = 'checkout';
@@ -847,6 +849,46 @@ class OrderMetadata
         $historicalPaymentIds = $this->getHistoricalPaymentIds($order);
 
         return array_values(array_unique(array_merge($currentPaymentIds, $historicalPaymentIds)));
+    }
+
+    public function recordCreatedAttempt(WC_Order $order, string $kind, array $response, callable $getTerms): void
+    {
+        if (empty($response['id'])) {
+            return;
+        }
+        try {
+            $terms = $getTerms();
+        } catch (\Throwable $exception) {
+            // The provider already accepted the charge. Returning its ID prevents a second debit.
+            $this->logs->file->error('Payment attempt terms unavailable after creation', __CLASS__);
+            return;
+        }
+        PaymentAttempt::record($order, $kind, (string) $response['id'], $terms);
+    }
+
+    public function hasCreatedPayment(WC_Order $order, string $id, string $created): bool
+    {
+        if (!ctype_digit($id) || !preg_match('/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:\d{2})$/D', $created)) {
+            return false;
+        }
+        $history = $this->orderMeta->get($order, self::PAYMENT_DETAILS);
+        if (!is_string($history)) {
+            return false;
+        }
+
+        $expected = $id . ': ' . $created;
+        $entries = explode(",\n", $history);
+        if (in_array($expected, $entries, true)) {
+            return true;
+        }
+
+        // GET /payments can return .000 although the creation response included milliseconds.
+        // Match the same ID, second and offset, allowing only those three digits to vary.
+        if (!preg_match('/^(.*)\.000(Z|[+-]\d{2}:\d{2})$/D', $expected, $parts)) {
+            return false;
+        }
+        $pattern = '/^' . preg_quote($parts[1], '/') . '\.\d{3}' . preg_quote($parts[2], '/') . '$/D';
+        return (bool) preg_grep($pattern, $entries);
     }
 
     /**
@@ -1783,6 +1825,18 @@ class OrderMetadata
         return $this->orderMeta->get($order, self::BLOCKS_PAYMENT);
     }
 
+    public function syncRetryDelayed(WC_Order $order): bool
+    {
+        return (int) $order->get_meta(self::SYNC_RETRY_AFTER) > time();
+    }
+
+    public function clearSyncCronErrors(WC_Order $order): void
+    {
+        $order->delete_meta_data(self::SYNC_CRON_ERROR);
+        $order->delete_meta_data(self::SYNC_RETRY_AFTER);
+        $order->save_meta_data();
+    }
+
     private function getSyncCronErrorCountValue(WC_Order $order): int
     {
         $errorCount = $this->orderMeta->get($order, self::SYNC_CRON_ERROR);
@@ -1799,6 +1853,9 @@ class OrderMetadata
             $this->orderMeta->add($order, self::SYNC_CRON_ERROR, 1);
         } else {
             $this->orderMeta->update($order, self::SYNC_CRON_ERROR, (int) $errorCount + 1);
+        }
+        if ($errorCount >= 2) {
+            $order->update_meta_data(self::SYNC_RETRY_AFTER, time() + self::SYNC_RETRY_COOLDOWN_SECONDS);
         }
         $order->save();
     }

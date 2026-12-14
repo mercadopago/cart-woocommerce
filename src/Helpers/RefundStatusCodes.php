@@ -68,6 +68,11 @@ class RefundStatusCodes
                 'message' => 'Internal server error',
                 'type' => RefundException::TYPE_SERVER_ERROR,
                 'user_message' => $this->adminTranslations->refund['internal_server_error']
+            ],
+            self::SERVICE_UNAVAILABLE => [
+                'message' => 'Service Unavailable',
+                'type' => RefundException::TYPE_SERVER_ERROR,
+                'user_message' => $this->adminTranslations->refund['internal_server_error']
             ]
         ];
     }

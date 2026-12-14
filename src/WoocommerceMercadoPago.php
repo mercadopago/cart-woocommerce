@@ -46,7 +46,7 @@ if (!defined('ABSPATH')) {
 
 class WoocommerceMercadoPago
 {
-    private const PLUGIN_VERSION = '8.11.1';
+    private const PLUGIN_VERSION = '8.11.2';
 
     private const PLUGIN_MIN_PHP = '7.4';
 

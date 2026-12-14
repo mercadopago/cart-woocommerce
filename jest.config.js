@@ -2,6 +2,8 @@ const coveragePolicy = require('./coverage-policy.json');
 const { jestThresholds } = require('./scripts/coverage/policy');
 
 module.exports = {
+  // Recycle the CI worker between suites to bound jsdom and V8 coverage memory.
+  ...(process.env.CI === 'true' && { maxWorkers: 1, workerIdleMemoryLimit: '512MB' }),
   collectCoverage: true,
   globalSetup: '<rootDir>/scripts/coverage/jest-global-setup.js',
   // Root PATH aggregates every measured source, even when module PATHs overlap.

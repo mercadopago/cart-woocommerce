@@ -118,8 +118,13 @@ class SubscriptionsHelper
      */
     public function resolveAccessToken(Store $store): string
     {
+        return self::accessTokenForMode(!$store->isProductionMode());
+    }
+
+    public static function accessTokenForMode(bool $testMode): string
+    {
         $settings = get_option('woocommerce_woo-mercado-pago-custom_settings', []);
-        $key      = $store->isProductionMode()
+        $key = !$testMode
             ? 'subscriptions_access_token_prod'
             : 'subscriptions_access_token_test';
         return trim((string) ($settings[$key] ?? ''));

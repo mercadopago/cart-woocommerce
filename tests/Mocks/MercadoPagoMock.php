@@ -184,6 +184,7 @@ class MercadoPagoMock
 
         // Order metadata mocks
         $mock->orderMetadata = Mockery::mock(OrderMetadata::class);
+        $mock->orderMetadata->shouldReceive('recordCreatedAttempt')->byDefault();
         $mock->smartPixNativeEffects = new \MercadoPago\Woocommerce\SmartPix\Adapters\WooCommerce\SmartPixNativeEffects();
         $mock->orderMetadata->orderBilling = Mockery::mock(OrderBilling::class);
         // Refund dedup — default no-op so refund flows don't require explicit

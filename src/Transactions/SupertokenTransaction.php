@@ -75,7 +75,7 @@ class SupertokenTransaction extends AbstractPaymentTransaction
                     $this->paymentTypeId
                 )
                 ->toArray();
-            $this->mercadopago->logs->file->info('Payment created', $this->gateway::LOG_SOURCE, [
+            $this->logCreatedTransaction('Payment created', [
                 'id' => isset($data['id']) ? (string) $data['id'] : '',
                 'status' => (string) ($data['status'] ?? ''),
                 'status_detail' => (string) ($data['status_detail'] ?? ''),

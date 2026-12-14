@@ -3,6 +3,8 @@
 namespace MercadoPago\Woocommerce\Tests\Order;
 
 use MercadoPago\Woocommerce\Order\OrderStatus;
+use MercadoPago\Woocommerce\Order\FreshOrderReader;
+use MercadoPago\Woocommerce\Order\PixOrderStatusLock;
 use MercadoPago\Woocommerce\Order\CancellationEvaluation;
 use MercadoPago\Woocommerce\Order\OrderCancellationTelemetry;
 use MercadoPago\Woocommerce\Order\OrderMetadata;
@@ -24,6 +26,7 @@ use WC_Order;
 class OrderStatusTest extends TestCase
 {
     use MockeryPHPUnitIntegration;
+    use UsesPaymentEvidence;
 
     public function testSmartTransferPendingGuidanceIsABuyerNoteAndIsNotRepeated(): void
     {
@@ -52,6 +55,7 @@ class OrderStatusTest extends TestCase
     public function setUp(): void
     {
         WP_Mock::setUp();
+        $this->installOwnershipDatabase();
 
         $this->storeTranslationsMock = Mockery::mock(StoreTranslations::class);
         $this->storeTranslationsMock->orderStatus = [
@@ -85,6 +89,7 @@ class OrderStatusTest extends TestCase
         $this->orderMetadataMock->shouldReceive('getCheckoutType')->byDefault()->andReturnNull();
         // Payment contract — default empty (legacy order, not owned by Smart Pix).
         $this->orderMetadataMock->shouldReceive('getPaymentContract')->byDefault()->andReturn('');
+        $this->orderMetadataMock->shouldReceive('getPreferenceIds')->andReturn([])->byDefault();
         $this->sellerMock = Mockery::mock(Seller::class);
         $this->requesterMock = Mockery::mock(Requester::class);
 
@@ -107,6 +112,7 @@ class OrderStatusTest extends TestCase
 
     public function tearDown(): void
     {
+        $GLOBALS['wpdb'] = $this->previousDatabase;
         WP_Mock::tearDown();
     }
 
@@ -349,11 +355,14 @@ class OrderStatusTest extends TestCase
             'Mercado Pago - Payment 12345' => '[Amount 100]/[Paid 100]/[Refund 9]',
         ];
         $order = Mockery::mock(WC_Order::class);
-        $order->shouldReceive('get_id')->once()->andReturn(7);
+        $order->shouldReceive('get_id')->andReturn(7);
         $order->shouldReceive('read_meta_data')->with(true)->atLeast()->once();
         $order->shouldReceive('get_meta')->andReturnUsing(static function (string $key, bool $single = true) use (&$values) {
             return $values[$key] ?? '';
         });
+        $values['_mp_attempt_payment_' . hash('sha256', '12345')] = [
+            'order_id' => '7', 'reference' => 'WC-7', 'amount' => 100, 'currency' => 'BRL', 'collector' => '310',
+        ];
         $order->shouldReceive('update_meta_data')->once()
             ->with('Mercado Pago - Payment 12345', '[Amount 100]/[Paid 100]/[Refund 14]')
             ->andReturnUsing(static function (string $key, string $value) use (&$values): void {
@@ -384,11 +393,11 @@ class OrderStatusTest extends TestCase
         $this->sellerMock->shouldReceive('getCredentialsAccessToken')->once()->andReturn('test-token');
         $paymentResponse = Mockery::mock(Response::class);
         $paymentResponse->shouldReceive('getStatus')->andReturn(200);
-        $paymentResponse->shouldReceive('getData')->andReturn([
+        $paymentResponse->shouldReceive('getData')->andReturn($this->providerPayment([
             'id' => 12345,
             'transaction_amount' => 100,
             'transaction_amount_refunded' => 14,
-        ]);
+        ], 7));
         $refundsResponse = Mockery::mock(Response::class);
         $refundsResponse->shouldReceive('getStatus')->andReturn(200);
         $refundsResponse->shouldReceive('getData')->andReturn([
@@ -420,8 +429,37 @@ class OrderStatusTest extends TestCase
         $this->assertNull($this->orderStatus->retryPaymentRefundReconciliation(7, '12345', '101', 3));
     }
 
-    private function expectRefundReconciliationSnapshot(WC_Order $order, float $total, array $refunds): void
+    private function knownPaymentIds(WC_Order $order, string $csv, int $orderId = 123): void
     {
+        $this->withAttemptStorage($order);
+        $order->shouldReceive('get_id')->byDefault()->andReturn($orderId);
+        $order->shouldReceive('get_meta')->with('_Mercado_Pago_Payment_IDs', false)->andReturn($csv);
+        $order->shouldReceive('get_meta')->with('PAYMENT_ID: DATE', true)->andReturn('');
+        $storage = new OrderMetadata(new OrderMeta(), $this->logsMock);
+        $ids = $storage->getPaymentIds($order);
+        $this->recordAttempts($order, $ids, 'payment', 'WC-' . $orderId);
+        $this->orderMetadataMock->shouldReceive('getPaymentIds')->with($order)->andReturn($ids);
+    }
+
+    private function providerPayment(array $payment, int $orderId = 123): array
+    {
+        return $payment + [
+            'id' => '123',
+            'status' => 'approved',
+            'external_reference' => 'WC-' . $orderId,
+            'currency_id' => 'BRL',
+            'collector_id' => 310,
+            'transaction_amount' => 100.0,
+            'transaction_amount_refunded' => 0.0,
+            'transaction_details' => ['total_paid_amount' => 100.0],
+            'payment_method_id' => 'visa',
+            'payment_type_id' => 'credit_card',
+        ];
+    }
+
+    private function expectRefundReconciliationSnapshot(WC_Order $order, float $total, array $refunds, string $lookupToken = 'test-token'): void
+    {
+        $this->knownPaymentIds($order, '12345', 7);
         $order->shouldReceive('read_meta_data')->with(true)->atLeast()->once();
         $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
             ->with($order)->atLeast()->once()->andReturn('12345');
@@ -431,15 +469,15 @@ class OrderStatusTest extends TestCase
 
         $paymentResponse = Mockery::mock(Response::class);
         $paymentResponse->shouldReceive('getStatus')->andReturn(200);
-        $paymentResponse->shouldReceive('getData')->andReturn([
+        $paymentResponse->shouldReceive('getData')->andReturn($this->providerPayment([
             'id' => 12345,
             'transaction_amount' => 100,
             'transaction_amount_refunded' => $total,
-        ]);
+        ], 7));
         $refundsResponse = Mockery::mock(Response::class);
         $refundsResponse->shouldReceive('getStatus')->andReturn(200);
         $refundsResponse->shouldReceive('getData')->andReturn($refunds);
-        $headers = ['Authorization: Bearer test-token'];
+        $headers = ['Authorization: Bearer ' . $lookupToken];
         $this->requesterMock->shouldReceive('get')
             ->once()->with('/v1/payments/12345', $headers)->andReturn($paymentResponse);
         $this->requesterMock->shouldReceive('get')
@@ -458,6 +496,43 @@ class OrderStatusTest extends TestCase
             ->once()->with($order, '12345', 9.0, Mockery::type('array'))->andReturn(true);
 
         $this->assertTrue($this->orderStatus->reconcilePaymentRefund($order, '12345', '101'));
+    }
+
+    /** @dataProvider originalChargeCredentials */
+    public function testRefundReconciliationReadsBothResourcesWithOriginalCredential(bool $testMode, bool $subscription, string $token): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $this->expectRefundReconciliationSnapshot($order, 9.0, [
+            ['id' => 101, 'payment_id' => 12345, 'amount' => 9, 'status' => 'approved'],
+        ], $token);
+        \MercadoPago\Woocommerce\Order\PaymentAttempt::record($order, 'payment', '12345', [
+            'reference' => 'WC-7', 'amount' => 100, 'currency' => 'BRL', 'collector' => '310',
+            'test_mode' => $testMode, 'subscription' => $subscription,
+        ]);
+        if ($subscription) {
+            WP_Mock::userFunction('get_option')->with('woocommerce_woo-mercado-pago-custom_settings', [])->andReturn([
+                'subscriptions_access_token_prod' => 'subscription-production-310',
+                'subscriptions_access_token_test' => 'subscription-test-310',
+            ]);
+        } else {
+            $this->sellerMock->shouldReceive('getCredentialsAccessTokenProd')->andReturn('production-310');
+            $this->sellerMock->shouldReceive('getCredentialsAccessTokenTest')->andReturn('sandbox-310');
+        }
+        $this->orderMetadataMock->shouldReceive('getAppliedRefundIds')->with($order)->andReturn(['101']);
+        $this->orderMetadataMock->shouldReceive('replaceRefundedAmountForPayment')->once()
+            ->with($order, '12345', 9.0, Mockery::type('array'))->andReturn(true);
+
+        $this->assertTrue($this->orderStatus->reconcilePaymentRefund($order, '12345', '101'));
+    }
+
+    public static function originalChargeCredentials(): array
+    {
+        return [
+            'one-time production charge' => [false, false, 'production-310'],
+            'one-time sandbox charge' => [true, false, 'sandbox-310'],
+            'production renewal' => [false, true, 'subscription-production-310'],
+            'sandbox renewal' => [true, true, 'subscription-test-310'],
+        ];
     }
 
     public function testReconcilePaymentRefundRejectsNonNumericIdentifiersBeforeRequest(): void
@@ -524,6 +599,10 @@ class OrderStatusTest extends TestCase
         $lock->shouldReceive('acquire')->with(7, '12345')->twice()->andReturn($token);
         $lock->shouldReceive('release')->with($token)->twice()->andReturn(true);
         $metadata = Mockery::mock(OrderMetadata::class, [$orderMeta, $this->logsMock, $lock])->makePartial();
+        $this->knownPaymentIds($order, '12345', 7);
+        $metadata->shouldReceive('getPreferenceIds')->andReturn([]);
+        $metadata->shouldReceive('getPaymentIds')->andReturn(['12345']);
+        $metadata->shouldReceive('getPaymentContract')->andReturn('');
         $metadata->shouldReceive('getPaymentsIdMeta')->with($order)->andReturn('12345');
         $metadata->shouldReceive('getIsProductionModeData')->with($order)->andReturn(null);
         $status = new OrderStatus(
@@ -537,11 +616,11 @@ class OrderStatusTest extends TestCase
         $this->sellerMock->shouldReceive('getCredentialsAccessToken')->once()->andReturn('test-token');
         $paymentResponse = Mockery::mock(Response::class);
         $paymentResponse->shouldReceive('getStatus')->andReturn(200);
-        $paymentResponse->shouldReceive('getData')->andReturn([
+        $paymentResponse->shouldReceive('getData')->andReturn($this->providerPayment([
             'id' => 12345,
             'transaction_amount' => 100,
             'transaction_amount_refunded' => 14,
-        ]);
+        ], 7));
         $refundsResponse = Mockery::mock(Response::class);
         $refundsResponse->shouldReceive('getStatus')->andReturn(200);
         $refundsResponse->shouldReceive('getData')->andReturn([
@@ -646,12 +725,12 @@ class OrderStatusTest extends TestCase
         $orderMock = Mockery::mock(WC_Order::class);
         $orderMock->shouldReceive('get_total')->andReturn(100.0);
         $orderMock->shouldReceive('update_status')->with('refunded', 'Mercado Pago: Refunded')->once();
-        $this->orderMetadataMock->expects()->getPaymentsIdMeta($orderMock)->andReturn('123');
+        $this->knownPaymentIds($orderMock, '123');
         $this->orderMetadataMock->expects()->getIsProductionModeData($orderMock)->andReturn('no');
         $this->sellerMock->expects()->getCredentialsAccessTokenTest()->andReturn('fixture-token');
         $response = Mockery::mock(Response::class);
         $response->shouldReceive('getStatus')->andReturn(200);
-        $response->expects()->getData()->andReturn(['status' => 'refunded', 'status_detail' => 'refunded']);
+        $response->expects()->getData()->andReturn($this->providerPayment(['status' => 'refunded', 'status_detail' => 'refunded']));
         $this->requesterMock->expects()->get('/v1/payments/123', ['Authorization: Bearer fixture-token'])->andReturn($response);
 
         $data = [
@@ -679,7 +758,7 @@ class OrderStatusTest extends TestCase
 
         $paymentsData = [
             [
-                'id' => 'payment_123',
+                'id' => '123',
                 'status' => 'approved',
                 'status_detail' => 'accredited',
                 'transaction_amount' => 100.0,
@@ -687,9 +766,7 @@ class OrderStatusTest extends TestCase
             ]
         ];
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('payment_123');
+        $this->knownPaymentIds($orderMock, '123');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -700,10 +777,10 @@ class OrderStatusTest extends TestCase
 
         $responseMock = Mockery::mock(Response::class);
         $responseMock->shouldReceive('getStatus')->andReturn(200);
-        $responseMock->shouldReceive('getData')->andReturn($paymentsData[0]);
+        $responseMock->shouldReceive('getData')->andReturn($this->providerPayment($paymentsData[0]));
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/payment_123', ['Authorization: Bearer access_token_123'])
+            ->with('/v1/payments/123', ['Authorization: Bearer access_token_123'])
             ->andReturn($responseMock);
 
         $data = [
@@ -755,7 +832,7 @@ class OrderStatusTest extends TestCase
 
         $paymentsData = [
             [
-                'id' => 'payment_123',
+                'id' => '123',
                 'status' => 'approved',
                 'status_detail' => 'accredited',
                 'transaction_amount' => 100.0,
@@ -763,9 +840,7 @@ class OrderStatusTest extends TestCase
             ]
         ];
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('payment_123');
+        $this->knownPaymentIds($orderMock, '123');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -776,10 +851,10 @@ class OrderStatusTest extends TestCase
 
         $responseMock = Mockery::mock(Response::class);
         $responseMock->shouldReceive('getStatus')->andReturn(200);
-        $responseMock->shouldReceive('getData')->andReturn($paymentsData[0]);
+        $responseMock->shouldReceive('getData')->andReturn($this->providerPayment($paymentsData[0]));
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/payment_123', ['Authorization: Bearer access_token_123'])
+            ->with('/v1/payments/123', ['Authorization: Bearer access_token_123'])
             ->andReturn($responseMock);
 
         $data = [
@@ -821,7 +896,7 @@ class OrderStatusTest extends TestCase
 
         $paymentsData = [
             [
-                'id' => 'payment_123',
+                'id' => '123',
                 'status' => 'approved',
                 'status_detail' => 'accredited',
                 'transaction_amount' => 100.0,
@@ -837,9 +912,7 @@ class OrderStatusTest extends TestCase
             ->once()
             ->with($orderMock, 'refund_123');
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('payment_123');
+        $this->knownPaymentIds($orderMock, '123');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -850,10 +923,10 @@ class OrderStatusTest extends TestCase
 
         $responseMock = Mockery::mock(Response::class);
         $responseMock->shouldReceive('getStatus')->andReturn(200);
-        $responseMock->shouldReceive('getData')->andReturn($paymentsData[0]);
+        $responseMock->shouldReceive('getData')->andReturn($this->providerPayment($paymentsData[0]));
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/payment_123', ['Authorization: Bearer access_token_123'])
+            ->with('/v1/payments/123', ['Authorization: Bearer access_token_123'])
             ->andReturn($responseMock);
 
         $data = [
@@ -906,7 +979,7 @@ class OrderStatusTest extends TestCase
 
         $paymentsData = [
             [
-                'id' => 'payment_123',
+                'id' => '123',
                 'status' => 'approved',
                 'status_detail' => 'accredited',
                 'transaction_amount' => 100.0,
@@ -921,9 +994,7 @@ class OrderStatusTest extends TestCase
         // addAppliedRefundId must NOT be called when WC refund creation fails.
         $this->orderMetadataMock->shouldNotReceive('addAppliedRefundId');
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('payment_123');
+        $this->knownPaymentIds($orderMock, '123');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -934,10 +1005,10 @@ class OrderStatusTest extends TestCase
 
         $responseMock = Mockery::mock(Response::class);
         $responseMock->shouldReceive('getStatus')->andReturn(200);
-        $responseMock->shouldReceive('getData')->andReturn($paymentsData[0]);
+        $responseMock->shouldReceive('getData')->andReturn($this->providerPayment($paymentsData[0]));
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/payment_123', ['Authorization: Bearer access_token_123'])
+            ->with('/v1/payments/123', ['Authorization: Bearer access_token_123'])
             ->andReturn($responseMock);
 
         $data = [
@@ -1054,13 +1125,37 @@ class OrderStatusTest extends TestCase
         $this->assertTrue($orderStatus->processStatus('cancelled', $data, $order, 'WC_WooMercadoPago_Basic_Gateway', 'webhook'));
     }
 
+    private function arrangeConventionalApproval(\WC_Order $order): void
+    {
+        $lock = Mockery::mock(PixOrderStatusLock::class);
+        $lock->shouldReceive('isHeld')->once()->with(123)->andReturn(false);
+        $token = ['name' => 'fixture', 'connection_id' => 5];
+        $lock->shouldReceive('acquire')->once()->with(123)->andReturn($token);
+        $lock->shouldReceive('assertOwned')->atLeast()->once()->with($token);
+        $lock->shouldReceive('release')->once()->with($token)->andReturn(true);
+        $reader = Mockery::mock(FreshOrderReader::class);
+        $reader->shouldReceive('refresh')->once()->with($order);
+        $this->orderStatus = new OrderStatus(
+            $this->storeTranslationsMock,
+            $this->orderMetadataMock,
+            $this->sellerMock,
+            $this->requesterMock,
+            $this->logsMock,
+            $lock,
+            $reader
+        );
+    }
+
     public function testProcessStatusDoesNotRecordWhenTheStatusFlowFails(): void
     {
+        WP_Mock::onFilter('woocommerce_mercadopago_pix_status_lock_enabled')->with(true)->reply(true);
         $data = ['id' => 9, 'status' => 'approved'];
         $order = Mockery::mock('WC_Order');
         $order->shouldReceive('get_payment_method')->andReturn('woo-mercado-pago-basic');
         $order->shouldReceive('get_status')->andThrow(new \RuntimeException('order gone'));
 
+        $order->shouldReceive('get_id')->andReturn(123);
+        $this->arrangeConventionalApproval($order);
         $tracker = $this->injectTracker();
         $tracker->shouldNotReceive('record');
 
@@ -1174,7 +1269,7 @@ class OrderStatusTest extends TestCase
 
         $paymentsData = [
             [
-                'id' => 'payment_123',
+                'id' => '123',
                 'status' => 'approved',
                 'status_detail' => 'accredited',
                 'transaction_amount' => 100.0,
@@ -1182,9 +1277,7 @@ class OrderStatusTest extends TestCase
             ]
         ];
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('payment_123');
+        $this->knownPaymentIds($orderMock, '123');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -1195,10 +1288,10 @@ class OrderStatusTest extends TestCase
 
         $responseMock = Mockery::mock(Response::class);
         $responseMock->shouldReceive('getStatus')->andReturn(200);
-        $responseMock->shouldReceive('getData')->andReturn($paymentsData[0]);
+        $responseMock->shouldReceive('getData')->andReturn($this->providerPayment($paymentsData[0]));
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/payment_123', ['Authorization: Bearer access_token_123'])
+            ->with('/v1/payments/123', ['Authorization: Bearer access_token_123'])
             ->andReturn($responseMock);
 
         $data = [
@@ -1251,7 +1344,7 @@ class OrderStatusTest extends TestCase
 
         $paymentsData = [
             [
-                'id' => 'payment_123',
+                'id' => '123',
                 'status' => 'approved',
                 'status_detail' => 'accredited',
                 'transaction_amount' => 100.0,
@@ -1259,9 +1352,7 @@ class OrderStatusTest extends TestCase
             ]
         ];
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('payment_123');
+        $this->knownPaymentIds($orderMock, '123');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -1272,10 +1363,10 @@ class OrderStatusTest extends TestCase
 
         $responseMock = Mockery::mock(Response::class);
         $responseMock->shouldReceive('getStatus')->andReturn(200);
-        $responseMock->shouldReceive('getData')->andReturn($paymentsData[0]);
+        $responseMock->shouldReceive('getData')->andReturn($this->providerPayment($paymentsData[0]));
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/payment_123', ['Authorization: Bearer access_token_123'])
+            ->with('/v1/payments/123', ['Authorization: Bearer access_token_123'])
             ->andReturn($responseMock);
 
         $data = [
@@ -1355,11 +1446,11 @@ class OrderStatusTest extends TestCase
         $this->assertEquals($expected, $result);
 
         $paymentsDataWithPartiallyRefunded = [
-            ['id' => '123', 'status' => 'approved', 'status_detail' => 'partially_refunded'],
-            ['id' => '456', 'status' => 'refunded', 'status_detail' => 'refunded']
+            ['id' => '123', 'status' => 'refunded', 'status_detail' => 'partially_refunded'],
+            ['id' => '456', 'status' => 'rejected', 'status_detail' => 'rejected']
         ];
 
-        $result = $this->orderStatus->getRefundedStatusDetail($paymentsDataWithPartiallyRefunded);
+        $result = $this->orderStatus->getRefundedStatusDetail($paymentsDataWithPartiallyRefunded, true);
         $expected = ['title' => 'approved', 'description' => 'partially_refunded'];
         $this->assertEquals($expected, $result);
 
@@ -1382,9 +1473,7 @@ class OrderStatusTest extends TestCase
     {
         $orderMock = Mockery::mock(WC_Order::class);
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('123,456');
+        $this->knownPaymentIds($orderMock, '123,456');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -1409,8 +1498,8 @@ class OrderStatusTest extends TestCase
                 'status_detail' => $statusDetails[$index]
             ];
 
-            $responseMocks[$index]->shouldReceive('getData')->andReturn($data);
-            $expectedData[] = $data;
+            $responseMocks[$index]->shouldReceive('getData')->andReturn($this->providerPayment($data));
+            $expectedData[] = $this->providerPayment($data);
 
             $this->requesterMock->shouldReceive('get')
                 ->with("/v1/payments/$paymentId", ['Authorization: Bearer access_token_123'])
@@ -1427,9 +1516,7 @@ class OrderStatusTest extends TestCase
 
         $orderMock = Mockery::mock(WC_Order::class);
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('123');
+        $this->knownPaymentIds($orderMock, '123');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -1453,9 +1540,7 @@ class OrderStatusTest extends TestCase
     {
         $orderMock = Mockery::mock(WC_Order::class);
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('');
+        $this->knownPaymentIds($orderMock, '');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -1472,9 +1557,7 @@ class OrderStatusTest extends TestCase
     {
         $orderMock = Mockery::mock(WC_Order::class);
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn(' 123 , 456 , ');
+        $this->knownPaymentIds($orderMock, ' 123 , 456 , ');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -1485,11 +1568,11 @@ class OrderStatusTest extends TestCase
 
         $responseMock1 = Mockery::mock(Response::class);
         $responseMock1->shouldReceive('getStatus')->andReturn(200);
-        $responseMock1->shouldReceive('getData')->andReturn(['id' => '123', 'status' => 'approved']);
+        $responseMock1->shouldReceive('getData')->andReturn($this->providerPayment(['id' => '123', 'status' => 'approved']));
 
         $responseMock2 = Mockery::mock(Response::class);
         $responseMock2->shouldReceive('getStatus')->andReturn(200);
-        $responseMock2->shouldReceive('getData')->andReturn(['id' => '456', 'status' => 'refunded']);
+        $responseMock2->shouldReceive('getData')->andReturn($this->providerPayment(['id' => '456', 'status' => 'refunded']));
 
         $this->requesterMock->shouldReceive('get')
             ->with('/v1/payments/123', ['Authorization: Bearer access_token_123'])
@@ -1502,8 +1585,8 @@ class OrderStatusTest extends TestCase
         $result = $this->orderStatus->getAllPaymentsData($orderMock);
 
         $expected = [
-            ['id' => '123', 'status' => 'approved'],
-            ['id' => '456', 'status' => 'refunded']
+            $this->providerPayment(['id' => '123', 'status' => 'approved']),
+            $this->providerPayment(['id' => '456', 'status' => 'refunded'])
         ];
 
         $this->assertEquals($expected, $result);
@@ -1604,9 +1687,7 @@ class OrderStatusTest extends TestCase
             'transaction_type' => 'merchant_order'
         ];
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('123');
+        $this->knownPaymentIds($orderMock, '123');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -1625,7 +1706,7 @@ class OrderStatusTest extends TestCase
 
         $fileMock = $this->logsMock->file;
         $fileMock->shouldReceive('error')
-            ->with('Mercado Pago: Error processing refund validation: {"error":"Invalid request"}', 'MercadoPago\Woocommerce\Order\OrderStatus')
+            ->with('Mercado Pago: Error processing refund validation: Payment evidence unavailable', 'MercadoPago\Woocommerce\Order\OrderStatus')
             ->once();
 
         $reflection = new \ReflectionClass($this->orderStatus);
@@ -1762,9 +1843,7 @@ class OrderStatusTest extends TestCase
     {
         $orderMock1 = Mockery::mock(WC_Order::class);
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock1)
-            ->andReturn('');
+        $this->knownPaymentIds($orderMock1, '');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock1)
@@ -1776,27 +1855,125 @@ class OrderStatusTest extends TestCase
         $result = $this->orderStatus->getAllPaymentsData($orderMock1);
         $this->assertEquals([], $result);
 
-        $this->expectException(\Exception::class);
-
         $orderMock2 = Mockery::mock(WC_Order::class);
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock2)
-            ->andReturn('INVALID_PAYMENT');
+        $this->knownPaymentIds($orderMock2, 'INVALID_PAYMENT');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock2)
             ->andReturn('no');
 
-        $responseMock = Mockery::mock(Response::class);
-        $responseMock->shouldReceive('getStatus')->andReturn(404);
-        $responseMock->shouldReceive('getData')->andReturn(['error' => 'Payment not found']);
+        $this->requesterMock->shouldNotReceive('get');
+        $this->assertSame([], $this->orderStatus->getAllPaymentsData($orderMock2));
+    }
 
-        $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/INVALID_PAYMENT', ['Authorization: Bearer access_token_test'])
-            ->andReturn($responseMock);
+    public function testSmartPixShadowVerificationReadsConventionalEvidenceWithoutChangingTheOrder(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $this->knownPaymentIds($order, '123');
+        $this->orderMetadataMock->shouldReceive('getPaymentContract')->with($order)->andReturn(OrderMetadata::PAYMENT_CONTRACT_ORDERS_SMART_PIX_V1);
+        $this->orderMetadataMock->shouldReceive('getIsProductionModeData')->with($order)->andReturn('no');
+        $this->sellerMock->shouldReceive('getCredentialsAccessTokenTest')->andReturn('test-token');
+        $payment = $this->providerPayment([]);
+        $this->requesterMock->shouldReceive('get')->once()->with('/v1/payments/123', ['Authorization: Bearer test-token'])
+            ->andReturn(new Response(200, [], '', $payment));
+        $order->shouldNotReceive('payment_complete', 'update_status');
+        $this->orderStatus->verifyNotification($order, $payment, true);
+        $this->addToAssertionCount(1);
+    }
 
-        $this->orderStatus->getAllPaymentsData($orderMock2);
+    public function testRepeatedPixPollsShareOnlyTheVerifiedPendingWindow(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_payment_method')->andReturn('woo-mercado-pago-pix');
+        $order->shouldReceive('is_paid')->andReturn(false);
+        $this->knownPaymentIds($order, '123,456');
+        $this->orderMetadataMock->shouldReceive('getIsProductionModeData')->with($order)->andReturn('no');
+        $this->sellerMock->shouldReceive('getCredentialsAccessTokenTest')->andReturn('test-token');
+        $headers = ['Authorization: Bearer test-token'];
+        $pending = $this->providerPayment(['status' => 'pending', 'payment_method_id' => 'pix', 'payment_type_id' => 'bank_transfer']);
+        $second = array_replace($pending, ['id' => '456']);
+        $approved = array_replace($second, ['status' => 'approved']);
+        $this->requesterMock->shouldReceive('get')->twice()->with('/v1/payments/123', $headers)
+            ->andReturn(new Response(200, [], '', $pending));
+        $this->requesterMock->shouldReceive('get')->twice()->with('/v1/payments/456', $headers)
+            ->andReturn(new Response(200, [], '', $second), new Response(200, [], '', $approved));
+        $marker = false;
+        WP_Mock::userFunction('get_transient')->times(3)->with('_mp_pix_pending_poll_123')
+            ->andReturnUsing(static function () use (&$marker) { return $marker; });
+        WP_Mock::userFunction('set_transient')->once()
+            ->with('_mp_pix_pending_poll_123', Mockery::type('string'), 15)
+            ->andReturnUsing(static function ($key, $value) use (&$marker) { $marker = $value; return true; });
+
+        $this->assertSame($pending, $this->orderStatus->pollPixStatusPayment($order));
+        $this->assertSame(['status' => 'pending'], $this->orderStatus->pollPixStatusPayment($order));
+        $marker = false;
+        $this->assertSame($approved, $this->orderStatus->pollPixStatusPayment($order));
+    }
+
+    public function testSinglePixAttemptReadsLiveStatusOnEveryPoll(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_payment_method')->andReturn('woo-mercado-pago-pix');
+        $this->knownPaymentIds($order, '123');
+        $this->orderMetadataMock->shouldReceive('getIsProductionModeData')->with($order)->andReturn('no');
+        $this->sellerMock->shouldReceive('getCredentialsAccessTokenTest')->andReturn('test-token');
+        $payment = $this->providerPayment(['status' => 'pending', 'payment_method_id' => 'pix', 'payment_type_id' => 'bank_transfer']);
+        $approved = array_replace($payment, ['status' => 'approved']);
+        $this->requesterMock->shouldReceive('get')->twice()->with('/v1/payments/123', ['Authorization: Bearer test-token'])
+            ->andReturn(new Response(200, [], '', $payment), new Response(200, [], '', $approved));
+        WP_Mock::userFunction('get_transient')->never();
+        WP_Mock::userFunction('set_transient')->never();
+        $this->assertSame($payment, $this->orderStatus->pollPixStatusPayment($order));
+        $this->assertSame($approved, $this->orderStatus->pollPixStatusPayment($order));
+    }
+
+    public function testOrderSyncUsesOneProviderReadForNotificationVerificationAndFallback(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $this->knownPaymentIds($order, '123');
+        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')->with($order)->andReturn('123');
+        $this->orderMetadataMock->shouldReceive('getIsProductionModeData')->with($order)->andReturn('no');
+        $this->sellerMock->shouldReceive('getCredentialsAccessTokenTest')->andReturn('test-token');
+        $headers = ['Authorization: Bearer test-token'];
+        $payment = $this->providerPayment(['notification_url' => 'https://example.org/payment-notification']);
+        $notice = ['id' => '123', 'status' => 'approved', 'external_reference' => 'WC-123'];
+        $freshPayment = array_replace($payment, ['status' => 'charged_back']);
+        $this->requesterMock->shouldReceive('get')->twice()->with('/v1/payments/123', $headers)
+            ->andReturn(new Response(200, [], '', $payment), new Response(200, [], '', $freshPayment));
+        $this->requesterMock->shouldReceive('get')->once()->with('/v1/asgard/notification/P-123', $headers)
+            ->andReturn(new Response(200, [], '', $notice));
+
+        $sync = $this->orderStatus->forOrderSync();
+        [$notification] = $sync->getLastNotification($order);
+        $sync->verifyNotification($order, $notification);
+        $this->assertSame([$payment], $sync->getAllPaymentsData($order));
+        $this->assertSame([$freshPayment], $this->orderStatus->forOrderSync()->getAllPaymentsData($order));
+    }
+
+    public function testOrderSyncSeparatesCredentialsAndRetriesAnOutageOnTheNextSync(): void
+    {
+        $path = '/v1/payments/123';
+        $headersA = ['Authorization: Bearer A'];
+        $headersB = ['Authorization: Bearer B'];
+        $this->requesterMock->shouldReceive('get')->once()->with($path, $headersA)
+            ->andThrow(new \RuntimeException('Unavailable'));
+        $this->requesterMock->shouldReceive('get')->once()->with($path, $headersB)
+            ->andReturn(new Response(200, [], '', ['status' => 'pending']));
+        $scope = new \MercadoPago\Woocommerce\Order\OrderSyncReads($this->requesterMock);
+        for ($i = 0; $i < 2; $i++) {
+            try {
+                $scope->get($path, $headersA);
+                $this->fail('Expected the provider outage');
+            } catch (\RuntimeException $error) {
+                $this->assertSame('Unavailable', $error->getMessage());
+            }
+        }
+        $this->assertSame(['status' => 'pending'], $scope->get($path, $headersB)->getData());
+        $this->requesterMock->shouldReceive('get')->once()->with($path, $headersA)
+            ->andReturn(new Response(200, [], '', ['status' => 'approved']));
+        $retry = new \MercadoPago\Woocommerce\Order\OrderSyncReads($this->requesterMock);
+        $this->assertSame(['status' => 'approved'], $retry->get($path, $headersA)->getData());
     }
 
     public function testGetLastNotificationMerchantOrderHandling(): void
@@ -1805,7 +1982,7 @@ class OrderStatusTest extends TestCase
 
         $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
             ->with($orderMock)
-            ->andReturn('PAY_123,PAY_456');
+            ->andReturn('123,456');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -1818,15 +1995,15 @@ class OrderStatusTest extends TestCase
         $paymentResponse->shouldReceive('getStatus')->andReturn(200);
         $paymentResponse->shouldReceive('getData')->andReturn([
             'notification_url' => 'https://api.mercadopago.com/merchant-order-notification/12345',
-            'order' => ['id' => 'ORDER_789']
+            'order' => ['id' => '789']
         ]);
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/PAY_456', ['Authorization: Bearer access_token_test'])
+            ->with('/v1/payments/456', ['Authorization: Bearer access_token_test'])
             ->andReturn($paymentResponse);
 
         $notificationData = [
-            'id' => 'M-ORDER_789',
+            'id' => 'M-789',
             'type' => 'merchant_order',
             'status' => 'approved'
         ];
@@ -1835,7 +2012,7 @@ class OrderStatusTest extends TestCase
         $notificationResponse->shouldReceive('getData')->andReturn($notificationData);
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/asgard/notification/M-ORDER_789', ['Authorization: Bearer access_token_test'])
+            ->with('/v1/asgard/notification/M-789', ['Authorization: Bearer access_token_test'])
             ->andReturn($notificationResponse);
 
         $result = $this->orderStatus->getLastNotification($orderMock);
@@ -1849,7 +2026,7 @@ class OrderStatusTest extends TestCase
 
         $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
             ->with($orderMock)
-            ->andReturn('PAY_INVALID');
+            ->andReturn('457');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -1866,12 +2043,12 @@ class OrderStatusTest extends TestCase
         ]);
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/PAY_INVALID', ['Authorization: Bearer access_token_test'])
+            ->with('/v1/payments/457', ['Authorization: Bearer access_token_test'])
             ->andReturn($paymentResponse);
 
         $fileMock = $this->logsMock->file;
         $fileMock->shouldReceive('error')
-            ->with('Mercado Pago: Error getting last notification: Notification URL not found for payment ID: PAY_INVALID', 'MercadoPago\Woocommerce\Order\OrderStatus')
+            ->with('Mercado Pago: Error getting last notification: Notification URL not found for payment ID: 457', 'MercadoPago\Woocommerce\Order\OrderStatus')
             ->once();
 
         $result = $this->orderStatus->getLastNotification($orderMock);
@@ -1884,7 +2061,7 @@ class OrderStatusTest extends TestCase
 
         $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
             ->with($orderMock)
-            ->andReturn('PAY_API_ERROR');
+            ->andReturn('458');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -1898,16 +2075,43 @@ class OrderStatusTest extends TestCase
         $paymentResponse->shouldReceive('getData')->andReturn(['error' => 'Payment not found']);
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/PAY_API_ERROR', ['Authorization: Bearer access_token_test'])
+            ->with('/v1/payments/458', ['Authorization: Bearer access_token_test'])
             ->andReturn($paymentResponse);
 
         $fileMock = $this->logsMock->file;
         $fileMock->shouldReceive('error')
-            ->with('Mercado Pago: Error getting last notification: {"error":"Payment not found"}', 'MercadoPago\Woocommerce\Order\OrderStatus')
+            ->with('Mercado Pago: Error getting last notification: Provider notification evidence unavailable', 'MercadoPago\Woocommerce\Order\OrderStatus')
             ->once();
 
         $result = $this->orderStatus->getLastNotification($orderMock);
         $this->assertEquals([], $result);
+    }
+
+    /** @dataProvider notificationLookupFailures */
+    public function testSyncKeepsProviderFallbackAvailableWhenNotificationLookupFails(bool $invalidMerchant): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $this->knownPaymentIds($order, '123');
+        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')->with($order)->andReturn('123');
+        $this->orderMetadataMock->shouldReceive('getIsProductionModeData')->with($order)->andReturn('no');
+        $this->sellerMock->shouldReceive('getCredentialsAccessTokenTest')->andReturn('test-token');
+        $headers = ['Authorization: Bearer test-token'];
+        $payment = $invalidMerchant
+            ? ['notification_url' => 'https://example.org/merchant-order-notification', 'order' => ['id' => 'invalid']]
+            : ['notification_url' => 'https://example.org/payment-notification'];
+        $payment = $this->providerPayment($payment + ['status' => 'pending']);
+        $this->requesterMock->shouldReceive('get')->once()->with('/v1/payments/123', $headers)
+            ->andReturn(new Response(200, [], '', $payment));
+        $this->requesterMock->shouldReceive('get')->times((int) !$invalidMerchant)->with('/v1/asgard/notification/P-123', $headers)
+            ->andReturn(new Response(503));
+        $sync = $this->orderStatus->forOrderSync();
+        $this->assertSame([], $sync->getLastNotification($order));
+        $this->assertSame([$payment], $sync->getAllPaymentsData($order));
+    }
+
+    public static function notificationLookupFailures(): array
+    {
+        return ['unavailable notification' => [false], 'invalid merchant order identifier' => [true]];
     }
 
     public function testGetLastNotificationReturnsEmptyWhenPaymentIdsIsEmpty(): void
@@ -1951,7 +2155,9 @@ class OrderStatusTest extends TestCase
      */
     public function testProcessStatusExecutesForValidStatuses(): void
     {
+        WP_Mock::onFilter('woocommerce_mercadopago_pix_status_lock_enabled')->with(true)->reply(true);
         $orderMock = Mockery::mock(WC_Order::class);
+        $this->arrangeConventionalApproval($orderMock);
         $data = ['id' => '123'];
         $usedGateway = 'test_gateway';
 
@@ -2073,7 +2279,7 @@ class OrderStatusTest extends TestCase
         $orderMock->shouldReceive('get_meta')->with('_currency_ratio')->andReturn($currencyRatio);
 
         $result = $method->invoke($this->orderStatus, $paymentsData, $orderMock);
-        $this->assertEquals($expectedResult, $result, $message);
+        $this->assertEqualsWithDelta($expectedResult, $result, 0.000000001, $message);
     }
 
     /**
@@ -2096,6 +2302,20 @@ class OrderStatusTest extends TestCase
         $result = $method->invoke($this->orderStatus, $paymentsData, $orderMock);
 
         $this->assertEquals(28.57, round($result, 2), 'Valid ratio 5.25 should return approximately 150.0/5.25 ≈ 28.57');
+    }
+
+    public function testRefundsUseEachPaymentOriginalExchangeRate(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_meta')->with('_currency_ratio')->andReturn(4.0);
+        $payments = [
+            ['transaction_amount_refunded' => 40, '_mp_attempt_ratio' => 2.0],
+            ['transaction_amount_refunded' => 40, '_mp_attempt_ratio' => 1.0],
+        ];
+        $method = new \ReflectionMethod(OrderStatus::class, 'calculateTotalRefunded');
+        $method->setAccessible(true);
+
+        $this->assertSame(60.0, $method->invoke($this->orderStatus, $payments, $order));
     }
 
     /**
@@ -2184,7 +2404,7 @@ class OrderStatusTest extends TestCase
 
         $paymentsData = [
             [
-                'id' => 'payment_123',
+                'id' => '123',
                 'status' => 'approved',
                 'status_detail' => 'accredited',
                 'transaction_amount' => 100.0,
@@ -2192,9 +2412,7 @@ class OrderStatusTest extends TestCase
             ]
         ];
 
-        $this->orderMetadataMock->shouldReceive('getPaymentsIdMeta')
-            ->with($orderMock)
-            ->andReturn('payment_123');
+        $this->knownPaymentIds($orderMock, '123');
 
         $this->orderMetadataMock->shouldReceive('getIsProductionModeData')
             ->with($orderMock)
@@ -2205,10 +2423,10 @@ class OrderStatusTest extends TestCase
 
         $responseMock = Mockery::mock(Response::class);
         $responseMock->shouldReceive('getStatus')->andReturn(200);
-        $responseMock->shouldReceive('getData')->andReturn($paymentsData[0]);
+        $responseMock->shouldReceive('getData')->andReturn($this->providerPayment($paymentsData[0]));
 
         $this->requesterMock->shouldReceive('get')
-            ->with('/v1/payments/payment_123', ['Authorization: Bearer access_token_123'])
+            ->with('/v1/payments/123', ['Authorization: Bearer access_token_123'])
             ->andReturn($responseMock);
 
         $data = [
@@ -2362,5 +2580,233 @@ class OrderStatusTest extends TestCase
 
         $result = $method->invoke($this->orderStatus, $orderMock, $paymentsData);
         $this->assertEquals($expectedResult, $result, $description);
+    }
+
+    /** @dataProvider refundNotificationAmounts */
+    public function testRefundNotificationRequiresApprovedProviderRefundAtCurrencyPrecision(string $currency, $reported, bool $valid): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $status = Mockery::mock(OrderStatus::class)->makePartial();
+        $status->shouldReceive('verifiedPayments')->once()->with($order, false, ['41'], true, true)->andReturn([[
+            'id' => '41', 'external_reference' => 'WC-38', 'status' => 'approved', 'currency_id' => $currency,
+            'transaction_amount_refunded' => 12, 'refunds' => [
+                ['id' => '2', 'payment_id' => '41', 'status' => 'pending', 'amount' => 50],
+                ['id' => '3', 'payment_id' => '41', 'status' => 'approved', 'amount' => 12.0],
+            ],
+        ]]);
+        $notification = ['id' => '41', 'external_reference' => 'WC-38', 'status' => 'approved',
+            'refunds_notifying' => [['id' => '3', 'amount' => $reported]]];
+        if (!$valid) {
+            $this->expectException(\DomainException::class);
+        }
+        $status->verifyNotification($order, $notification);
+        $this->addToAssertionCount(1);
+    }
+
+    public static function refundNotificationAmounts(): array
+    {
+        return [
+            'numeric string' => ['BRL', '12.00', true],
+            'missing settlement currency' => ['', '12.00', false],
+            'provider calculation noise' => ['BRL', 12.000000000000002, true],
+            'one cent difference' => ['BRL', 12.01, false],
+            'non monetary amount' => ['BRL', 'unknown', false],
+            'zero amount' => ['BRL', 0, false],
+            'zero decimal' => ['CLP', 12.00000001, true],
+            'one peso difference' => ['CLP', 13, false],
+        ];
+    }
+
+    /** @testWith [10]
+     *            [11]
+     */
+    public function testNotificationReadLimitPrecedesProviderAccess(int $count): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $status = Mockery::mock(OrderStatus::class)->makePartial();
+        $payments = [];
+        foreach (range(1, $count) as $id) {
+            $payments[] = ['id' => (string) $id, 'status' => 'pending', 'external_reference' => 'WC-38'];
+        }
+        if ($count === 10) {
+            $status->shouldReceive('verifiedPayments')->once()->andReturn($payments);
+        } else {
+            $status->shouldNotReceive('verifiedPayments');
+            $this->expectExceptionMessage('Too many notification payments');
+        }
+        $status->verifyNotification($order, ['payments' => $payments, 'status' => 'pending', 'external_reference' => 'WC-38']);
+    }
+
+    /** @dataProvider invalidNotificationIds */
+    public function testInvalidPaymentIdsAreRejectedBeforeProviderLookup($id): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $status = Mockery::mock(OrderStatus::class)->makePartial();
+        $status->shouldNotReceive('verifiedPayments');
+        $this->expectException(\DomainException::class);
+        $status->verifyNotification($order, ['payments_details' => [['id' => 41], ['id' => $id]]]);
+    }
+
+    public static function invalidNotificationIds(): array
+    {
+        return [
+            'array' => [[41]], 'object' => [(object) ['id' => 41]], 'absent' => [null],
+            'boolean' => [true], 'fraction' => [4.1], 'negative' => [-1], 'whitespace' => [' 41'],
+            'scientific notation' => ['4e1'], 'duplicate numeric string' => ['41'],
+        ];
+    }
+
+    public function testIntegerNotificationIdMatchesProviderStringId(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $status = Mockery::mock(OrderStatus::class)->makePartial();
+        $status->shouldReceive('verifiedPayments')->once()->with($order, false, ['41'], false, true)
+            ->andReturn([['id' => '41', 'status' => 'approved', 'external_reference' => 'WC-38']]);
+        $status->verifyNotification($order, ['payments' => (object) ['first' => (object) ['id' => 41]],
+            'status' => 'approved', 'external_reference' => 'WC-38']);
+        $this->addToAssertionCount(1);
+    }
+
+    /** @dataProvider malformedRefundIdentifiers */
+    public function testRefundNotificationRejectsMalformedIdentifiers($providerPaymentId, $providerRefundId, $reportedId): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $status = Mockery::mock(OrderStatus::class)->makePartial();
+        $status->shouldReceive('verifiedPayments')->once()->andReturn([[
+            'id' => '41', 'status' => 'approved', 'currency_id' => 'BRL', 'external_reference' => 'WC-38',
+            'transaction_amount_refunded' => 12, 'refunds' => [
+                ['payment_id' => $providerPaymentId, 'id' => $providerRefundId, 'amount' => 12, 'status' => 'approved'],
+            ],
+        ]]);
+        $this->expectException(\DomainException::class);
+        $status->verifyNotification($order, ['id' => 41, 'external_reference' => 'WC-38',
+            'refunds_notifying' => [['id' => $reportedId, 'amount' => 12]]]);
+    }
+
+    public static function malformedRefundIdentifiers(): array
+    {
+        return [
+            'provider payment' => [(object) [], 3, 3],
+            'provider refund' => [41, [3], 3],
+            'reported refund' => [41, 3, [3]],
+        ];
+    }
+
+    /** @dataProvider inconsistentNotifications */
+    public function testNotificationOnlyAppliesConfirmedProviderTransitions(array $notice, array $payments): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $status = Mockery::mock(OrderStatus::class)->makePartial();
+        $status->shouldReceive('verifiedPayments')->andReturn($payments);
+        $this->expectException(\DomainException::class);
+        $status->verifyNotification($order, $notice + ['external_reference' => 'WC-38']);
+    }
+
+    public static function inconsistentNotifications(): array
+    {
+        $pending = ['id' => '41', 'external_reference' => 'WC-38', 'status' => 'pending'];
+        $approved = ['id' => '42', 'external_reference' => 'WC-38', 'status' => 'approved'];
+        return [
+            'empty notification' => [['payments' => []], []],
+            'empty payment object' => [['payments' => (object) []], []],
+            'repeated notification member' => [['payments' => [['id' => '41'], ['id' => '41']]], [$pending]],
+            'missing verified member' => [['id' => '41', 'status' => 'approved'], []],
+            'incorrect external reference' => [['id' => '41'], [array_replace($pending, ['external_reference' => 'WC-39'])]],
+            'stale pending after another settlement' => [['id' => '41', 'status' => 'pending'], [$pending, $approved]],
+            'unconfirmed chargeback' => [['status' => 'charged_back', 'payments' => [['id' => '41']]], [$pending]],
+            'unconfirmed aggregate approval' => [['status' => 'approved', 'payments' => [['id' => '41']]], [$pending]],
+            'provider reports no refund balance' => [['id'=>'41','refunds_notifying'=>[['id'=>'5','amount'=>12]]], [$pending]],
+        ];
+    }
+
+
+
+    /** @dataProvider refundSignals */
+    public function testIdentifiesRefundNotificationsAcrossProviderShapes(array $notice, bool $isRefund): void
+    {
+        self::assertSame($isRefund, OrderStatus::isRefundEvidence($notice));
+    }
+
+    public static function refundSignals(): array
+    {
+        return [
+            'new approval after a refunded attempt' => [['status' => 'approved', 'payments' => [
+                ['status' => 'refunded'], ['status' => 'approved'],
+            ]], false],
+            'explicit refund with another approval' => [['status' => 'approved', 'refunds_notifying' => [['id' => 5]],
+                'payments' => [['status' => 'approved'], ['status' => 'refunded']]], true],
+            'chargeback takes precedence' => [['status' => 'charged_back', 'status_detail' => 'partially_refunded'], false],
+            'mediation takes precedence' => [['status' => 'in_mediation', 'refunds_notifying' => [['id' => 1]]], false],
+            'merchant order with refunded member' => [['payments' => [['status' => 'pending'], ['status' => 'refunded']]], true],
+            'refunded portion on a member' => [['payments_details' => [['amount_refunded' => 3]]], true],
+            'payment with provider refund list' => [['refunds' => [['id' => 1]]], true],
+            'approved without a refund' => [['payments' => [['status' => 'approved', 'transaction_amount_refunded' => '0.00']]], false],
+        ];
+    }
+
+    /** @dataProvider merchantOrderApprovalsAfterARefundedAttempt */
+    public function testMerchantOrderApprovalAfterARefundedAttemptIsVerifiedAsApproval(string $approvalRead, bool $expectedRefund): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $status = Mockery::mock(OrderStatus::class)->makePartial();
+        $refunded = ['id' => '1', 'status' => 'refunded', 'external_reference' => 'WC-38',
+            'transaction_amount_refunded' => 20, 'currency_id' => 'BRL'];
+        $approved = ['id' => '2', 'status' => 'approved', 'external_reference' => 'WC-38',
+            'transaction_amount_refunded' => 0, 'currency_id' => 'BRL'];
+        $read = $status->shouldReceive('verifiedPayments')->once()->with($order, false, ['1', '2'], false, true);
+        if ($approvalRead === 'settled') {
+            $read->andReturn([$refunded, $approved]);
+            $status->shouldNotReceive('verifiedPayments')->with($order, false, ['1', '2'], true, true);
+        } elseif ($approvalRead === 'unsettled') {
+            // The reader drops an approval whose attempt does not settle the order.
+            $read->andThrow(new \DomainException('Payment evidence mismatch'));
+            $status->shouldReceive('verifiedPayments')->once()->with($order, false, ['1', '2'], true, true)
+                ->andReturn([$refunded, $approved]);
+        } else {
+            $read->andThrow(new \MercadoPago\Woocommerce\Exceptions\PaymentEvidenceUnavailableException('Payment evidence unavailable'));
+            $this->expectException(\MercadoPago\Woocommerce\Exceptions\PaymentEvidenceUnavailableException::class);
+        }
+        $notice = ['external_reference' => 'WC-38', 'status' => 'closed', 'payments' => [
+            ['id' => 1, 'status' => 'refunded', 'amount_refunded' => 20],
+            ['id' => 2, 'status' => 'approved', 'amount_refunded' => 0],
+        ]];
+
+        self::assertSame($expectedRefund, $status->verifyNotification($order, $notice));
+    }
+
+    public static function merchantOrderApprovalsAfterARefundedAttempt(): array
+    {
+        return [
+            'new approval settles the order' => ['settled', false],
+            'approval does not settle, earlier refund applies' => ['unsettled', true],
+            'provider outage is not reclassified as a refund' => ['unavailable', false],
+        ];
+    }
+
+    /** @dataProvider refundNotificationsWithoutACurrentApproval */
+    public function testRefundNotificationsWithoutACurrentApprovalUseOneRefundRead(array $notice): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $status = Mockery::mock(OrderStatus::class)->makePartial();
+        $payments = [['id' => '1', 'status' => 'refunded', 'external_reference' => 'WC-38',
+            'transaction_amount_refunded' => 20, 'currency_id' => 'BRL']];
+        if (count($notice['payments'] ?? []) > 1) {
+            $payments[] = ['id' => '2', 'status' => 'approved', 'external_reference' => 'WC-38', 'transaction_amount_refunded' => 0];
+        }
+        $status->shouldReceive('verifiedPayments')->once()->with($order, false, Mockery::any(), true, true)->andReturn($payments);
+
+        self::assertTrue($status->verifyNotification($order, $notice + ['external_reference' => 'WC-38']));
+    }
+
+    public static function refundNotificationsWithoutACurrentApproval(): array
+    {
+        return [
+            'single refunded payment' => [['id' => 1, 'status' => 'refunded']],
+            'merchant order with only a refunded member' => [['status' => 'closed', 'payments' => [['id' => 1, 'status' => 'refunded']]]],
+            'explicit refund beside an approval' => [['status' => 'closed', 'refunds_notifying' => [],
+                'status_detail' => 'partially_refunded', 'payments' => [
+                    ['id' => 1, 'status' => 'refunded'], ['id' => 2, 'status' => 'approved'],
+                ]]],
+        ];
     }
 }

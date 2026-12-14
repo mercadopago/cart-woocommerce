@@ -3,6 +3,7 @@
 namespace MercadoPago\Woocommerce\Order;
 
 use Exception;
+use MercadoPago\Woocommerce\Api\Http\HttpGetInterface;
 use MercadoPago\Woocommerce\Configs\Seller;
 use MercadoPago\Woocommerce\Exceptions\OrderStatusLockException;
 use MercadoPago\Woocommerce\Exceptions\PixCompletionException;
@@ -31,7 +32,7 @@ class OrderStatus
 
     private Seller $seller;
 
-    private Requester $requester;
+    private HttpGetInterface $requester;
 
     private Logs $logs;
 
@@ -46,7 +47,7 @@ class OrderStatus
     public const PIX_MEDIATION_META = '_mp_pix_in_mediation';
 
     /** Orders being processed by this PHP process (re-entrancy guard, independent of the database lock). */
-    private static array $pixInFlight = [];
+    private static array $statusInFlight = [];
 
     private const PAYMENTS_ENDPOINT = '/v1/payments/';
     private const NOTIFICATION_ENDPOINT = '/v1/asgard/notification/';
@@ -76,6 +77,14 @@ class OrderStatus
         $this->seller         = $seller;
         $this->requester      = $requester;
         $this->logs           = $logs;
+    }
+
+    /** Share provider GETs across notification, fallback and metadata checks for one sync. */
+    public function forOrderSync(): self
+    {
+        $reader = clone $this;
+        $reader->requester = new OrderSyncReads($this->requester);
+        return $reader;
     }
 
     /**
@@ -183,7 +192,7 @@ class OrderStatus
         try {
             $applied = $this->isPixOrder($order)
                 ? $this->processPixStatus($processedStatus, $data, $order, $usedGateway)
-                : $this->dispatchStatus($processedStatus, $data, $order, $usedGateway, false);
+                : $this->processConventionalStatus($processedStatus, $data, $order, $usedGateway);
 
             // A merchant order below its total can remain pending with an approved payment.
             $this->approvedPayments->record($order, $data);
@@ -194,6 +203,43 @@ class OrderStatus
             }
             if ($notificationOrigin !== null) {
                 $this->observeCancellationPayment($order, $data);
+            }
+        }
+    }
+
+    /** A synchronous WooCommerce hook can re-enter the status flow before the outer write finishes. */
+    public function isProcessingStatusInCurrentRequest(int $orderId): bool
+    {
+        return isset(self::$statusInFlight[$orderId]) || $this->pixLock->isHeld($orderId);
+    }
+
+    private function processConventionalStatus(string $status, array $data, WC_Order $order, string $gateway): bool
+    {
+        if ($status !== 'approved') {
+            return $this->dispatchStatus($status, $data, $order, $gateway, false);
+        }
+        $orderId = (int) $order->get_id();
+        if ($this->isProcessingStatusInCurrentRequest($orderId)) {
+            return false;
+        }
+        self::$statusInFlight[$orderId] = true;
+        $lock = null;
+        try {
+            if ($this->isStatusLockEnabled()) {
+                $lock = $this->pixLock->acquire($orderId);
+            }
+            $this->freshOrderReader->refresh($order);
+            if ($lock !== null) {
+                $this->pixLock->assertOwned($lock);
+            }
+            if ($this->isOwnedBySmartPixOrders($order)) {
+                return false;
+            }
+            return $this->dispatchStatus($status, $data, $order, $gateway, false);
+        } finally {
+            unset(self::$statusInFlight[$orderId]);
+            if ($lock !== null) {
+                $this->pixLock->release($lock);
             }
         }
     }
@@ -224,7 +270,7 @@ class OrderStatus
         // The outer call is already handling it; throwing would abort that call from the inside and queue a
         // retry, and recursing would run the completion again before anything is saved. The in-memory map
         // does not depend on the database lock, so it also protects the mode where the lock is disabled.
-        if (isset(self::$pixInFlight[$orderId]) || $this->pixLock->isHeld($orderId)) {
+        if ($this->isProcessingStatusInCurrentRequest($orderId)) {
             // Reported as not applied: this call changed nothing.
             $this->logs->file->warning(
                 'pix_status_reentrant_call_skipped',
@@ -235,12 +281,12 @@ class OrderStatus
             return false;
         }
 
-        self::$pixInFlight[$orderId] = true;
+        self::$statusInFlight[$orderId] = true;
 
         try {
             return $this->processPixStatusGuarded($processedStatus, $data, $order, $usedGateway, $orderId, $startedAt);
         } finally {
-            unset(self::$pixInFlight[$orderId]);
+            unset(self::$statusInFlight[$orderId]);
         }
     }
 
@@ -256,7 +302,7 @@ class OrderStatus
         int $orderId,
         float $startedAt
     ): bool {
-        if (!$this->isPixLockEnabled()) {
+        if (!$this->isStatusLockEnabled()) {
             return $this->processPixStatusWithoutLock($processedStatus, $data, $order, $usedGateway, $startedAt);
         }
 
@@ -312,7 +358,7 @@ class OrderStatus
      * The order is still re-read and the persisted checkpoint still decides, but concurrent requests are
      * no longer serialized, so duplicate completion is possible again under heavy concurrency.
      */
-    private function isPixLockEnabled(): bool
+    private function isStatusLockEnabled(): bool
     {
         return (bool) apply_filters('woocommerce_mercadopago_pix_status_lock_enabled', true);
     }
@@ -734,7 +780,10 @@ class OrderStatus
         }
 
         try {
-            $paymentsData = $this->getAllPaymentsData($order);
+            $paymentsData = $this->verifiedPayments($order, false, [], true, true);
+            if (!$paymentsData) {
+                throw new \DomainException('Missing payment evidence for refund');
+            }
             $refundStatus = $this->getRefundedStatusDetail($paymentsData);
 
             if ($refundStatus['description'] === 'partially_refunded') {
@@ -777,6 +826,14 @@ class OrderStatus
                     $refund = reset($refund);
                     if ($refund === false) {
                         throw new Exception('Refund not found for the given refund ID: ' . $refundId);
+                    }
+                    foreach ($paymentsData as $payment) {
+                        foreach ((array) ($payment['refunds'] ?? []) as $paymentRefund) {
+                            if ((string) (((array) $paymentRefund)['id'] ?? '') === (string) $refundId) {
+                                $refundRatio = (float) ($payment['_mp_attempt_ratio'] ?? $refundRatio);
+                                break 2;
+                            }
+                        }
                     }
                     $refundAmount = floatval($refund['amount'] / $refundRatio);
                 } else {
@@ -975,10 +1032,13 @@ class OrderStatus
      *
      * @return array
      */
-    public function getRefundedStatusDetail(array $paymentsData): array
+    public function getRefundedStatusDetail(array $paymentsData, bool $includeDisplayedRefundHistory = false): array
     {
         foreach ($paymentsData as $payment) {
-            if (in_array('approved', [$payment['status'], $payment['status_detail']])) {
+            if (
+                in_array('approved', [$payment['status'], $payment['status_detail']], true)
+                || ($includeDisplayedRefundHistory && $payment['status_detail'] === 'partially_refunded')
+            ) {
                 return [
                     'title' => 'approved',
                     'description' => 'partially_refunded',
@@ -1061,26 +1121,255 @@ class OrderStatus
      *
      * @return array
      */
-    public function getAllPaymentsData(WC_Order $order): array
+    public function getAllPaymentsData(WC_Order $order, bool $requireComplete = false): array
     {
-        $result = [];
-        $paymentsIds = array_filter(array_map(
-            'trim',
-            explode(',', $this->orderMetadata->getPaymentsIdMeta($order))
-        ));
+        return $this->verifiedPayments($order, false, [], false, $requireComplete, true);
+    }
 
-        $headers = ['Authorization: Bearer ' . $this->getAccessTokenForOrder($order)];
+    public function verifiedPayments(WC_Order $order, bool $pixOnly = false, array $extraIds = [], bool $forRefund = false, bool $requireComplete = false, bool $includeRefundHistory = false): array
+    {
+        $evidence = new PaymentEvidence($this->orderMetadata, $this->requester, [$this, 'getAccessTokenForMode']);
+        return $evidence->payments(
+            $order,
+            ['Authorization: Bearer ' . $this->getAccessTokenForOrder($order)],
+            $pixOnly,
+            $extraIds,
+            $forRefund,
+            $requireComplete,
+            $includeRefundHistory
+        );
+    }
 
-        foreach ($paymentsIds as $paymentId) {
-            $response = $this->requester->get(self::PAYMENTS_ENDPOINT . $paymentId, $headers);
-            if ($response->getStatus() != 200 && $response->getStatus() != 201) {
-                throw new Exception(json_encode($response->getData()));
-            }
-
-            $result[] = $response->getData();
+    /** A short pending-only window coalesces guest polls that would rescan several attempts. */
+    public function pollPixStatusPayment(WC_Order $order): array
+    {
+        $paymentIds = $this->orderMetadata->getPaymentIds($order);
+        $preferences = $this->orderMetadata->getPreferenceIds($order);
+        if (
+            (count($paymentIds) <= 1 && !$preferences) || $order->is_paid()
+            || $order->get_payment_method() !== PixGateway::ID || $this->isOwnedBySmartPixOrders($order)
+        ) {
+            return $this->pixStatusPayment($order);
         }
 
-        return $result;
+        $key = '_mp_pix_pending_poll_' . $order->get_id();
+        $attempts = hash('sha256', serialize([$paymentIds, $preferences]));
+        if (get_transient($key) === $attempts) {
+            return ['status' => 'pending'];
+        }
+        $payment = $this->pixStatusPayment($order);
+        if ($payment['status'] === 'pending') {
+            set_transient($key, $attempts, 15);
+        }
+        return $payment;
+    }
+
+    public function pixStatusPayment(WC_Order $order): array
+    {
+        $payments = $this->verifiedPayments($order, true, [], false, true);
+        foreach ($payments as $payment) {
+            if ($payment['status'] === 'approved') {
+                return $payment;
+            }
+        }
+        if (!$payments) {
+            throw new \DomainException('No verified Pix payment');
+        }
+        return reset($payments);
+    }
+
+    public static function isRefundEvidence(array $notification): bool
+    {
+        if (in_array($notification['status'] ?? '', ['charged_back', 'in_mediation'], true)) {
+            return false;
+        }
+        if (self::hasExplicitRefund($notification)) {
+            return true;
+        }
+        $hasRefund = false;
+        foreach (self::notificationEntries($notification) as $entry) {
+            if (self::isRefundedEntry($entry)) {
+                $hasRefund = true;
+            } elseif (($notification['status'] ?? '') === 'approved' && ($entry['status'] ?? '') === 'approved') {
+                // The current approval is verified against the provider before applying it.
+                return false;
+            }
+        }
+        return $hasRefund;
+    }
+
+    private static function hasExplicitRefund(array $notification): bool
+    {
+        return ($notification['status'] ?? '') === 'refunded' || ($notification['status_detail'] ?? '') === 'partially_refunded'
+            || !empty($notification['refunds_notifying']);
+    }
+
+    private static function notificationEntries(array $notification): array
+    {
+        return array_map(
+            static fn ($entry): array => (array) $entry,
+            (array) ($notification['payments_details'] ?? $notification['payments'] ?? [$notification])
+        );
+    }
+
+    private static function isRefundedEntry(array $entry): bool
+    {
+        return ($entry['status'] ?? '') === 'refunded' || ($entry['status_detail'] ?? '') === 'partially_refunded'
+            || (is_numeric($entry['amount_refunded'] ?? null) && $entry['amount_refunded'] > 0)
+            || (is_numeric($entry['transaction_amount_refunded'] ?? null) && $entry['transaction_amount_refunded'] > 0)
+            || !empty($entry['refunds']);
+    }
+
+    /**
+     * A merchant order carries no payment status of its own. When its refund signal comes only from
+     * an earlier attempt and another member is a clean approval, the event may be that new approval.
+     */
+    private static function mayCarryCurrentApproval(array $notification): bool
+    {
+        if (
+            self::hasExplicitRefund($notification)
+            || in_array($notification['status'] ?? '', ['charged_back', 'in_mediation'], true)
+            || (!isset($notification['payments']) && !isset($notification['payments_details']))
+        ) {
+            return false;
+        }
+        foreach (self::notificationEntries($notification) as $entry) {
+            if (($entry['status'] ?? '') === 'approved' && !self::isRefundedEntry($entry)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * @return bool true when the verified notification must be applied as a refund
+     */
+    public function verifyNotification(WC_Order $order, array $notification, bool $smartPixTrace = false): bool
+    {
+        $entries = $notification['payments_details'] ?? $notification['payments'] ?? [$notification];
+        if ((!is_array($entries) && !is_object($entries)) || !(array) $entries) {
+            throw new \DomainException('Missing payment evidence');
+        }
+        if (count((array) $entries) > PaymentAttempt::MAX_NOTIFICATION_PAYMENTS) {
+            throw new \DomainException('Too many notification payments');
+        }
+        $entries = array_map(static fn ($entry): array => (array) $entry, array_values((array) $entries));
+        $ids = array_map(static fn (array $entry): string => self::notificationId($entry['id'] ?? null), $entries);
+        if (count($ids) !== count(array_unique($ids))) {
+            throw new \DomainException('Ambiguous notification payment identifiers');
+        }
+        $refund = self::isRefundEvidence($notification);
+        if ($refund && self::mayCarryCurrentApproval($notification)) {
+            try {
+                // Approval mode keeps an approved member only when its own attempt settles the order.
+                $this->verifyNotificationMembers($order, $notification, $entries, $ids, false, $smartPixTrace);
+                return false;
+            } catch (\DomainException $unsettled) {
+                // No member settles the order: the refund of an earlier attempt is the event.
+            }
+        }
+        $this->verifyNotificationMembers($order, $notification, $entries, $ids, $refund, $smartPixTrace);
+        return $refund;
+    }
+
+    private function verifyNotificationMembers(
+        WC_Order $order,
+        array $notification,
+        array $entries,
+        array $ids,
+        bool $refund,
+        bool $smartPixTrace
+    ): void {
+        if ($smartPixTrace) {
+            $reader = new PaymentEvidence($this->orderMetadata, $this->requester, [$this, 'getAccessTokenForMode']);
+            $payments = $reader->observeLegacyNotificationOnSmartPix()->payments(
+                $order,
+                ['Authorization: Bearer ' . $this->getAccessTokenForOrder($order)],
+                false,
+                $ids,
+                $refund,
+                true
+            );
+        } else {
+            $payments = $this->verifiedPayments($order, false, $ids, $refund, true);
+        }
+        $verified = array_column($payments, null, 'id');
+        $members = [];
+        foreach ($entries as $index => $entry) {
+            $payment = $verified[$ids[$index]] ?? [];
+            if (
+                !$payment || $payment['external_reference'] !== ($notification['external_reference'] ?? '')
+                || (isset($entry['status']) && $entry['status'] !== $payment['status'])
+            ) {
+                throw new \DomainException('Notification payment evidence mismatch');
+            }
+            $members[] = $payment;
+        }
+        if ($refund) {
+            $this->verifyRefundNotification($notification, $members);
+            return;
+        }
+        $hasApproval = in_array('approved', array_column($members, 'status'), true);
+        if (
+            !$hasApproval && in_array($notification['status'] ?? '', ['pending', 'in_process', 'rejected', 'cancelled'], true)
+            && in_array('approved', array_column($verified, 'status'), true)
+        ) {
+            throw new \DomainException('Another payment settled the order');
+        }
+        $status = $notification['status'] ?? '';
+        if (
+            in_array($status, ['cancelled', 'rejected', 'charged_back', 'in_mediation'], true)
+            && !in_array($status, array_column($members, 'status'), true)
+        ) {
+            throw new \DomainException('Notification transition is not confirmed by the provider');
+        }
+        if (($notification['status'] ?? '') === 'approved' && !$hasApproval) {
+            throw new \DomainException('Notification settlement evidence mismatch');
+        }
+    }
+
+    private static function notificationId($value): string
+    {
+        if ((!is_int($value) && !is_string($value)) || !ctype_digit((string) $value)) {
+            throw new \DomainException('Invalid notification identifier');
+        }
+        return (string) $value;
+    }
+
+    private function verifyRefundNotification(array $notification, array $payments): void
+    {
+        $refunded = false;
+        $refunds = [];
+        foreach ($payments as $payment) {
+            $refunded = $refunded || (is_numeric($payment['transaction_amount_refunded'] ?? null)
+                && $payment['transaction_amount_refunded'] > 0);
+            foreach ((array) ($payment['refunds'] ?? []) as $item) {
+                $item = (array) $item;
+                if (
+                    self::notificationId($item['payment_id'] ?? $payment['id']) === (string) $payment['id']
+                    && ($item['status'] ?? '') === 'approved' && isset($item['id'], $item['amount'])
+                ) {
+                    $refunds[self::notificationId($item['id'])] = ['amount' => $item['amount'], 'currency' => $payment['currency_id'] ?? ''];
+                }
+            }
+        }
+        if (!$refunded) {
+            throw new \DomainException('Missing provider refund balance');
+        }
+        foreach ((array) ($notification['refunds_notifying'] ?? []) as $item) {
+            $item = (array) $item;
+            $refund = $refunds[self::notificationId($item['id'] ?? null)] ?? null;
+            if (
+                !$refund || !is_string($refund['currency']) || !preg_match('/^[A-Z]{3}$/D', $refund['currency'])
+                || !is_numeric($refund['amount']) || !is_numeric($item['amount'] ?? null)
+                || !is_finite((float) $refund['amount']) || !is_finite((float) $item['amount'])
+                || $refund['amount'] <= 0 || $item['amount'] <= 0
+                || Numbers::formatByCurrency($refund['currency'], (float) $refund['amount'])
+                    !== Numbers::formatByCurrency($refund['currency'], (float) $item['amount'])
+            ) {
+                throw new \DomainException('Notification refund evidence mismatch');
+            }
+        }
     }
 
     /**
@@ -1112,11 +1401,11 @@ class OrderStatus
             }
 
             $headers = ['Authorization: Bearer ' . $this->getAccessTokenForOrder($order)];
-            $paymentResponse = $this->requester->get(self::PAYMENTS_ENDPOINT . $paymentId, $headers);
-            $payment = (array) $paymentResponse->getData();
+            $evidence = new PaymentEvidence($this->orderMetadata, $this->requester, [$this, 'getAccessTokenForMode']);
+            $verified = array_column($evidence->payments($order, $headers, false, [$paymentId], true), null, 'id');
+            $payment = $verified[$paymentId] ?? [];
             if (
-                $paymentResponse->getStatus() !== 200
-                || (string) ($payment['id'] ?? '') !== $paymentId
+                !$payment
                 || !is_numeric($payment['transaction_amount'] ?? null)
                 || !is_numeric($payment['transaction_amount_refunded'] ?? null)
             ) {
@@ -1129,6 +1418,9 @@ class OrderStatus
                 throw new Exception('Invalid payment totals');
             }
 
+            if (isset($payment['_mp_verified_test_mode'])) {
+                $headers = ['Authorization: Bearer ' . $this->getAccessTokenForMode($payment['_mp_verified_test_mode'], !empty($payment['_mp_subscription']))];
+            }
             $refundsResponse = $this->requester->get(self::PAYMENTS_ENDPOINT . $paymentId . '/refunds', $headers);
             $refunds = $refundsResponse->getData();
             if ($refundsResponse->getStatus() !== 200) {
@@ -1239,16 +1531,18 @@ class OrderStatus
      */
     private function calculateTotalRefunded(array $paymentsData, WC_Order $order): float
     {
-        $totalRefunded = 0;
-
+        $legacyRatio = $order->get_meta(OrderMetadata::CURRENCY_RATIO);
+        $totals = [];
         foreach ($paymentsData as $payment) {
-            $totalRefunded += (float) ($payment['transaction_amount_refunded'] ?? 0);
+            $ratio = $payment['_mp_attempt_ratio'] ?? $legacyRatio;
+            $key = is_numeric($ratio) && is_finite((float) $ratio) && $ratio > 0 ? (string) $ratio : '1';
+            $totals[$key] = ($totals[$key] ?? 0.0) + (float) ($payment['transaction_amount_refunded'] ?? 0);
         }
-
-        $currencyRatio = $order->get_meta(OrderMetadata::CURRENCY_RATIO);
-        $currencyRatio = (!empty($currencyRatio) && is_numeric($currencyRatio)) ? (float) $currencyRatio : 1;
-
-        return $totalRefunded / $currencyRatio;
+        $amount = 0.0;
+        foreach ($totals as $ratio => $total) {
+            $amount += $total / (float) $ratio;
+        }
+        return $amount;
     }
 
     /**
@@ -1279,7 +1573,7 @@ class OrderStatus
             $response = $this->requester->get(self::NOTIFICATION_ENDPOINT . $notificationId["id"], $headers);
 
             if ($response->getStatus() != 200 && $response->getStatus() != 201) {
-                throw new Exception(json_encode($response->getData()));
+                throw new Exception('Provider notification evidence unavailable');
             }
 
             $result[] = $response->getData();
@@ -1301,14 +1595,14 @@ class OrderStatus
      */
     public function getNotificationId(string $paymentId, array $headers): array
     {
-        if (empty($paymentId)) {
+        if (!ctype_digit($paymentId)) {
             throw new \InvalidArgumentException('paymentId is required');
         }
 
         $response = $this->requester->get(self::PAYMENTS_ENDPOINT . $paymentId, $headers);
 
         if ($response->getStatus() != 200 && $response->getStatus() != 201) {
-            throw new Exception(json_encode($response->getData()));
+            throw new Exception('Provider notification evidence unavailable');
         }
 
         $paymentData = $response->getData();
@@ -1319,10 +1613,21 @@ class OrderStatus
 
         if (strpos($paymentData["notification_url"], "merchant-order-notification") !== false) {
             $orderId = $paymentData["order"]["id"];
+            if (!ctype_digit((string) $orderId)) {
+                throw new \DomainException('Invalid merchant order identifier');
+            }
             return ["id" => "M-$orderId", "type" => "merchant_order"];
         }
 
         return ["id" => "P-$paymentId", "type" => "payment"];
+    }
+
+    public function getAccessTokenForMode(bool $testMode, bool $subscription = false): string
+    {
+        if ($subscription) {
+            return \MercadoPago\Woocommerce\Helpers\SubscriptionsHelper::accessTokenForMode($testMode);
+        }
+        return $testMode ? $this->seller->getCredentialsAccessTokenTest() : $this->seller->getCredentialsAccessTokenProd();
     }
 
     /**

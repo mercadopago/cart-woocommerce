@@ -50,6 +50,7 @@ class MitFlowTest extends TestCase
         $this->apClient = Mockery::mock(AutomaticPaymentsClient::class);
         $this->subscriptionsHelper = Mockery::mock(SubscriptionsHelper::class);
         $this->store = Mockery::mock(Store::class);
+        $this->store->shouldReceive('isProductionMode')->byDefault()->andReturn(true);
         $this->store->shouldReceive('getStoreName')->byDefault()->andReturn('Test Store');
         // buildMitPayload always builds the notification URL (custom-domain branch is
         // WC()-independent); no custom domain configured in these tests.
@@ -109,6 +110,8 @@ class MitFlowTest extends TestCase
         $order->shouldReceive('get_id')->andReturn($orderId);
         $order->shouldReceive('get_currency')->andReturn('BRL');
         $order->shouldReceive('get_items')->andReturn([]);
+        $order->shouldReceive('get_meta')->with('_currency_ratio')->andReturn(1);
+        $order->shouldReceive('save_meta_data');
         $order->shouldReceive('update_status')->byDefault()->andReturnTrue();
         $order->shouldReceive('update_meta_data')->byDefault();
         $order->shouldReceive('save')->byDefault();

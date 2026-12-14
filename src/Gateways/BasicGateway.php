@@ -77,7 +77,7 @@ class BasicGateway extends AbstractGateway
 
         $this->mercadopago->hooks->gateway->registerUpdateOptions($this);
         $this->mercadopago->hooks->gateway->registerGatewayTitle($this);
-        $this->mercadopago->hooks->gateway->registerThankyouPage($this->id, [$this, 'saveOrderPaymentsId']);
+        $this->mercadopago->hooks->gateway->registerThankyouPage($this->id, [$this, 'reconcileReturnedPreference']);
 
         $this->mercadopago->hooks->checkout->registerReceipt($this->id, [$this, 'renderOrderForm']);
         $this->mercadopago->hooks->endpoints->registerApiEndpoint(self::WEBHOOK_API_NAME, [$this, 'webhook']);
@@ -440,7 +440,7 @@ class BasicGateway extends AbstractGateway
             }
 
             $this->transaction = new BasicTransaction($this, $order, CheckoutProGiftCardAmounts::read($order));
-            $preference = $this->transaction->createPreference();
+            $preference = $this->createPreferenceForOrder($order);
             $this->persistPreferenceId($order, $preference);
             $this->mercadopago->logs->file->info('Customer being redirected to Mercado Pago.', self::LOG_SOURCE);
             return [
@@ -625,7 +625,7 @@ class BasicGateway extends AbstractGateway
         $order = wc_get_order($order_id);
         try {
             $this->transaction = new BasicTransaction($this, $order, CheckoutProGiftCardAmounts::read($order));
-            $preference = $this->transaction->createPreference();
+            $preference = $this->createPreferenceForOrder($order);
         } catch (InvalidCheckoutDataException $e) {
             $messageKey = CheckoutProRecovery::errorMessageKey($e);
             $failure = $this->processReturnFail($e, $messageKey, self::LOG_SOURCE);

@@ -64,7 +64,7 @@ abstract class AbstractPaymentTransaction extends AbstractTransaction
             $data = $this->mercadopago->coreApi->payments
                 ->create($this->transaction, $this->getCoreRequestContext(), $sessionId)
                 ->toArray();
-            $this->mercadopago->logs->file->info('Payment created', $this->gateway::LOG_SOURCE, [
+            $this->logCreatedTransaction('Payment created', [
                 'id' => isset($data['id']) ? (string) $data['id'] : '',
                 'status' => (string) ($data['status'] ?? ''),
                 'status_detail' => (string) ($data['status_detail'] ?? ''),
@@ -78,6 +78,14 @@ abstract class AbstractPaymentTransaction extends AbstractTransaction
             $this->sendPaymentCreateResultMetric($apiRoute, $e);
             throw $e;
         }
+    }
+
+    public function getAttemptTerms(): array
+    {
+        return $this->commonAttemptTerms() + [
+            'amount' => $this->transaction['transaction_amount'],
+            'method' => (string) ($this->transaction['payment_method_id'] ?? ''),
+        ];
     }
 
     /**

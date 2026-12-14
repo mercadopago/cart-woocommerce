@@ -271,7 +271,7 @@ class TicketGateway extends AbstractGateway
             }
 
             $this->transaction = new TicketTransaction($this, $order, $checkout);
-            $response          = $this->transaction->createPayment();
+            $response          = $this->createPaymentForOrder($order);
 
             if ($this->hasPaymentStatus($response)) {
                 return $this->verifyTicketPaymentResponse($response, $order, $order->get_id());

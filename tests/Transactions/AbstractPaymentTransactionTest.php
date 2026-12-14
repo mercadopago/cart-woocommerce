@@ -31,6 +31,7 @@ class AbstractPaymentTransactionTest extends TestCase
      */
     public function testCreatePayment(array $checkout): void
     {
+        $this->prepareAttemptTerms();
         $this->transaction
             ->expects()
             ->logTransactionPayload();
@@ -74,6 +75,10 @@ class AbstractPaymentTransactionTest extends TestCase
             ->sendPaymentCreateResultMetric($apiRoute, null, $data);
 
         $this->assertEquals($data, $this->transaction->createPayment());
+        $terms = $this->transaction->getAttemptTerms();
+        self::assertSame(60.0, $terms['amount']);
+        self::assertSame('WC-42', $terms['reference']);
+        self::assertSame('BRL', $terms['currency']);
     }
 
     public function testCreatePaymentSendsApiErrorMetricAndRethrowsOnException(): void

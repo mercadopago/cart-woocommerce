@@ -62,7 +62,7 @@ class SuperTokenPaymentProcessor
         $this->validator->reportTelemetry($superTokenCheckout, $gateway, $flowId);
 
         try {
-            $response = $gateway->transaction->createPayment();
+            $response = $gateway->createPaymentForOrder($order);
         } catch (ApiException $e) {
             $errorCode = $gateway->mercadopago->helpers->errorMessages->findCodeInOriginalMessage($e->getOriginalMessage())
                 ?? $e->getErrorCode()

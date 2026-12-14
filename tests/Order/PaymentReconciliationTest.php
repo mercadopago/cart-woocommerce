@@ -19,6 +19,8 @@ use WC_Order;
 
 class PaymentReconciliationTest extends TestCase
 {
+    use UsesPaymentEvidence;
+
     private OrderMetadata $orderMetadata;
 
     private OrderStatus $orderStatus;
@@ -36,13 +38,16 @@ class PaymentReconciliationTest extends TestCase
     protected function setUp(): void
     {
         $this->orderMetadata = Mockery::mock(OrderMetadata::class);
-        $this->orderStatus = Mockery::mock(OrderStatus::class);
         $this->requester = Mockery::mock(Requester::class);
         $this->logs = Mockery::mock(Logs::class);
         $this->logFile = Mockery::mock(File::class);
         $this->logFile->shouldIgnoreMissing();
         $this->logs->file = $this->logFile;
+        $this->orderStatus = $this->statusUsingEvidence($this->orderMetadata, $this->requester, $this->logs);
+        $this->installOwnershipDatabase();
         $this->order = Mockery::mock(WC_Order::class);
+        $this->order->shouldReceive('get_id')->andReturn(75)->byDefault();
+        $this->withAttemptStorage($this->order);
         $this->order->shouldReceive('read_meta_data')->with(true)->byDefault();
         $this->orderMetadata->shouldReceive('getPaymentContract')->with($this->order)->andReturn('')->byDefault();
 
@@ -56,6 +61,7 @@ class PaymentReconciliationTest extends TestCase
 
     protected function tearDown(): void
     {
+        $GLOBALS['wpdb'] = $this->previousDatabase;
         Mockery::close();
     }
 
@@ -218,7 +224,8 @@ class PaymentReconciliationTest extends TestCase
         ];
     }
 
-    public function testApprovedLocalPaymentUpdatesOrderAndPreventsCancellation(): void
+    /** @dataProvider approvedReconciliationResults */
+    public function testApprovedPaymentAlwaysPreventsCancellation(bool $metadataSaved, bool $statusApplied): void
     {
         $payment = $this->approvedPayment('100', 'WC-75');
         $this->expectIdentifiers(['100'], []);
@@ -231,14 +238,42 @@ class PaymentReconciliationTest extends TestCase
         $this->orderMetadata->shouldReceive('updateOrderCustomFieldsAfterReconciliation')
             ->once()
             ->with($this->order, [$payment])
-            ->andReturn(true);
+            ->andReturn($metadataSaved);
         $this->orderStatus->shouldReceive('processStatus')
-            ->once()
-            ->with('approved', $payment, $this->order, 'woo-mercado-pago-basic');
+            ->times((int) $metadataSaved)
+            ->with('approved', $payment, $this->order, 'woo-mercado-pago-basic')->andReturn($statusApplied);
+        $this->logFile->shouldReceive('error')->times((int) (!$metadataSaved || !$statusApplied))
+            ->with('Mercado Pago: Payment reconciliation before cancellation was inconclusive: RuntimeException', PaymentReconciliation::class);
 
         $this->assertFalse(
             $this->reconciliation->canCancelOrder($this->order, 'WC-75', 'woo-mercado-pago-basic')
         );
+    }
+
+    public static function approvedReconciliationResults(): array
+    {
+        return [
+            'approval applied' => [true, true],
+            'metadata could not be saved' => [false, false],
+            'status could not be applied' => [true, false],
+        ];
+    }
+
+    public function testApprovedChargeBelowTheRecordedBalancePreservesTheOrder(): void
+    {
+        $this->expectIdentifiers(['100'], []);
+        $this->expectAccessToken();
+        $payment = $this->approvedPayment('100', 'WC-75');
+        $payment['transaction_amount'] = 99.99;
+        $payment['transaction_details']['total_paid_amount'] = 99.99;
+        $this->requester->shouldReceive('get')->once()->with('/v1/payments/100', $this->headers())
+            ->andReturn($this->response(200, $payment));
+        $this->requester->shouldNotReceive('put');
+        $this->orderStatus->shouldNotReceive('processStatus');
+        $this->orderMetadata->shouldNotReceive('updateOrderCustomFieldsAfterReconciliation');
+        $this->order->shouldNotReceive('payment_complete', 'update_status');
+
+        $this->assertFalse($this->reconciliation->canCancelOrder($this->order, 'WC-75', 'woo-mercado-pago-basic'));
     }
 
     public function testReconciliationPassesApprovedPaymentAndReportsWhyItPreservedTheOrder(): void
@@ -252,7 +287,7 @@ class PaymentReconciliationTest extends TestCase
         $this->orderMetadata->shouldReceive('updateOrderCustomFieldsAfterReconciliation')
             ->once()->with($this->order, [$payment])->andReturn(true);
         $this->orderStatus->shouldReceive('processStatus')
-            ->once()->with('approved', $payment, $this->order, 'woo-mercado-pago-basic');
+            ->once()->with('approved', $payment, $this->order, 'woo-mercado-pago-basic')->andReturn(true);
 
         $this->order->shouldReceive('get_id')->andReturn(75);
         $this->order->shouldReceive('get_status')->with('edit')->andReturn('pending');
@@ -280,8 +315,8 @@ class PaymentReconciliationTest extends TestCase
 
     public function testPreferenceRecoversPaymentWithoutLocalPaymentId(): void
     {
-        $pending = $this->payment('200', 'WC-75', 'pending');
-        $cancelled = $this->payment('200', 'WC-75', 'cancelled');
+        $pending = $this->payment('200', 'WC-75', 'pending') + ['order' => ['id' => '551']];
+        $cancelled = $this->payment('200', 'WC-75', 'cancelled') + ['order' => ['id' => '551']];
         $this->expectIdentifiers([], ['123456789-preference']);
         $this->expectAccessToken();
         $this->requester->shouldReceive('get')
@@ -309,7 +344,7 @@ class PaymentReconciliationTest extends TestCase
 
     public function testApprovedPaymentDiscoveredOnlyByPreferenceUpdatesOrder(): void
     {
-        $approved = $this->approvedPayment('200', 'WC-75');
+        $approved = $this->approvedPayment('200', 'WC-75') + ['order' => ['id' => '551']];
         $this->expectIdentifiers([], ['123456789-preference']);
         $this->expectAccessToken();
         $this->requester->shouldReceive('get')
@@ -327,7 +362,7 @@ class PaymentReconciliationTest extends TestCase
             ->andReturn(true);
         $this->orderStatus->shouldReceive('processStatus')
             ->once()
-            ->with('approved', $approved, $this->order, 'woo-mercado-pago-basic');
+            ->with('approved', $approved, $this->order, 'woo-mercado-pago-basic')->andReturn(true);
 
         $this->assertFalse(
             $this->reconciliation->canCancelOrder($this->order, 'WC-75', 'woo-mercado-pago-basic')
@@ -337,7 +372,7 @@ class PaymentReconciliationTest extends TestCase
     public function testApprovedPaymentWinsOverRejectedPreviousAttempt(): void
     {
         $rejected = $this->payment('100', 'WC-75', 'rejected');
-        $approved = $this->approvedPayment('200', 'WC-75');
+        $approved = $this->approvedPayment('200', 'WC-75') + ['order' => ['id' => '551']];
         $this->expectIdentifiers(['100'], ['123456789-preference']);
         $this->expectAccessToken();
         $this->requester->shouldReceive('get')
@@ -359,7 +394,7 @@ class PaymentReconciliationTest extends TestCase
             ->andReturn(true);
         $this->orderStatus->shouldReceive('processStatus')
             ->once()
-            ->with('approved', $approved, $this->order, 'woo-mercado-pago-basic');
+            ->with('approved', $approved, $this->order, 'woo-mercado-pago-basic')->andReturn(true);
 
         $this->assertFalse(
             $this->reconciliation->canCancelOrder($this->order, 'WC-75', 'woo-mercado-pago-basic')
@@ -370,7 +405,11 @@ class PaymentReconciliationTest extends TestCase
     {
         $storedMetadata = [];
         $order = $this->inMemoryOrder($storedMetadata);
+        $order->shouldReceive('get_id')->andReturn(75);
+        $order->shouldReceive('save_meta_data');
+        $this->recordAttempts($order, ['100', '200'], 'payment', 'WC-75');
         $orderMetadata = new OrderMetadata(new OrderMeta(), $this->logs);
+        $this->orderStatus = $this->statusUsingEvidence($orderMetadata, $this->requester, $this->logs);
         $reconciliation = new PaymentReconciliation(
             $orderMetadata,
             $this->orderStatus,
@@ -402,7 +441,7 @@ class PaymentReconciliationTest extends TestCase
         $this->requester->shouldNotReceive('put');
         $this->orderStatus->shouldReceive('processStatus')
             ->once()
-            ->with('approved', $approved, $order, 'woo-mercado-pago-custom');
+            ->with('approved', $approved, $order, 'woo-mercado-pago-custom')->andReturn(true);
 
         $this->assertFalse(
             $reconciliation->canCancelOrder($order, 'WC-75', 'woo-mercado-pago-custom')
@@ -574,7 +613,7 @@ class PaymentReconciliationTest extends TestCase
             ->andReturn(true);
         $this->orderStatus->shouldReceive('processStatus')
             ->once()
-            ->with('approved', $approved, $this->order, 'woo-mercado-pago-basic');
+            ->with('approved', $approved, $this->order, 'woo-mercado-pago-basic')->andReturn(true);
 
         $this->assertFalse(
             $this->reconciliation->canCancelOrder($this->order, 'WC-75', 'woo-mercado-pago-basic')
@@ -622,7 +661,7 @@ class PaymentReconciliationTest extends TestCase
         $this->logFile->shouldReceive('error')
             ->once()
             ->with(
-                'Mercado Pago: Payment reconciliation before cancellation was inconclusive: RuntimeException',
+                'Mercado Pago: Payment reconciliation before cancellation was inconclusive: ' . \MercadoPago\Woocommerce\Exceptions\PaymentEvidenceUnavailableException::class,
                 PaymentReconciliation::class
             );
 
@@ -693,7 +732,7 @@ class PaymentReconciliationTest extends TestCase
         $this->logFile->shouldReceive('error')
             ->once()
             ->with(
-                'Mercado Pago: Payment reconciliation before cancellation was inconclusive: RuntimeException',
+                'Mercado Pago: Payment reconciliation before cancellation was inconclusive: DomainException',
                 PaymentReconciliation::class
             );
 
@@ -795,9 +834,9 @@ class PaymentReconciliationTest extends TestCase
         $this->expectIdentifiers(['100'], []);
         $this->expectAccessToken();
         $this->requester->shouldReceive('get')
-            ->once()
+            ->twice()
             ->with('/v1/payments/100', $this->headers())
-            ->andReturn($this->response(200, $pending));
+            ->andReturn($this->response(200, $pending), $this->response(200, $approved));
         $this->requester->shouldReceive('put')
             ->once()
             ->with('/v1/payments/100', $this->headers(), ['status' => 'cancelled'])
@@ -808,7 +847,7 @@ class PaymentReconciliationTest extends TestCase
             ->andReturn(true);
         $this->orderStatus->shouldReceive('processStatus')
             ->once()
-            ->with('approved', $approved, $this->order, 'woo-mercado-pago-basic');
+            ->with('approved', $approved, $this->order, 'woo-mercado-pago-basic')->andReturn(true);
 
         $this->assertFalse(
             $this->reconciliation->canCancelOrder($this->order, 'WC-75', 'woo-mercado-pago-basic')
@@ -840,12 +879,14 @@ class PaymentReconciliationTest extends TestCase
 
     private function expectIdentifiers(array $paymentIds, array $preferenceIds): void
     {
+        $this->recordAttempts($this->order, $paymentIds, 'payment', 'WC-75');
+        $this->recordAttempts($this->order, $preferenceIds, 'preference', 'WC-75');
         $this->orderMetadata->shouldReceive('getPaymentIds')
-            ->once()
+            ->atLeast()->once()
             ->with($this->order)
             ->andReturn($paymentIds);
         $this->orderMetadata->shouldReceive('getPreferenceIds')
-            ->once()
+            ->atLeast()->once()
             ->with($this->order)
             ->andReturn($preferenceIds);
     }
@@ -858,7 +899,7 @@ class PaymentReconciliationTest extends TestCase
     private function expectAccessTokenFor(WC_Order $order): void
     {
         $this->orderStatus->shouldReceive('getAccessTokenForOrder')
-            ->once()
+            ->atLeast()->once()
             ->with($order)
             ->andReturn('test-access-token');
     }
@@ -914,6 +955,9 @@ class PaymentReconciliationTest extends TestCase
     ): Response {
         return $this->response(200, [
             'elements' => [[
+                'id' => '551',
+                'currency_id' => 'BRL',
+                'total_amount' => 100,
                 'preference_id' => $preferenceId,
                 'external_reference' => $externalReference,
                 'payments' => array_map(static function (string $paymentId): array {
@@ -929,6 +973,8 @@ class PaymentReconciliationTest extends TestCase
         return [
             'id' => $id,
             'external_reference' => $externalReference,
+            'currency_id' => 'BRL',
+            'collector_id' => 310,
             'status' => $status,
         ];
     }

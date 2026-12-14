@@ -833,6 +833,8 @@ class CustomGatewayTest extends TestCase
      * Test renderOrderForm with wallet_button query var
      *
      * @return void
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
      */
     public function testRenderOrderFormWithWalletButton()
     {
@@ -1002,6 +1004,10 @@ class CustomGatewayTest extends TestCase
         $this->assertSame([$message, 'error'], $printedNotice);
     }
 
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
     public function testRenderOrderFormDoesNotPersistPreferenceWhenCreationFails(): void
     {
         $orderId = 457;
@@ -1039,6 +1045,8 @@ class CustomGatewayTest extends TestCase
      * Test renderOrderForm creates correct WalletButtonTransaction
      *
      * @return void
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
      */
     public function testRenderOrderFormCreatesWalletButtonTransaction()
     {

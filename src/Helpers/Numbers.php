@@ -97,6 +97,19 @@ class Numbers
     }
 
     /**
+     * Preference unit prices retain four decimal places after conversion. Round
+     * the sum just once so fractional cents across quantities are preserved.
+     */
+    public static function preferenceTotal(array $items, string $currency, float $shipping = 0): float
+    {
+        $units = round($shipping * 10000);
+        foreach ($items as $item) {
+            $units += round($item['unit_price'] * 10000) * $item['quantity'];
+        }
+        return (float) self::formatByCurrency($currency, $units / 10000);
+    }
+
+    /**
      * Returns the percentage of parcialValue on the sum with the paid value
      *
      * @param float $parcialValue

@@ -2,10 +2,13 @@
 
 namespace MercadoPago\Woocommerce\Hooks;
 
+use MercadoPago\Woocommerce\Helpers\Arrays;
 use Exception;
 use MercadoPago\Woocommerce\Configs\Seller;
 use MercadoPago\Woocommerce\Exceptions\OrderStatusLockException;
 use MercadoPago\Woocommerce\Exceptions\PixCompletionException;
+use MercadoPago\Woocommerce\Gateways\BasicGateway;
+use MercadoPago\Woocommerce\Gateways\CreditsGateway;
 use MercadoPago\Woocommerce\Gateways\CustomGateway;
 use MercadoPago\Woocommerce\Gateways\PixGateway;
 use MercadoPago\Woocommerce\Order\OrderMetadata;
@@ -70,6 +73,9 @@ class Order
     /**
      * @const
      */
+    public const RETURNED_PREFERENCE_MAX_RETRIES = 2;
+    public const RETURNED_PREFERENCE_HOOK = 'mercadopago_sync_returned_preference';
+
     private const NONCE_ID = 'MP_ORDER_NONCE';
 
     private const CONFIRMED_REFUND_NOTE_ID = '_mp_confirmed_refund_note_id';
@@ -134,7 +140,7 @@ class Order
         // Retain constructor compatibility without storing dependencies this hook no longer uses.
         unset($seller, $requester);
 
-        $this->registerStatusSyncMetaBox();
+        $this->registerMetaBox([$this, 'addStatusSyncMetabox']);
         $this->registerSyncPendingStatusOrdersAction();
         if ($smartPixOperations !== null) {
             add_action('woocommerce_create_refund', [$smartPixOperations->getRefundContext(), 'capture'], 10, 2);
@@ -293,42 +299,38 @@ class Order
             || strpos($gateway, 'MercadoPago\\Woocommerce\\Gateways\\') === 0;
     }
 
-    /**
-     * Registers the Status Sync Metabox
-     */
-    private function registerStatusSyncMetabox(): void
+    /** Registers the status sync metabox on both order storage screens. */
+    public function addStatusSyncMetabox($postOrOrderObject): void
     {
-        $this->registerMetaBox(function ($postOrOrderObject) {
-            $order = ($postOrOrderObject instanceof WP_Post) ? wc_get_order($postOrOrderObject->ID) : $postOrOrderObject;
+        $order = ($postOrOrderObject instanceof WP_Post) ? wc_get_order($postOrOrderObject->ID) : $postOrOrderObject;
 
-            if (!$order || !$this->getLastPaymentInfo($order)) {
-                return;
-            }
+        if (!$order instanceof WC_Order) {
+            return;
+        }
 
-            $paymentMethod     = $this->orderMetadata->getUsedGatewayData($order);
-            $isMpPaymentMethod = array_filter($this->store->getAvailablePaymentGateways(), function ($gateway) use ($paymentMethod) {
-                return $gateway::ID === $paymentMethod || $gateway::WEBHOOK_API_NAME === $paymentMethod;
-            });
-
-            if (!$isMpPaymentMethod && !$this->usesSmartPixSync($order)) {
-                return;
-            }
-
-            $metaboxData = $this->getMetaboxData($order);
-
-            if (empty($metaboxData)) {
-                return;
-            }
-
-            $this->loadScripts($order);
-
-            $this->addMetaBox(
-                'mp_payment_status_sync',
-                $this->adminTranslations->statusSync['metabox_title'],
-                'admin/order/payment-status-metabox-content.php',
-                $metaboxData
-            );
+        $paymentMethod     = $this->orderMetadata->getUsedGatewayData($order);
+        $isMpPaymentMethod = array_filter($this->store->getAvailablePaymentGateways(), function ($gateway) use ($paymentMethod) {
+            return $gateway::ID === $paymentMethod || $gateway::WEBHOOK_API_NAME === $paymentMethod;
         });
+
+        if (!$isMpPaymentMethod && !$this->usesSmartPixSync($order)) {
+            return;
+        }
+
+        $metaboxData = $this->getMetaboxData($order);
+
+        if (empty($metaboxData)) {
+            return;
+        }
+
+        $this->loadScripts($order);
+
+        $this->addMetaBox(
+            'mp_payment_status_sync',
+            $this->adminTranslations->statusSync['metabox_title'],
+            'admin/order/payment-status-metabox-content.php',
+            $metaboxData
+        );
     }
 
     /**
@@ -363,8 +365,8 @@ class Order
     private function getMetaboxData(WC_Order $order): array
     {
         try {
-            $lastPayment = $this->getLastPaymentInfo($order);
             $allPaymentsData = $this->paymentsForDisplay($order);
+            $lastPayment = $this->getLastPaymentInfo($order, $allPaymentsData);
         } catch (Exception $e) {
             $this->logs->file->error('Mercado Pago: Error getting payments data for metabox: ' . $e->getMessage(), __CLASS__);
             return [];
@@ -384,7 +386,7 @@ class Order
         );
 
         if ($this->hasMultiplePayments($allPaymentsData) && $this->hasRefundedPayments($allPaymentsData)) {
-            $refundedStatusDetail = $this->orderStatus->getRefundedStatusDetail($allPaymentsData);
+            $refundedStatusDetail = $this->orderStatus->getRefundedStatusDetail($allPaymentsData, true);
 
             $paymentStatusType = PaymentStatus::getStatusType($refundedStatusDetail['title']);
             $cardContent = PaymentStatus::getCardDescription(
@@ -445,15 +447,21 @@ class Order
      *
      * @return array|false
      */
-    private function getLastPaymentInfo(WC_Order $order)
+    private function getLastPaymentInfo(WC_Order $order, ?array $paymentsData = null)
     {
         try {
-            $paymentsData = $this->paymentsForDisplay($order);
+            $paymentsData = $paymentsData ?? $this->paymentsForDisplay($order);
             if (empty($paymentsData)) {
                 return false;
             }
 
-            $data = end($paymentsData);
+            $data = reset($paymentsData);
+            foreach ($paymentsData as $payment) {
+                if (($payment['status'] ?? '') === 'approved') {
+                    $data = $payment;
+                    break;
+                }
+            }
 
             if (
                 count($paymentsData) === 1 &&
@@ -584,12 +592,24 @@ class Order
             return;
         }
         try {
-            $notification = $this->orderStatus->getLastNotification($order);
-            $notification = reset($notification);
+            $sync = $this->orderStatus->forOrderSync();
+            $notification = $sync->getLastNotification($order);
+            $notification = Arrays::fromJsonObject((array) ($notification[0] ?? []));
 
             if (!empty($notification)) {
-                $this->processSyncData($order, (array) $notification);
-                return;
+                try {
+                    if ($sync->verifyNotification($order, (array) $notification)) {
+                        $notification['status'] = 'refunded';
+                    }
+                } catch (\DomainException $mismatch) {
+                    // KVS may refer to a superseded or unrelated attempt. An independent
+                    // provider read can still certify another charge for the same order.
+                    $notification = [];
+                }
+                if ($notification) {
+                    $this->processSyncData($order, (array) $notification, $sync);
+                    return;
+                }
             }
 
             $this->logs->file->info(
@@ -597,27 +617,24 @@ class Order
                 __CLASS__
             );
 
-            $lastPaymentInfo = $this->getLastPaymentInfo($order);
+            $payments = $sync->getAllPaymentsData($order, true);
+            $lastPaymentInfo = $this->getLastPaymentInfo($order, $payments);
 
             if (empty($lastPaymentInfo)) {
-                $this->logs->file->error('Mercado Pago: Error getting payment info for sync order status', __CLASS__);
-                return;
+                throw new \DomainException('No verified payment for synchronization');
             }
 
             if ($lastPaymentInfo['status'] === 'refunded') {
-                $this->logs->file->info(
-                    'Mercado Pago: Refund sync skipped — payment API data lacks notification_id required by refund flow',
-                    __CLASS__
-                );
-                return;
+                throw new \DomainException('Refund synchronization requires a verified notification');
             }
 
-            $this->processSyncData($order, (array) $lastPaymentInfo);
+            $this->processSyncData($order, (array) $lastPaymentInfo, $sync, $payments);
         } catch (OrderStatusLockException | PixCompletionException $e) {
             // Pix orders: let the caller see the contention instead of swallowing it.
             throw $e;
         } catch (Exception $e) {
             $this->logs->file->error('Mercado Pago: Error in sync order status: ' . $e->getMessage(), __CLASS__);
+            throw $e;
         }
     }
 
@@ -629,16 +646,19 @@ class Order
      *
      * @return void
      */
-    private function processSyncData(WC_Order $order, array $notification): void
+    private function processSyncData(WC_Order $order, array $notification, OrderStatus $sync, ?array $payments = null): void
     {
-        $this->updateMetadataIfStatusChanged($order, $notification['status']);
+        $this->updateMetadataIfStatusChanged($order, $notification['status'], $sync, $payments);
 
-        $this->orderStatus->processStatus(
+        $applied = $this->orderStatus->processStatus(
             $notification['status'],
             $notification,
             $order,
             $this->orderMetadata->getUsedGatewayData($order)
         );
+        if (!$applied) {
+            throw new \DomainException('Payment status was not applied');
+        }
     }
 
     /**
@@ -686,7 +706,7 @@ class Order
      * @param string $newStatus
      * @return void
      */
-    private function updateMetadataIfStatusChanged(WC_Order $order, string $newStatus): void
+    private function updateMetadataIfStatusChanged(WC_Order $order, string $newStatus, OrderStatus $sync, ?array $paymentsData = null): void
     {
         try {
             $currentStatus = $order->get_status();
@@ -697,7 +717,7 @@ class Order
 
             $mappedNewStatus = $this->orderStatus->mapMpStatusToWoocommerceStatus($newStatus);
 
-            $paymentsData = $this->orderStatus->getAllPaymentsData($order);
+            $paymentsData = $paymentsData ?? $sync->getAllPaymentsData($order);
 
             if ($newStatus === 'refunded') {
                 $refundMetadataUpToDate = $this->isRefundMetadataUpToDate($order, $paymentsData);
@@ -753,7 +773,32 @@ class Order
      */
     public function registerSyncPendingStatusOrdersAction(): void
     {
+        add_action(self::RETURNED_PREFERENCE_HOOK, [$this, 'syncReturnedPreference'], 10, 2);
         add_action('mercadopago_sync_pending_status_order_action', [$this, 'syncPendingStatusOrders']);
+    }
+
+    public function syncReturnedPreference(int $orderId, int $retry = 0): void
+    {
+        $order = wc_get_order($orderId);
+        if (
+            !$order instanceof WC_Order || !$order->needs_payment()
+            || !in_array($order->get_payment_method(), [BasicGateway::ID, CreditsGateway::ID], true)
+        ) {
+            return;
+        }
+        try {
+            $this->syncOrderStatus($order);
+        } catch (\DomainException $unconfirmed) {
+            // A successful provider lookup found no applicable payment. A later notification can settle it.
+            $this->logs->file->info('Checkout return awaits a confirmed payment', __CLASS__);
+        } catch (Exception $unavailable) {
+            if ($retry >= self::RETURNED_PREFERENCE_MAX_RETRIES) {
+                $this->logs->file->warning('Checkout return reconciliation exhausted its retries', __CLASS__);
+                return;
+            }
+            wp_schedule_single_event(time() + 3600, self::RETURNED_PREFERENCE_HOOK, [$orderId, $retry + 1]);
+            $this->logs->file->warning('Checkout return reconciliation will retry', __CLASS__);
+        }
     }
 
     public function syncPendingStatusOrders(): void
@@ -794,20 +839,27 @@ class Order
 
             foreach ($orders as $order) {
                 try {
-                    if ($this->orderMetadata->getSyncCronErrorCount($order) > 2) {
+                    if ($this->orderStatus->isProcessingStatusInCurrentRequest((int) $order->get_id())) {
+                        continue;
+                    }
+                    $failures = $this->orderMetadata->getSyncCronErrorCount($order);
+                    if ($failures >= 3 && $this->orderMetadata->syncRetryDelayed($order)) {
                         continue;
                     }
 
                     $this->syncOrderStatus($order);
+                    if ($failures > 0) {
+                        $this->orderMetadata->clearSyncCronErrors($order);
+                    }
                 } catch (OrderStatusLockException $ex) {
                     if ($ex->getReason() === OrderStatusLockException::REASON_BUSY) {
                         // Contention is not a sync failure: another worker owns the order, try next run.
-                        $this->logs->file->warning("Pix order {$order->get_id()} busy during sync cron", __CLASS__);
+                        $this->logs->file->warning("Order {$order->get_id()} busy during sync cron", __CLASS__);
                         continue;
                     }
 
                     // The lock could not be provided or kept (unavailable/lost): that can be persistent, so it
-                    // counts toward the error cap like any other failure of the order.
+                    // counts toward the retry cooldown.
                     $this->orderMetadata->incrementSyncCronErrorCount($order);
                     $this->logs->file->error(
                         "Unable to update order {$order->get_id()} on action got error: {$ex->getMessage()}",
@@ -815,7 +867,7 @@ class Order
                     );
                 } catch (Exception $ex) {
                     // Includes PixCompletionException: a completion that keeps failing (payment_complete()
-                    // swallowed, checkpoint not saved) must reach the error cap instead of repeating the full
+                    // swallowed, checkpoint not saved) enters the cooldown instead of repeating the full
                     // approval flow on every run.
                     $this->orderMetadata->incrementSyncCronErrorCount($order);
                     $error_message = "Unable to update order {$order->get_id()} on action got error: {$ex->getMessage()}";

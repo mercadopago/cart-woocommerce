@@ -67,6 +67,7 @@ class SubscriptionsTest extends TestCase
         $this->apClientMock            = Mockery::mock(AutomaticPaymentsClient::class);
         $this->subscriptionsHelperMock = Mockery::mock(SubscriptionsHelper::class);
         $this->storeMock               = Mockery::mock(Store::class);
+        $this->storeMock->shouldReceive('isProductionMode')->byDefault()->andReturn(true);
         $this->storeMock->shouldReceive('getStoreName')->byDefault()->andReturn('My Store');
         $this->storeMock->shouldReceive('getCustomDomain')->byDefault()->andReturn('');
         $this->storeMock->shouldReceive('getCustomDomainOptions')->byDefault()->andReturn('no');
@@ -278,6 +279,9 @@ class SubscriptionsTest extends TestCase
         $hook = $this->buildHook();
 
         $renewalOrderMock = Mockery::mock('WC_Order');
+        $renewalOrderMock->shouldReceive('get_meta')->with('_currency_ratio')->andReturn(1);
+        $renewalOrderMock->shouldReceive('update_meta_data')->with(Mockery::pattern('/^_mp_attempt_payment_/'), Mockery::type('array'))->once();
+        $renewalOrderMock->shouldReceive('save_meta_data')->once();
         $renewalOrderMock->shouldReceive('get_id')->andReturn(45);
         $renewalOrderMock->shouldReceive('get_total')->andReturn('25.00');
         $renewalOrderMock->shouldReceive('get_currency')->andReturn('BRL');
@@ -322,6 +326,9 @@ class SubscriptionsTest extends TestCase
         $newPayId = 'NEW-PAY-99';
 
         $renewalOrderMock = Mockery::mock('WC_Order');
+        $renewalOrderMock->shouldReceive('get_meta')->with('_currency_ratio')->andReturn(1);
+        $renewalOrderMock->shouldReceive('update_meta_data')->with(Mockery::pattern('/^_mp_attempt_payment_/'), Mockery::type('array'))->once();
+        $renewalOrderMock->shouldReceive('save_meta_data')->once();
         $renewalOrderMock->shouldReceive('get_id')->andReturn(46);
         $renewalOrderMock->shouldReceive('get_total')->andReturn('30.00');
         $renewalOrderMock->shouldReceive('get_currency')->andReturn('BRL');
@@ -836,6 +843,9 @@ class SubscriptionsTest extends TestCase
         $capturedPayload = null;
 
         $renewalOrderMock = Mockery::mock('WC_Order');
+        $renewalOrderMock->shouldReceive('get_meta')->with('_currency_ratio')->andReturn(1);
+        $renewalOrderMock->shouldReceive('update_meta_data')->with(Mockery::pattern('/^_mp_attempt_payment_/'), Mockery::type('array'))->once();
+        $renewalOrderMock->shouldReceive('save_meta_data')->once();
         $renewalOrderMock->shouldReceive('get_id')->andReturn(60);
         $renewalOrderMock->shouldReceive('get_currency')->andReturn('USD');
         $renewalOrderMock->shouldReceive('get_items')->andReturn([]);
@@ -879,6 +889,9 @@ class SubscriptionsTest extends TestCase
         $capturedPayload = null;
 
         $renewalOrderMock = Mockery::mock('WC_Order');
+        $renewalOrderMock->shouldReceive('get_meta')->with('_currency_ratio')->andReturn(1);
+        $renewalOrderMock->shouldReceive('update_meta_data')->with(Mockery::pattern('/^_mp_attempt_payment_/'), Mockery::type('array'))->once();
+        $renewalOrderMock->shouldReceive('save_meta_data')->once();
         $renewalOrderMock->shouldReceive('get_id')->andReturn(63);
         $renewalOrderMock->shouldReceive('get_currency')->andReturn('USD');
         $renewalOrderMock->shouldReceive('get_items')->andReturn([]);
@@ -924,6 +937,9 @@ class SubscriptionsTest extends TestCase
         $capturedPayload = null;
 
         $renewalOrderMock = Mockery::mock('WC_Order');
+        $renewalOrderMock->shouldReceive('get_meta')->with('_currency_ratio')->andReturn(1);
+        $renewalOrderMock->shouldReceive('update_meta_data')->with(Mockery::pattern('/^_mp_attempt_payment_/'), Mockery::type('array'))->once();
+        $renewalOrderMock->shouldReceive('save_meta_data')->once();
         $renewalOrderMock->shouldReceive('get_id')->andReturn(61);
         $renewalOrderMock->shouldReceive('get_currency')->andReturn('BRL');
         $renewalOrderMock->shouldReceive('get_items')->andReturn([]);

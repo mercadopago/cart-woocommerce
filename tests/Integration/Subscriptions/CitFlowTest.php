@@ -191,6 +191,10 @@ class CitFlowTest extends TestCase
         $order->shouldReceive('get_checkout_order_received_url')
             ->andReturn('https://store.test/order-received');
         $order->shouldNotReceive('payment_complete');
+        $this->gateway->mercadopago->storeConfig->shouldReceive('isProductionMode')->andReturn(true);
+        $order->shouldReceive('get_meta')->with('_currency_ratio')->andReturn(1);
+        $order->shouldReceive('update_meta_data')->with(Mockery::pattern('/^_mp_attempt_payment_/'), Mockery::type('array'))->once();
+        $order->shouldReceive('save_meta_data')->once();
 
         $GLOBALS['__wcs_subscriptions'] = [$subscription];
 
@@ -243,7 +247,7 @@ class CitFlowTest extends TestCase
 
         $this->gateway->shouldReceive('buildCitPayload')
             ->once()
-            ->andReturn(['token' => 'tok_123', 'transaction' => ['amount' => 49.90]]);
+            ->andReturn(['token' => 'tok_123', 'transaction' => ['amount' => 49.90, 'external_reference' => 'WC-101', 'currency' => 'BRL']]);
 
         $this->gateway->mercadopago->orderMetadata
             ->shouldReceive('setCustomMetadata')
