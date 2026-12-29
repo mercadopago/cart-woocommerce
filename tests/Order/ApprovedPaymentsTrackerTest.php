@@ -104,6 +104,39 @@ class ApprovedPaymentsTrackerTest extends TestCase
         $this->assertSame([['id' => '111', 'type' => 'credit_card']], $this->entries());
     }
 
+    /** @testWith [true]
+     *            [false]
+     */
+    public function testOrdersAndPaymentsApprovalsAreCountedOnceInEitherOrder(bool $ordersFirst): void
+    {
+        $transaction = new \MercadoPago\Woocommerce\SuperToken\TransactionResult([
+            'state' => 'confirmed', 'transaction_reference' => 'PPPAYTESTA', 'payment_type_id' => 'credit_card',
+        ]);
+        $this->datadogMock->shouldReceive('sendEvent')->once()->with(
+            self::METRIC, 'approved', $ordersFirst ? 'credit_card_to_account_money' : 'account_money_to_credit_card', 'custom',
+            ['payment_type' => $ordersFirst ? 'account_money' : 'credit_card',
+                'previous_payment_type' => $ordersFirst ? 'credit_card' : 'account_money']
+        );
+        for ($replay = 0; $replay < 2; $replay++) {
+            if ($ordersFirst) $this->tracker->recordTransactionApproval($this->order, $transaction);
+            $this->tracker->record($this->order, $this->payment('111', 'approved', 'account_money'));
+            if (!$ordersFirst) $this->tracker->recordTransactionApproval($this->order, $transaction);
+        }
+        $this->assertSame($ordersFirst ? ['PPPAYTESTA', '111'] : ['111', 'PPPAYTESTA'], array_column($this->entries(), 'id'));
+    }
+
+    /** @testWith ["processing", "PPPAYTESTA"]
+     *            ["confirmed", "111"]
+     */
+    public function testOrdersTrackingIgnoresUnconfirmedOrIncompatibleReferences(string $state, string $reference): void
+    {
+        $this->datadogMock->shouldNotReceive('sendEvent');
+        $this->tracker->recordTransactionApproval($this->order, new \MercadoPago\Woocommerce\SuperToken\TransactionResult([
+            'state' => $state, 'transaction_reference' => $reference,
+        ]));
+        $this->assertSame([], $this->entries());
+    }
+
     public function testSecondApprovedPaymentSendsMetricWithBothPaymentTypes(): void
     {
         $this->tracker->record($this->order, $this->payment('111', 'approved', 'credit_card'));
@@ -210,15 +243,26 @@ class ApprovedPaymentsTrackerTest extends TestCase
         $this->assertSame([['id' => '111', 'type' => 'account_money']], $this->entries());
     }
 
-    public function testMetricFailureDoesNotEscapeAndKeepsTheRecordedPayment(): void
+    /** @testWith [false]
+     *            [true]
+     */
+    public function testMetricFailureDoesNotEscapeAndKeepsTheRecordedPayment(bool $orders): void
     {
         $this->tracker->record($this->order, $this->payment('111', 'approved', 'credit_card'));
 
         $this->datadogMock->shouldReceive('sendEvent')->once()->andThrow(new \RuntimeException('datadog unavailable'));
 
-        $this->tracker->record($this->order, $this->payment('222', 'approved', 'pix'));
+        if ($orders) {
+            $transaction = new \MercadoPago\Woocommerce\SuperToken\TransactionResult([
+                'state' => 'confirmed', 'transaction_reference' => 'PPPAYTESTA', 'payment_type_id' => 'credit_card',
+            ]);
+            $this->tracker->recordTransactionApproval($this->order, $transaction);
+            $this->tracker->recordTransactionApproval($this->order, $transaction);
+        } else {
+            $this->tracker->record($this->order, $this->payment('222', 'approved', 'pix'));
+        }
 
-        $this->assertSame(['111', '222'], array_column($this->entries(), 'id'));
+        $this->assertSame(['111', $orders ? 'PPPAYTESTA' : '222'], array_column($this->entries(), 'id'));
     }
 
     public function testCorruptedRowsAreIgnoredWithoutMetric(): void
@@ -246,6 +290,39 @@ class ApprovedPaymentsTrackerTest extends TestCase
         ]);
 
         $this->assertSame([['id' => '333', 'type' => 'unknown']], $this->entries());
+    }
+
+    public function testOrdersApprovalWithoutAPaymentTypeIsListedAsUnknown(): void
+    {
+        $this->datadogMock->shouldNotReceive('sendEvent');
+
+        $this->tracker->recordTransactionApproval($this->order, new \MercadoPago\Woocommerce\SuperToken\TransactionResult([
+            'state' => 'confirmed', 'transaction_reference' => 'PPPAYTESTA', 'payment_type_id' => '',
+        ]));
+
+        $this->assertSame([['id' => 'PPPAYTESTA', 'type' => 'unknown']], $this->entries());
+    }
+
+    public function testApprovedPaymentsWithoutAnIdAreIgnored(): void
+    {
+        $this->datadogMock->shouldNotReceive('sendEvent');
+
+        $this->tracker->record($this->order, ['payments' => [
+            ['status' => 'approved', 'payment_type_id' => 'credit_card'],
+            ['id' => ['111'], 'status' => 'approved', 'payment_type_id' => 'credit_card'],
+        ]]);
+
+        $this->assertSame([], $this->entries());
+    }
+
+    public function testSmartPixTrackingFailureDoesNotEscape(): void
+    {
+        $this->order->shouldReceive('get_id')->andThrow(new \RuntimeException('Synthetic order failure'));
+        $this->datadogMock->shouldNotReceive('sendEvent');
+
+        $this->tracker->recordSmartPixApproval($this->order);
+
+        $this->assertSame([], $this->entries());
     }
 
     public function testConfirmedSmartPixThenAConventionalPaymentIsSmartPixToItsType(): void

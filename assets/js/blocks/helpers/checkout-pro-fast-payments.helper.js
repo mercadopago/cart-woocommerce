@@ -118,6 +118,7 @@ class MPCheckoutProFastPaymentsBlocks extends MPCheckoutProFastPayments {
    */
   attemptField(scope, field) {
     const inputs = scope?.querySelectorAll?.(`${BLOCKS_SELECTORS.hostInputs}[name="mercadopago_custom[${field}]"]`) ?? [];
+    if (field === 'amount') return inputs.length === 1 ? this.amount ?? '' : '';
     return inputs.length === 1 && typeof inputs[0].value === 'string' ? inputs[0].value.trim() : '';
   }
 
@@ -138,6 +139,7 @@ class MPCheckoutProFastPaymentsBlocks extends MPCheckoutProFastPayments {
     this.root?.querySelectorAll(BLOCKS_SELECTORS.hostInputs).forEach((input) => {
       data[input.name] = input.value;
     });
+    data['mercadopago_custom[amount]'] = this.attemptField(this.root, 'amount');
     data['mercadopago_custom[checkout_type]'] = 'super_token';
     data[MPCheckoutProFastPayments.ORIGIN_FIELD] = MPCheckoutProFastPayments.ORIGIN;
     data[MPCheckoutProFastPayments.VARIANT_FIELD] = this.state.attempt?.telemetry?.ab_variant ?? this.telemetryContext().ab_variant;

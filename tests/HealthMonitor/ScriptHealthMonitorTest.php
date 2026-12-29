@@ -19,10 +19,22 @@ class ScriptHealthMonitorTest extends TestCase
 
     private \Mockery\MockInterface $datadogMock;
 
+    private array $previousDatadogInstance;
+
+    private array $previousMercadoPagoGlobal;
+
     public function setUp(): void
     {
         parent::setUp();
         WP_Mock::setUp();
+
+        $this->previousMercadoPagoGlobal = array_key_exists('mercadopago', $GLOBALS)
+            ? ['mercadopago' => $GLOBALS['mercadopago']]
+            : [];
+        $instances = new \ReflectionProperty(Singleton::class, 'instances');
+        $instances->setAccessible(true);
+        $this->previousDatadogInstance = array_intersect_key($instances->getValue(null), [Datadog::class => true]);
+
         $this->setupMercadoPagoGlobal();
         $this->datadogMock = $this->mockDatadog();
         $this->datadogMock->shouldReceive('sendEvent')->byDefault();
@@ -33,7 +45,11 @@ class ScriptHealthMonitorTest extends TestCase
     {
         $this->addToAssertionCount(Mockery::getContainer()->mockery_getExpectationCount());
         $this->clearDatadogMock();
-        unset($GLOBALS['mercadopago']);
+        if (array_key_exists('mercadopago', $this->previousMercadoPagoGlobal)) {
+            $GLOBALS['mercadopago'] = $this->previousMercadoPagoGlobal['mercadopago'];
+        } else {
+            unset($GLOBALS['mercadopago']);
+        }
         WP_Mock::tearDown();
         Mockery::close();
         parent::tearDown();
@@ -273,21 +289,44 @@ class ScriptHealthMonitorTest extends TestCase
 
     public function testCheckDoesNotPropagateExceptions(): void
     {
-        $this->monitor->trackEnqueued('wc_mercadopago_supertoken');
+        $this->datadogMock = $this->mockDatadog();
+        $this->monitor = new ScriptHealthMonitor();
+        $events = [];
+        $reads = [];
+        $writes = [];
+        $scriptQueries = [];
+        $handle = 'wc_mercadopago_supertoken';
 
+        $this->datadogMock->shouldReceive('sendEvent')->andReturnUsing(static function (...$arguments) use (&$events): void {
+            $events[] = $arguments;
+        });
         WP_Mock::userFunction('get_transient', [
-            'args'   => ['mp_health_script_checked'],
-            'return' => false,
-            'times'  => 1,
+            'return' => static function ($name) use (&$reads) {
+                $reads[] = $name;
+                return false;
+            },
+        ]);
+        WP_Mock::userFunction('set_transient', [
+            'return' => static function (...$arguments) use (&$writes): bool {
+                $writes[] = $arguments;
+                return true;
+            },
         ]);
         WP_Mock::userFunction('wp_script_is', [
-            'return' => function () {
+            'return' => static function ($queriedHandle, $status) use (&$scriptQueries) {
+                $scriptQueries[] = [$queriedHandle, $status];
                 throw new \RuntimeException('Simulated wp_script_is failure');
             },
         ]);
 
-        $this->invokeCheck();
-        $this->assertTrue(true, 'check() must silently handle exceptions');
+        $this->monitor->trackEnqueued($handle);
+        $callback = $this->captureRegisteredCallback();
+        $callback();
+
+        $this->assertSame(['mp_health_script_checked'], $reads);
+        $this->assertSame([[$handle, 'enqueued']], $scriptQueries);
+        $this->assertSame([], $writes);
+        $this->assertSame([], $events);
     }
 
     // -------------------------------------------------------------------------
@@ -301,9 +340,114 @@ class ScriptHealthMonitorTest extends TestCase
         $this->monitor->register();
     }
 
+    public function testRegisteredCallbackReportsDuplicateTrackedHandleOnlyOnceInProduction(): void
+    {
+        $this->datadogMock = $this->mockDatadog();
+        $this->monitor = new ScriptHealthMonitor();
+        $events = [];
+        $reads = [];
+        $writes = [];
+        $scriptQueries = [];
+        $removed = 'wc_mercadopago_session_data_register';
+        $preserved = 'wc_mercadopago_basic';
+
+        $GLOBALS['mercadopago']->storeConfig->shouldReceive('isTestMode')->once()->andReturn(false);
+        $this->datadogMock->shouldReceive('sendEvent')->andReturnUsing(static function (...$arguments) use (&$events): void {
+            $events[] = $arguments;
+        });
+        WP_Mock::userFunction('get_transient', [
+            'return' => static function ($name) use (&$reads) {
+                $reads[] = $name;
+                return false;
+            },
+        ]);
+        WP_Mock::userFunction('set_transient', [
+            'return' => static function (...$arguments) use (&$writes): bool {
+                $writes[] = $arguments;
+                return true;
+            },
+        ]);
+        WP_Mock::userFunction('wp_script_is', [
+            'return' => static function ($handle, $status) use (&$scriptQueries, $removed): bool {
+                $scriptQueries[] = [$handle, $status];
+                return $handle !== $removed;
+            },
+        ]);
+
+        $this->monitor->trackEnqueued($removed);
+        $this->monitor->trackEnqueued($removed);
+        $this->monitor->trackEnqueued($preserved);
+
+        $callback = $this->captureRegisteredCallback();
+        $callback();
+
+        $this->assertSame([[$removed, 'enqueued'], [$preserved, 'enqueued']], $scriptQueries);
+        $this->assertSame(['mp_health_script_checked', 'mp_health_script_metric_sent'], $reads);
+        $this->assertSame([
+            ['mp_health_script_checked', true, HOUR_IN_SECONDS],
+            ['mp_health_script_metric_sent', true, HOUR_IN_SECONDS],
+        ], $writes);
+        $this->assertSame([[
+            'mp_script_dequeued_detected',
+            'true',
+            $removed,
+            null,
+            [
+                'site_id' => 'MLB',
+                'environment' => 'prod',
+                'cust_id' => 'cust-123',
+                'team' => 'big',
+            ],
+        ]], $events);
+    }
+
     // -------------------------------------------------------------------------
     // Helpers
     // -------------------------------------------------------------------------
+
+    private function captureRegisteredCallback(): \Closure
+    {
+        $strictMode = WP_Mock::strictMode();
+        $this->assertTrue($strictMode);
+        WP_Mock::expectActionAdded('wp_enqueue_scripts', WP_Mock\Functions::type('Closure'), 9999);
+        $original = WP_Mock::onActionAdded('wp_enqueue_scripts');
+        $eventManagerProperty = new \ReflectionProperty(WP_Mock::class, 'event_manager');
+        $eventManagerProperty->setAccessible(true);
+        $eventManager = $eventManagerProperty->getValue(null);
+        $callbacksProperty = new \ReflectionProperty(WP_Mock\EventManager::class, 'callbacks');
+        $callbacksProperty->setAccessible(true);
+        $callbacks = $callbacksProperty->getValue($eventManager);
+        $key = 'action::wp_enqueue_scripts';
+        $captured = null;
+
+        // Observe the harness boundary, keeping its original strict hook expectation.
+        $proxy = Mockery::mock($original);
+        $proxy->shouldReceive('react')->once()->andReturnUsing(
+            static function ($callback, $priority, $argumentCount) use (&$captured, $original) {
+                $captured = [$callback, $priority, $argumentCount];
+                return $original->react($callback, $priority, $argumentCount);
+            }
+        );
+        $callbacks[$key] = $proxy;
+        $callbacksProperty->setValue($eventManager, $callbacks);
+
+        try {
+            $this->monitor->register();
+        } finally {
+            $callbacks = $callbacksProperty->getValue($eventManager);
+            $callbacks[$key] = $original;
+            $callbacksProperty->setValue($eventManager, $callbacks);
+        }
+
+        $this->assertIsArray($captured);
+        $this->assertInstanceOf(\Closure::class, $captured[0]);
+        $this->assertSame([9999, 1], array_slice($captured, 1));
+        $this->assertSame($original, $callbacksProperty->getValue($eventManager)[$key]);
+        $this->assertSame($strictMode, WP_Mock::strictMode());
+        WP_Mock::assertHooksAdded();
+
+        return $captured[0];
+    }
 
     private function setupMercadoPagoGlobal(): void
     {
@@ -347,6 +491,7 @@ class ScriptHealthMonitorTest extends TestCase
         $reflection->setAccessible(true);
         $current = $reflection->getValue(null);
         unset($current[Datadog::class]);
+        $current += $this->previousDatadogInstance;
         $reflection->setValue(null, $current);
     }
 }

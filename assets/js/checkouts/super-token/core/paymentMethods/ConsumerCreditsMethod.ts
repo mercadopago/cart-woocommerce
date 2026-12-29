@@ -13,11 +13,18 @@ import {
   MEXICO_ACCRONYM,
 } from '@super-token/core/constants';
 import { isConsumerCredits } from '@super-token/core/checkoutSession/PaymentMethodClassifier';
-import { escapeHtml } from '@super-token/core/shared/escapeHtml';
+import { formatCurrency } from '@super-token/core/shared/formatting';
+import {
+  parseConsumerCreditsLabels,
+  parseInstallmentTotal,
+  parseMlcCreditsRate,
+} from '@super-token/core/shared/consumerCreditsConditions';
 import { resolveConsumerCreditsName } from '@super-token/core/shared/consumerCreditsName';
 import { BasePaymentMethodWithInstallments } from '@super-token/core/paymentMethods/BasePaymentMethodWithInstallments';
 
 const TWO_DECIMALS = 2;
+
+export type ConsumerCreditsHint = string | { emphasis: string; suffix: string };
 
 export class ConsumerCreditsMethod extends BasePaymentMethodWithInstallments {
   matches(paymentMethod: PaymentMethod): boolean {
@@ -37,18 +44,11 @@ export class ConsumerCreditsMethod extends BasePaymentMethodWithInstallments {
   }
 
   /**
-   * The site-specific legal hint (an HTML string, assigned via innerHTML downstream) for the
-   * selected consumer-credits installment. Ported from the legacy `buildConsumerCreditsHint`
-   * (payment-methods.js:1472-1550); throws when the installment carries no conditions.
+   * The site-specific legal hint as plain text, with a separate emphasized prefix when needed.
+   * Throws when the installment carries no conditions.
    */
-  buildConsumerCreditsHint(installment: Installment): string {
-    const rawLabels =
-      installment?.labels?.find((label) => label.toLowerCase().includes('|'))?.toLowerCase() ?? '';
-    const conditions = rawLabels.split('|').reduce<Record<string, string>>((accumulator, label) => {
-      const [key, value] = label.split('_');
-      accumulator[key] = value;
-      return accumulator;
-    }, {});
+  buildConsumerCreditsHint(installment: Installment): ConsumerCreditsHint {
+    const conditions = parseConsumerCreditsLabels(installment);
 
     if (!installment?.consumer_credits?.conditions) {
       throw new Error('no_installment_conditions');
@@ -60,29 +60,29 @@ export class ConsumerCreditsMethod extends BasePaymentMethodWithInstallments {
       case BRAZIL_ACCRONYM: {
         const parts: string[] = [];
         if (conditions.tem && conditions.tea) {
-          parts.push(`${copy.interestRateMlb}: ${escapeHtml(conditions.tem)} ${copy.perMonth} ${escapeHtml(conditions.tea)} ${copy.perYear}`);
+          parts.push(`${copy.interestRateMlb}: ${conditions.tem} ${copy.perMonth} ${conditions.tea} ${copy.perYear}`);
         }
         if (conditions.cetm && conditions.ceta) {
-          parts.push(`${copy.effectiveTotalCostMlb}: ${escapeHtml(conditions.cetm)} ${copy.perMonth} ${escapeHtml(conditions.ceta)} ${copy.perYear}`);
+          parts.push(`${copy.effectiveTotalCostMlb}: ${conditions.cetm} ${copy.perMonth} ${conditions.ceta} ${copy.perYear}`);
         }
         if (conditions.iof) {
           const iofAmount = installment.installment_iof_amount || 0;
           if (iofAmount > 0) {
             const iofAmountFormatted = iofAmount.toFixed(TWO_DECIMALS).replace('.', ',');
-            parts.push(`${copy.iofMlb}: R$ ${iofAmountFormatted} (${escapeHtml(conditions.iof)})`);
+            parts.push(`${copy.iofMlb}: R$ ${iofAmountFormatted} (${conditions.iof})`);
           }
         }
-        const borrowedAmount = installment.total_amount - (installment.installment_iof_amount || 0);
+        const borrowedAmount = Number(installment.total_amount) - (installment.installment_iof_amount || 0);
         parts.push(`${copy.borrowedAmountMlb}: R$ ${borrowedAmount.toFixed(TWO_DECIMALS).replace('.', ',')}`);
         return `${parts.join('. ')}.`;
       }
       case MEXICO_ACCRONYM: {
         const mexParts: string[] = [];
         if (conditions.cat) {
-          mexParts.push(`${copy.catMlm}: ${escapeHtml(conditions.cat)} ${copy.noIvaMlm}`);
+          mexParts.push(`${copy.catMlm}: ${conditions.cat} ${copy.noIvaMlm}`);
         }
         if (conditions.tna) {
-          mexParts.push(`${copy.tnaMlm}: ${escapeHtml(conditions.tna)}`);
+          mexParts.push(`${copy.tnaMlm}: ${conditions.tna}`);
         }
         if (mexParts.length > 0) {
           mexParts.push(`${copy.systemAmortizationMlm}`);
@@ -90,25 +90,33 @@ export class ConsumerCreditsMethod extends BasePaymentMethodWithInstallments {
         }
         return '';
       }
-      case CHILE_ACCRONYM:
-        // Do not fall through to the Argentina branch below — implement Chile's real rates/legal
-        // line here once the real condition keys are known from the API.
-        return '';
+      case CHILE_ACCRONYM: {
+        const cae = parseMlcCreditsRate(conditions.cae);
+        const tim = parseMlcCreditsRate(conditions.tim);
+        const totalAmount = parseInstallmentTotal(installment);
+        if (cae === null || tim === null || totalAmount === null || !copy.caeMlc || !copy.interestRateMlc || !copy.totalCostMlc) {
+          return '';
+        }
+        const totalCost = formatCurrency(totalAmount, this.config);
+        return `${copy.caeMlc} ${cae}. ${copy.interestRateMlc} ${tim}. ${copy.totalCostMlc} ${totalCost}.`;
+      }
       default: {
         const argParts: string[] = [];
-        if (conditions.cftea) {
-          argParts.push(`<strong>${copy.cfteaMla}: ${escapeHtml(conditions.cftea)}</strong>`);
-        }
         if (conditions.tna) {
-          argParts.push(`${copy.tnaMla}: ${escapeHtml(conditions.tna)}`);
+          argParts.push(`${copy.tnaMla}: ${conditions.tna}`);
         }
         if (conditions.tea) {
-          argParts.push(`${copy.teaMla}: ${escapeHtml(conditions.tea)}`);
+          argParts.push(`${copy.teaMla}: ${conditions.tea}`);
         }
-        if (argParts.length > 0) {
-          return `${argParts.join(' - ')}. ${copy.fixedRate}`;
+        const remainingRates = argParts.join(' - ');
+        const fixedRate = `. ${copy.fixedRate}`;
+        if (conditions.cftea) {
+          return {
+            emphasis: `${copy.cfteaMla}: ${conditions.cftea}`,
+            suffix: remainingRates ? ` - ${remainingRates}${fixedRate}` : fixedRate,
+          };
         }
-        return '';
+        return remainingRates ? `${remainingRates}${fixedRate}` : '';
       }
     }
   }

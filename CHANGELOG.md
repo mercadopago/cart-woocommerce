@@ -7,6 +7,52 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.12.0] 2026-12-28
+### Added
+- Create Fast Payments transactions through the Mercado Pago Orders API, including payments made in store test mode.
+- Synchronize Fast Payments payment and refund updates using the new Orders flow.
+- Show the applicable annual rate, monthly interest rate, and total credit cost for eligible Mercado Crédito offers in Chile.
+
+### Fixed
+- Prevent repeated payment updates from completing the same order or reducing stock twice.
+- Prevent repeated refund confirmations from registering duplicate refunds.
+- Close fully refunded orders when currency rounding leaves a small difference.
+- Keep partial refunds partial when a free item remains in the order.
+- Use the original payment currency and exchange rate when reconciling delayed refunds or changes to the order total.
+- Let merchants refund a verified remaining balance from the order screen.
+- Let merchants retry a Fast Payments refund after Mercado Pago definitively rejects the previous request.
+- Translate the payment processing notice into Spanish.
+- Keep accepted Fast Payments transactions recoverable when the checkout cannot save them or schedule a status check.
+- Tell buyers that an accepted payment is still processing while WooCommerce recovers its status.
+- Show the correct checkout result when a status update confirms the payment before checkout returns.
+- Keep already paid orders paid when a delayed update reports a different payment attempt as rejected, pending, disputed, or charged back.
+- Reconcile an approved payment when a previously cancelled WooCommerce order is reopened.
+- Preserve the paid order's receipt details when a different payment attempt is reported later.
+- Preserve manual order status changes when the original Fast Payments approval is reported again.
+- Retry restoring an order's paid status after a mediation when WooCommerce could not save it.
+- Let a dispute return to mediation after an earlier resolution.
+- Continue checking disputes and chargebacks that arrive before the original approval is recorded.
+- Retry incomplete payment status updates so WooCommerce can apply them when the payment status is available.
+- Ask Mercado Pago to retry a payment notification when another update for the same order is in progress.
+- Show merchants when a manual status check is pending or could not be completed.
+- Include accepted payments awaiting confirmation in manual sync and refund checks, and prevent premature order cancellation.
+- Preserve earlier payment attempts when syncing an order, including when high-performance order storage compatibility is enabled.
+- Use the amount calculated for the order in both Blocks payment options and keep the converted amount on the Pay for Order page.
+- Show the store's translated checkout message when Mercado Pago returns a known payment error.
+- Keep Pix status checks on the correct payment type.
+- Show the Pix QR code expiration period in the store language on the order page and in emails.
+- Reduce delays after activating the plugin.
+- Improve payment method compatibility with the WordPress Blocks checkout.
+- Open the full WordPress.org reviews page from the plugin's rating link.
+- Keep saved-card security code feedback working across checkout layouts.
+- Keep the security code field usable when buyers switch saved cards during loading or after a loading error.
+- Restore the security code field when buyers retry a saved-card payment after a checkout error.
+- Keep saved payment methods visible when buyers select the active Checkout Pro option again.
+- Offer saved payment methods in Checkout Pro when the card payment method is turned off.
+- Send the installments selected by the buyer while the Mercado Crédito contract loads or fails.
+- Keep the due date from the current Mercado Crédito offer when a previous offer finishes loading.
+- Preserve the formatting of the total financing cost in installment details.
+
 ## [8.11.2] 2026-12-14
 ### Fixed
 - Verify that Mercado Pago payments belong to the WooCommerce order and cover the amount due before marking the order as paid.

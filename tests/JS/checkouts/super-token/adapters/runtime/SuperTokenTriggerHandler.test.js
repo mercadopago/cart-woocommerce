@@ -46,6 +46,7 @@ const buildPaymentMethods = (overrides = {}) => ({
   hideAllPaymentMethodDetails: jest.fn(),
   unmountActiveSecurityCodeInstance: jest.fn(),
   clearActivePaymentMethod: jest.fn(),
+  observeCvvRecovery: jest.fn(),
   ...overrides,
 });
 

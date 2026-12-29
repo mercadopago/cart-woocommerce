@@ -30,12 +30,16 @@ const mockSettings = {
 const mockRegisterPaymentMethod = jest.fn();
 const mockExtensionCartUpdate = jest.fn();
 const mockHasValidationErrors = jest.fn(() => false);
+let mockAmount = { cart_total: '1234', amount: '12.34' };
 const mockControllers = [];
 
 jest.mock('@wordpress/element', () => require('react'), { virtual: true });
 jest.mock('@wordpress/html-entities', () => ({ decodeEntities: (value) => value }), { virtual: true });
 jest.mock('@wordpress/data', () => ({
   select: () => ({ hasValidationErrors: () => mockHasValidationErrors() }),
+  useSelect: (get) => get(() => ({ getCartData: () => ({
+    extensions: { mercadopago_fast_payments: mockAmount },
+  }) })),
 }), { virtual: true });
 jest.mock('@woocommerce/block-data', () => ({ VALIDATION_STORE_KEY: 'wc/store/validation' }), { virtual: true });
 jest.mock('@woocommerce/blocks-registry', () => ({
@@ -95,6 +99,7 @@ afterAll(() => {
 });
 
 beforeEach(() => {
+  mockAmount = { cart_total: '1234', amount: '12.34' };
   mockControllers.length = 0;
   mockHasValidationErrors.mockReturnValue(false);
   window.sendMetric = jest.fn();
@@ -172,11 +177,11 @@ describe('Checkout Pro block with Fast Payments', () => {
     // The total still carries the previous row's fees until the cart update below answers.
     expect(controller.start).toHaveBeenCalledWith({ amount: '12.34', email: 'buyer@example.test', feesApplied: false });
 
+    mockAmount = { cart_total: '1500', amount: '15.00' };
     view.rerender({
       billing: { cartTotal: { value: 1500 }, currency: { minorUnit: 2 }, billingAddress: { email: 'new@example.test' } },
     });
-    // Same formatting as the card block hands to the runtime (formatCartAmount with the ratio).
-    expect(controller.setAmount).toHaveBeenLastCalledWith('15');
+    expect(controller.setAmount).toHaveBeenLastCalledWith('15.00');
     expect(controller.setEmail).toHaveBeenLastCalledWith('new@example.test');
 
     view.unmount();
@@ -191,12 +196,15 @@ describe('Checkout Pro block with Fast Payments', () => {
   });
 
   it('hands the controller the cart total with this block\'s fees once the cart update answers', async () => {
-    mockExtensionCartUpdate.mockResolvedValueOnce({ totals: { total_price: '1100' } });
+    mockExtensionCartUpdate.mockResolvedValueOnce({
+      totals: { total_price: '1100' },
+      extensions: { mercadopago_fast_payments: { cart_total: '1100', amount: '11.00' } },
+    });
     const view = render(paymentMethod.content);
     await act(async () => {});
 
     expect(mockExtensionCartUpdate).toHaveBeenCalledWith(expect.objectContaining({ data: { action: 'add', gateway: 'woo-mercado-pago-basic' } }));
-    expect(view.controller().onFeesApplied).toHaveBeenCalledWith('11');
+    expect(view.controller().onFeesApplied).toHaveBeenCalledWith('11.00');
     view.unmount();
   });
 
@@ -216,6 +224,25 @@ describe('Checkout Pro block with Fast Payments', () => {
     // Every submit starts without a saved-method payment in flight.
     expect(view.controller().resetSubmission).toHaveBeenCalled();
     expect(view.controller().onCheckoutProSubmitted).toHaveBeenCalled();
+    view.unmount();
+  });
+
+  it('refuses a submit without a choice in the payments notice and reports why it was refused', async () => {
+    const view = render(paymentMethod.content);
+    const controller = view.controller();
+    // The row's refusal and message have their own tests in the controller suite.
+    controller.submissionError = jest.fn(() => 'selection');
+    controller.submissionErrorMessage = jest.fn(() => 'Select a payment method to complete your purchase.');
+    controller.reportSubmissionBlocked = jest.fn();
+
+    await expect(view.paymentSetup()()).resolves.toEqual({
+      type: RESPONSES.ERROR,
+      messageContext: 'payments',
+      message: 'Select a payment method to complete your purchase.',
+    });
+    expect(controller.reportSubmissionBlocked).toHaveBeenCalledWith('selection');
+    expect(controller.onCheckoutProSubmitted).not.toHaveBeenCalled();
+    expect(controller.shouldPayWithFastPayments).not.toHaveBeenCalled();
     view.unmount();
   });
 

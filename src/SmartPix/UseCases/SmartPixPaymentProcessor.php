@@ -273,11 +273,13 @@ final class SmartPixPaymentProcessor
     /** @param array<string, string>|null $references */
     private function referencesPersisted(WC_Order $order, ?array $references): bool
     {
-        foreach ([
+        foreach (
+            [
             'payment_reference' => 'getPpPaymentId',
             'provider_order_reference' => 'getMpOrderId',
             'transaction_intent_reference' => 'getTransactionIntentId',
-        ] as $key => $getter) {
+            ] as $key => $getter
+        ) {
             if (isset($references[$key]) && $this->metadata->{$getter}($order) !== $references[$key]) {
                 return false;
             }

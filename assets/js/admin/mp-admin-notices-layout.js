@@ -2,9 +2,12 @@
   const params = window.wc_mercadopago_native_notices_params || {};
   const nativeEnabled = [true, 1, '1'].includes(params.enabled);
 
-  function sendMetric(event, reason) {
-    if (!params.ajax_url || !params.nonce || typeof window.fetch !== 'function') return;
+  const metricTimeoutMs = 5000;
 
+  async function sendMetric(event, reason) {
+    if (!params.ajax_url || !params.nonce || typeof window.fetch !== 'function' || typeof window.AbortController !== 'function') return;
+
+    let timeout;
     try {
       const body = new URLSearchParams({
         action: 'mp_native_onboarding_notice_metric',
@@ -15,15 +18,22 @@
       });
       if (reason) body.set('reason', reason);
 
-      Promise.resolve(window.fetch(params.ajax_url, {
+      const controller = new window.AbortController();
+      timeout = window.setTimeout(() => controller.abort(), metricTimeoutMs);
+      const response = await window.fetch(params.ajax_url, {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
         body: body.toString(),
         keepalive: true,
-      })).catch(() => {});
+        signal: controller.signal,
+      });
+      // Headers can arrive while the AJAX response body is still pending.
+      await response.text();
     } catch {
       // Telemetry is best-effort and must never interrupt the onboarding link.
+    } finally {
+      window.clearTimeout(timeout);
     }
   }
 

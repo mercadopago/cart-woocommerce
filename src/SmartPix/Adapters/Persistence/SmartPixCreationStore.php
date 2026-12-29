@@ -110,7 +110,8 @@ class SmartPixCreationStore
     private function read(string $name): string
     {
         $stored = $this->database->get_var($this->database->prepare(
-            "SELECT option_value FROM `{$this->table}` WHERE option_name = %s", $name
+            "SELECT option_value FROM `{$this->table}` WHERE option_name = %s",
+            $name
         ));
         if ($this->database->last_error !== '' || !is_string($stored)) {
             throw new RuntimeException('creation_store_unverified');
@@ -128,7 +129,9 @@ class SmartPixCreationStore
             // A duplicate must never replace the first admission (even with CLIENT_FOUND_ROWS).
             $rows = $this->database->query($this->database->prepare(
                 "INSERT IGNORE INTO `{$this->table}` (option_name, option_value, autoload) VALUES (%s, %s, %s)",
-                $name, $value, 'no'
+                $name,
+                $value,
+                'no'
             ));
             if (!is_int($rows) || $this->database->last_error !== '') {
                 throw new RuntimeException('creation_store_unavailable');

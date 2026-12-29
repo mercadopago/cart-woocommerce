@@ -45,6 +45,8 @@ class Scripts
 
     private bool $superTokenDisabledForCheckout = false;
 
+    private bool $superTokenUsedWithoutCard = false;
+
     private bool $smartPixCdnEnabled = false;
 
     private bool $smartPixSuppressedForCheckout = false;
@@ -191,8 +193,10 @@ class Scripts
 
     private function selectFastPaymentsEnvironment(string $environment): bool
     {
-        if (!in_array($environment, [self::SMART_PIX_ENV_HOMOLOGATION, self::SMART_PIX_ENV_PRODUCTION], true)
-            || ($this->fastPaymentsEnvironment !== null && $this->fastPaymentsEnvironment !== $environment)) {
+        if (
+            !in_array($environment, [self::SMART_PIX_ENV_HOMOLOGATION, self::SMART_PIX_ENV_PRODUCTION], true)
+            || ($this->fastPaymentsEnvironment !== null && $this->fastPaymentsEnvironment !== $environment)
+        ) {
             return false;
         }
 
@@ -219,8 +223,10 @@ class Scripts
      */
     public function enqueueFastPaymentsCheckoutAssets(): void
     {
-        if ($this->fastPaymentsEnvironment === null || !$this->isPaymentFormPage()
-            || ($this->superTokenDisabledForCheckout && !$this->smartPixCdnEnabled)) {
+        if (
+            $this->fastPaymentsEnvironment === null || !$this->isPaymentFormPage()
+            || ($this->superTokenDisabledForCheckout && !$this->smartPixCdnEnabled)
+        ) {
             return;
         }
 
@@ -230,7 +236,7 @@ class Scripts
             $loaderParams['load_smart_pix'] = 'enabled';
             if ($this->isOrderPayFormPage()) {
                 $endpoint = wc_get_endpoint_url('order-pay', '', wc_get_checkout_url());
-                $path = parse_url($endpoint, PHP_URL_PATH);
+                $path = wp_parse_url($endpoint, PHP_URL_PATH);
                 $loaderParams['smart_pix_metric_page_path'] = is_string($path) && strpos($path, '/') === 0 ? $path : '/';
             }
             $this->enqueueSmartPixBootstrapAssets();
@@ -256,6 +262,15 @@ class Scripts
         }
 
         $this->scriptHealthMonitor->trackEnqueued(self::FAST_PAYMENTS_SCRIPT_NAME);
+    }
+
+    /**
+     * The Checkout Pro row loads the Super Token runtime although the card row is off: Smart Pix must
+     * share that runtime's session instead of opening its own.
+     */
+    public function useSuperTokenWithoutCard(): void
+    {
+        $this->superTokenUsedWithoutCard = true;
     }
 
     /** Keep an already-enabled Smart Pix runtime when it can use the standard SDK key. */
@@ -446,7 +461,8 @@ class Scripts
         return [
             'site_id' => Country::SITE_ID_MLB,
             'standalone_bridge' => $this->superTokenDisabledForCheckout
-                || !in_array(CustomGateway::ID, $this->paymentMethods->getEnabledPaymentMethods(), true)
+                || (!$this->superTokenUsedWithoutCard
+                    && !in_array(CustomGateway::ID, $this->paymentMethods->getEnabledPaymentMethods(), true))
                 ? 'enabled' : 'disabled',
             'platform_id' => MP_PLATFORM_ID,
             'order_pay_context' => $this->getSmartPixOrderPayContext(),
@@ -559,7 +575,7 @@ class Scripts
         });
     }
 
-    private function isPaymentFormPage(): bool
+    public function isPaymentFormPage(): bool
     {
         // A combined cart/checkout is valid; order confirmation also matches is_checkout().
         return !is_view_order_page() && !is_order_received_page() &&

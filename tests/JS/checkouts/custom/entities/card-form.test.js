@@ -792,6 +792,7 @@ describe('MPCardForm', () => {
         <input id="mp-amount" value="100.00" />
         <div class="mp-checkout-custom-container"></div>
         <div class="mp-checkout-custom-load"></div>
+        <div id="form-checkout__cardNumber-container"></div>
       `;
 
       window.mpSdkInstance = undefined;
@@ -865,6 +866,41 @@ describe('MPCardForm', () => {
           }),
         })
       );
+    });
+
+    test('Given a page without the card fields, When initCardForm() is called, Then the SDK is ready but no card form is created', async () => {
+      document.getElementById('form-checkout__cardNumber-container').remove();
+      const sdkInstanceReadyListener = jest.fn();
+      document.addEventListener('mp_sdk_instance_ready', sdkInstanceReadyListener);
+
+      await cardForm.initCardForm('100.00');
+
+      expect(sdkInstanceReadyListener).toHaveBeenCalledTimes(1);
+      expect(window.mpSdkInstance.cardForm).not.toHaveBeenCalled();
+      expect(cardForm.formMounted).toBe(false);
+      expect(cardForm.initCardFormTimeoutReference).toBeNull();
+      expect(global.sendMetric.mock.calls.filter(([name]) => name.startsWith('MP_CARDFORM'))).toEqual([]);
+      document.removeEventListener('mp_sdk_instance_ready', sdkInstanceReadyListener);
+    });
+  });
+
+  describe('onFormMounted', () => {
+    test.each([
+      ['mounted', undefined, true],
+      ['failed to mount', new Error('container_not_found'), false],
+    ])('Given the SDK %s the card form, When it reports it, Then formMounted follows the result', (_name, error, expected) => {
+      const resolve = jest.fn();
+      const mountedListener = jest.fn();
+      document.addEventListener('mp_card_form_mounted', mountedListener);
+
+      cardForm.getCardFormCallbacks(resolve, jest.fn()).onFormMounted(error);
+
+      expect(cardForm.formMounted).toBe(expected);
+      expect(resolve).toHaveBeenCalledTimes(1);
+      // The Super Token recovery listens to this event in both cases.
+      expect(mountedListener).toHaveBeenCalledTimes(1);
+      expect(global.sendMetric).toHaveBeenCalledTimes(expected ? 0 : 1);
+      document.removeEventListener('mp_card_form_mounted', mountedListener);
     });
   });
 

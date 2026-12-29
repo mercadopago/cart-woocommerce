@@ -16,7 +16,7 @@ export interface CurrencyFormatOptions {
   siteId: string;
 }
 
-export const formatCurrency = (value: number, options: CurrencyFormatOptions): string => {
+export const formatCurrency = (value: number | string, options: CurrencyFormatOptions): string => {
   // Intl already drops CLP decimals, but formats COP with two; both sites show integer amounts.
   const fractionDigits = SITES_WITHOUT_DECIMAL_AMOUNTS.includes(options.siteId)
     ? { minimumFractionDigits: 0, maximumFractionDigits: 0 }
@@ -28,7 +28,7 @@ export const formatCurrency = (value: number, options: CurrencyFormatOptions): s
     ...fractionDigits,
   });
 
-  const formattedValue = formatter.format(value);
+  const formattedValue = formatter.format(Number(value));
 
   if (options.siteId === MEXICO_ACCRONYM) {
     return formattedValue.replace(/^(\D+)/, '$1 ');

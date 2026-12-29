@@ -44,6 +44,7 @@ class SmartPixCoreNotificationHandlerFactoryTest extends TestCase
     protected function setUp(): void
     {
         WP_Mock::setUp();
+        WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
         $logger = Mockery::mock();
         $logger->shouldNotReceive('warning');
         WP_Mock::userFunction('wc_get_logger', ['return' => $logger]);

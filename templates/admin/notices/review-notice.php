@@ -22,11 +22,11 @@ if (!defined('ABSPATH')) {
         <div class="mp-icon-badge-info"></div>
         <div>
             <span class="mp-text-title"><b>
-                    <?= wp_kses_post($title) ?>
+                    <?php echo wp_kses_post($title) ?>
                 </b></span>
-            <span class="mp-text-subtitle"><?= wp_kses_post($subtitle) ?></span>
-            <a class="mp-review-button-a" target="_blank" href="<?= esc_url($buttonLink) ?>">
-                <button type="button" class="mp-review-button"><?= wp_kses_post($buttonText) ?></button>
+            <span class="mp-text-subtitle"><?php echo wp_kses_post($subtitle) ?></span>
+            <a class="mp-review-button-a" target="_blank" href="<?php echo esc_url($buttonLink) ?>">
+                <button type="button" class="mp-review-button"><?php echo wp_kses_post($buttonText) ?></button>
             </a>
         </div>
     </div>

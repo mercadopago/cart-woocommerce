@@ -56,6 +56,17 @@ export const MLC_COPY = {
 
 export type MlcCopyFlatKey = keyof typeof MLC_COPY.flat;
 
+/**
+ * Chilean labels for the MLC Credits rate disclosure. Plugins released before these labels send
+ * none, independently of `store_language_copy`, while the shared CDN bundle can still receive the
+ * rate values; the bundle then uses this copy instead of hiding the disclosure.
+ */
+export const MLC_CONSUMER_CREDITS_HINT_COPY = {
+  cae_mlc_text: 'CAE',
+  interest_rate_mlc_text: 'Tasa de interés mensual',
+  total_cost_mlc_text: 'Costo total del crédito',
+} as const;
+
 /** Values observed after WordPress serializes `store_language_copy` for JavaScript. */
 export type StoreLanguageCopyFlag = boolean | 1 | '1' | '';
 

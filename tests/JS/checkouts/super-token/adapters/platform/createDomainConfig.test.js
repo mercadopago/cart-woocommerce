@@ -30,6 +30,9 @@ const params = {
   tna_mla_text: 'TNA',
   tea_mla_text: 'TEA',
   fixed_rate_text: 'Tasa fija',
+  cae_mlc_text: 'CAE',
+  interest_rate_mlc_text: 'Tasa de interés mensual',
+  total_cost_mlc_text: 'Costo total del crédito',
   payment_methods_thumbnails: { visa: 'visa.png' },
   white_card_path: 'white.png',
   yellow_wallet_path: 'wallet.png',
@@ -74,6 +77,9 @@ describe('createDomainConfig', () => {
         tnaMla: 'TNA',
         teaMla: 'TEA',
         fixedRate: 'Tasa fija',
+        caeMlc: 'CAE',
+        interestRateMlc: 'Tasa de interés mensual',
+        totalCostMlc: 'Costo total del crédito',
       },
     });
     expect(config.thumbnails).toEqual({
@@ -96,6 +102,35 @@ describe('createDomainConfig', () => {
     const config = createDomainConfig(legacyParams);
 
     expect(config.copy.installmentsInterestFreeOptionText).toBe('sem juros (aninhado)');
+  });
+
+  it.each([
+    ['absent', undefined],
+    ['empty', ''],
+  ])('Given MLC rate labels %s (older plugin), When mapped, Then the Chilean bundle labels are used', (_case, value) => {
+    const config = createDomainConfig({
+      ...params,
+      cae_mlc_text: value,
+      interest_rate_mlc_text: value,
+      total_cost_mlc_text: value,
+    });
+
+    expect(config.copy.consumerCreditsHint.caeMlc).toBe('CAE');
+    expect(config.copy.consumerCreditsHint.interestRateMlc).toBe('Tasa de interés mensual');
+    expect(config.copy.consumerCreditsHint.totalCostMlc).toBe('Costo total del crédito');
+  });
+
+  it('Given MLC rate labels from the store catalog, When mapped, Then the store copy is kept', () => {
+    const config = createDomainConfig({
+      ...params,
+      cae_mlc_text: 'CAE store',
+      interest_rate_mlc_text: 'Monthly interest rate',
+      total_cost_mlc_text: 'Total cost of credit',
+    });
+
+    expect(config.copy.consumerCreditsHint.caeMlc).toBe('CAE store');
+    expect(config.copy.consumerCreditsHint.interestRateMlc).toBe('Monthly interest rate');
+    expect(config.copy.consumerCreditsHint.totalCostMlc).toBe('Total cost of credit');
   });
 
   it('Given retro-compat keys absent from an older plugin version, When mapped, Then they coalesce to empty strings instead of undefined', () => {

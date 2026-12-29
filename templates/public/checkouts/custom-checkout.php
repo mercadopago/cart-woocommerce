@@ -28,6 +28,7 @@ use MercadoPago\Woocommerce\Helpers\Template;
  * @var string $card_issuer_input_label
  * @var string $card_installments_label
  * @var string $amount
+ * @var string $fast_payments_order_pay_amount
  * @var bool $is_cit_initial_context
  * @var string $currency_ratio
  * @var string $message_error_amount
@@ -62,10 +63,10 @@ if (!defined('ABSPATH')) {
     <?php else : ?>
         <div class="mp-checkout-custom-container">
             <div class="mp-checkout-custom-card-flags" role="group" aria-labelledby="mp-accepted-cards-label">
-                <span id="mp-accepted-cards-label" class="mp-sr-only"><?= esc_html($accepted_cards_label); ?></span>
+                <span id="mp-accepted-cards-label" class="mp-sr-only"><?php echo esc_html($accepted_cards_label); ?></span>
                 <ul class="mp-checkout-custom-card-flags-list">
-                    <?php foreach ($cardFlags as $cardFlag) : ?>
-                        <li><img src="<?= esc_url($cardFlag['url']); ?>" alt="<?= esc_attr($cardFlag['name']); ?>"></li>
+                    <?php foreach ($cardFlags as $mercadopago_card_flag) : ?>
+                        <li><img src="<?php echo esc_url($mercadopago_card_flag['url']); ?>" alt="<?php echo esc_attr($mercadopago_card_flag['name']); ?>"></li>
                     <?php endforeach; ?>
                 </ul>
             </div>
@@ -74,10 +75,10 @@ if (!defined('ABSPATH')) {
             <span id="mp-detected-card-announcement" class="mp-sr-only" aria-live="polite"></span>
             <?php if ($test_mode) : ?>
                 <test-mode
-                    title="<?= esc_html($test_mode_title) ?>"
-                    description="<?= esc_html($test_mode_description) ?>"
-                    link-text="<?= esc_html($test_mode_link_text) ?>"
-                    link-src="<?= esc_html($test_mode_link_src) ?>"
+                    title="<?php echo esc_html($test_mode_title) ?>"
+                    description="<?php echo esc_html($test_mode_description) ?>"
+                    link-text="<?php echo esc_html($test_mode_link_text) ?>"
+                    link-src="<?php echo esc_html($test_mode_link_src) ?>"
                 >
                 </test-mode>
             <?php endif; ?>
@@ -86,7 +87,7 @@ if (!defined('ABSPATH')) {
                 <div class="mp-wallet-button-container-wrapper">
                     <div class='mp-wallet-button-container'>
                         <div class='mp-wallet-button-title'>
-                            <span><?= wp_kses_post($wallet_button_title); ?></span>
+                            <span><?php echo wp_kses_post($wallet_button_title); ?></span>
                         </div>
                         <div class='mp-wallet-button-button'>
                             <button id="mp-wallet-button"
@@ -106,12 +107,12 @@ if (!defined('ABSPATH')) {
                                 text-align: center !important;
                                 transition: all .3ms ease-in-out !important;
                                 width: 100% !important;">
-                                <img src="<?= esc_url($wallet_button_image); ?>" style="width: auto !important;">
+                                <img src="<?php echo esc_url($wallet_button_image); ?>" style="width: auto !important;">
                             </button>
                         </div>
 
                         <footer class='mp-privacy-policy-footer'>
-                            <span><?= wp_kses_post($mercadopago_privacy_policy); ?></span>
+                            <span><?php echo wp_kses_post($mercadopago_privacy_policy); ?></span>
                         </footer>
                     </div>
                 </div>
@@ -122,7 +123,7 @@ if (!defined('ABSPATH')) {
                     <div class='mp-checkout-custom-card-row'>
                         <input-label
                             isOptinal=false
-                            message="<?= esc_html($card_number_input_label); ?>"
+                            message="<?php echo esc_html($card_number_input_label); ?>"
                             id='mp-card-number-label'
                         >
                         </input-label>
@@ -132,7 +133,7 @@ if (!defined('ABSPATH')) {
                         <input-helper
                             isVisible=false
                             type="error"
-                            message="<?= esc_html($card_number_input_helper); ?>"
+                            message="<?php echo esc_html($card_number_input_helper); ?>"
                             input-id="mp-card-number-helper"
                         >
                         </input-helper>
@@ -140,7 +141,7 @@ if (!defined('ABSPATH')) {
 
                     <div class='mp-checkout-custom-card-row' id="mp-card-holder-div">
                         <input-label
-                            message="<?= esc_html($card_holder_name_input_label); ?>"
+                            message="<?php echo esc_html($card_holder_name_input_label); ?>"
                             isOptinal=false
                             for='form-checkout__cardholderName'
                         >
@@ -148,7 +149,7 @@ if (!defined('ABSPATH')) {
 
                         <input
                             class="mp-checkout-custom-card-input mp-card-holder-name"
-                            placeholder="<?= esc_html($placeholders_cardholder_name); ?>"
+                            placeholder="<?php echo esc_html($placeholders_cardholder_name); ?>"
                             id="form-checkout__cardholderName"
                             name="mp-card-holder-name"
                             data-checkout="cardholderName"
@@ -157,19 +158,19 @@ if (!defined('ABSPATH')) {
                         />
 
                         <?php // aria-describedby displaces the placeholder — see traps.md. ?>
-                        <span id="mp-card-holder-name-example" class="mp-sr-only"><?= esc_html($placeholders_cardholder_name); ?></span>
+                        <span id="mp-card-holder-name-example" class="mp-sr-only"><?php echo esc_html($placeholders_cardholder_name); ?></span>
 
                         <input-helper
                             isVisible=true
                             type="info"
-                            message="<?= esc_html($card_holder_input_helper_info); ?>"
+                            message="<?php echo esc_html($card_holder_input_helper_info); ?>"
                             input-id="mp-card-holder-name-helper-info"
                         >
                         </input-helper>
                         <input-helper
                             isVisible=false
                             type="error"
-                            message="<?= esc_html($card_holder_name_input_helper); ?>"
+                            message="<?php echo esc_html($card_holder_name_input_helper); ?>"
                             input-id="mp-card-holder-name-helper"
                             data-main="mp-card-holder-name"
                         >
@@ -179,7 +180,7 @@ if (!defined('ABSPATH')) {
                     <div class='mp-checkout-custom-card-row mp-checkout-custom-dual-column-row'>
                         <div class='mp-checkout-custom-card-column'>
                             <input-label
-                                message="<?= esc_html($card_expiration_input_label); ?>"
+                                message="<?php echo esc_html($card_expiration_input_label); ?>"
                                 isOptinal=false
                                 id='mp-expiration-date-label'
                             >
@@ -195,7 +196,7 @@ if (!defined('ABSPATH')) {
                             <input-helper
                                 isVisible=false
                                 type="error"
-                                message="<?= esc_html($card_expiration_input_helper); ?>"
+                                message="<?php echo esc_html($card_expiration_input_helper); ?>"
                                 input-id="mp-expiration-date-helper"
                             >
                             </input-helper>
@@ -203,7 +204,7 @@ if (!defined('ABSPATH')) {
 
                         <div class='mp-checkout-custom-card-column'>
                             <input-label
-                                message="<?= esc_html($card_security_code_input_label); ?>"
+                                message="<?php echo esc_html($card_security_code_input_label); ?>"
                                 isOptinal=false
                                 id='mp-security-code-label'
                             >
@@ -214,10 +215,10 @@ if (!defined('ABSPATH')) {
                                 <span
                                     id="mp-security-code-info"
                                     tabindex="0"
-                                    aria-label="<?= esc_html($security_code_tooltip_text_3_digits); ?>"
+                                    aria-label="<?php echo esc_html($security_code_tooltip_text_3_digits); ?>"
                                     class="mp-checkout-custom-security-code-tooltip"
                                     role="tooltip"
-                                    data-tooltip="<?= esc_html($security_code_tooltip_text_3_digits); ?>"
+                                    data-tooltip="<?php echo esc_html($security_code_tooltip_text_3_digits); ?>"
                                 >?</span>
                             </div>
 
@@ -232,10 +233,10 @@ if (!defined('ABSPATH')) {
 
                     <div id="mp-doc-div" class="mp-checkout-custom-input-document" style="display: none;">
                         <input-document
-                            label-message="<?= esc_html($card_document_input_label); ?>"
-                            helper-invalid="<?= esc_html($card_input_document_helper_invalid); ?>"
-                            helper-empty="<?= esc_html($card_input_document_helper_empty); ?>"
-                            helper-wrong="<?= esc_html($card_input_document_helper_wrong); ?>"
+                            label-message="<?php echo esc_html($card_document_input_label); ?>"
+                            helper-invalid="<?php echo esc_html($card_input_document_helper_invalid); ?>"
+                            helper-empty="<?php echo esc_html($card_input_document_helper_empty); ?>"
+                            helper-wrong="<?php echo esc_html($card_input_document_helper_wrong); ?>"
                             input-name="identificationNumber"
                             hidden-id="form-checkout__identificationNumber"
                             input-data-checkout="doc_number"
@@ -243,9 +244,9 @@ if (!defined('ABSPATH')) {
                             select-name="identificationType"
                             select-data-checkout="doc_type"
                             flag-error="docNumberError"
-                            site-id="<?= esc_attr($site_id); ?>"
-                            instruction-range="<?= esc_attr($card_document_instruction_range); ?>"
-                            instruction-fixed="<?= esc_attr($card_document_instruction_fixed); ?>"
+                            site-id="<?php echo esc_attr($site_id); ?>"
+                            instruction-range="<?php echo esc_attr($card_document_instruction_range); ?>"
+                            instruction-fixed="<?php echo esc_attr($card_document_instruction_fixed); ?>"
                         >
                         </input-document>
                     </div>
@@ -256,7 +257,7 @@ if (!defined('ABSPATH')) {
                         <div class='mp-checkout-custom-card-row'>
                             <input-label
                                 isOptinal=false
-                                message="<?= esc_html($card_issuer_input_label); ?>"
+                                message="<?php echo esc_html($card_issuer_input_label); ?>"
                                 for='form-checkout__issuer'
                             >
                             </input-label>
@@ -271,7 +272,7 @@ if (!defined('ABSPATH')) {
 
                     <div class="mp-checkout-custom-installments-select-container">
                         <label for="form-checkout__installments" class="mp-input-label">
-                            <span><?= esc_html($card_installments_label); ?><b style="color: red;">*</b></span>
+                            <span><?php echo esc_html($card_installments_label); ?><b style="color: red;">*</b></span>
                         </label>
                         <select
                             data-checkout="installments"
@@ -284,7 +285,7 @@ if (!defined('ABSPATH')) {
                         <input-helper
                             isVisible=false
                             type="error"
-                            message="<?= esc_html($installments_required_message); ?>"
+                            message="<?php echo esc_html($installments_required_message); ?>"
                             input-id="mp-installments-error"
                         >
                         </input-helper>
@@ -297,8 +298,8 @@ if (!defined('ABSPATH')) {
 </div>
 
 <div id="mercadopago-utilities" style="display:none;">
-    <input type="hidden" id="mp-amount" value='<?= esc_textarea($amount); ?>' name="mercadopago_custom[amount]" data-mp-cit-initial-context="<?= esc_attr(!empty($is_cit_initial_context) ? 'true' : 'false'); ?>"/>
-    <input type="hidden" id="currency_ratio" value='<?= esc_textarea($currency_ratio); ?>' name="mercadopago_custom[currency_ratio]"/>
+    <input type="hidden" id="mp-amount" value='<?php echo esc_textarea($amount); ?>' name="mercadopago_custom[amount]" data-mp-cit-initial-context="<?php echo esc_attr(!empty($is_cit_initial_context) ? 'true' : 'false'); ?>" data-mp-fast-payments-order-pay-amount="<?php echo esc_attr($fast_payments_order_pay_amount ?? ''); ?>"/>
+    <input type="hidden" id="currency_ratio" value='<?php echo esc_textarea($currency_ratio); ?>' name="mercadopago_custom[currency_ratio]"/>
     <input type="hidden" id="paymentMethodId" name="mercadopago_custom[payment_method_id]"/>
     <input type="hidden" id="mp_checkout_type" name="mercadopago_custom[checkout_type]" value="custom"/>
     <input type="hidden" id="cardExpirationMonth" data-checkout="cardExpirationMonth"/>

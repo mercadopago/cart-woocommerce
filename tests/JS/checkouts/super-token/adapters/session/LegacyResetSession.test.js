@@ -7,6 +7,7 @@ const buildController = (overrides = {}) => ({
   hideAllPaymentMethodDetails: jest.fn(),
   unmountActiveSecurityCodeInstance: jest.fn(),
   clearActivePaymentMethod: jest.fn(),
+  observeCvvRecovery: jest.fn(),
   storeSelectedPreloadedPaymentMethod: jest.fn(),
   ...overrides,
 });
@@ -82,6 +83,7 @@ describe('LegacyResetSession', () => {
     session.hideAllPaymentMethodDetails();
     session.unmountActiveSecurityCodeInstance();
     session.clearActivePaymentMethod();
+    session.observeCvvRecovery(method);
     session.resetCustomCheckout(true);
     session.storeSelectedPreloadedPaymentMethod(method);
 
@@ -89,6 +91,7 @@ describe('LegacyResetSession', () => {
     expect(controller.hideAllPaymentMethodDetails).toHaveBeenCalledTimes(1);
     expect(controller.unmountActiveSecurityCodeInstance).toHaveBeenCalledTimes(1);
     expect(controller.clearActivePaymentMethod).toHaveBeenCalledTimes(1);
+    expect(controller.observeCvvRecovery).toHaveBeenCalledWith(method);
     expect(triggerHandler.resetCustomCheckout).toHaveBeenCalledWith(true);
     expect(controller.storeSelectedPreloadedPaymentMethod).toHaveBeenCalledWith(method);
   });

@@ -38,6 +38,7 @@ class AbstractTransactionTest extends TestCase
 
     public function setUp(): void
     {
+        WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
         WP_Mock::userFunction('sanitize_post', [
             'return' => function ($data) {
                 return $data;

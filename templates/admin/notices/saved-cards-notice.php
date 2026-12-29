@@ -19,23 +19,23 @@ if (!defined('ABSPATH')) {
 <div id="saved-cards-notice" class="notice is-dismissible mp-saved-cards-notice">
     <div class="mp-left-saved-cards">
         <div>
-            <img src="<?= esc_url($cardIcon) ?>">
+            <img src="<?php echo esc_url($cardIcon) ?>">
         </div>
         <div class="mp-left-saved-cards-text">
             <p class="mp-saved-cards-title">
-                <?= wp_kses_post($title) ?>
+                <?php echo wp_kses_post($title) ?>
             </p>
             <p class="mp-saved-cards-subtitle">
-                <?= wp_kses_post($subtitle) ?>
+                <?php echo wp_kses_post($subtitle) ?>
             </p>
         </div>
     </div>
     <div class="mp-right-saved-cards">
         <a
             class="mp-saved-cards-link"
-            href="<?= esc_url($buttonLink) ?>"
+            href="<?php echo esc_url($buttonLink) ?>"
         >
-            <?= wp_kses_post($buttonText) ?>
+            <?php echo wp_kses_post($buttonText) ?>
         </a>
     </div>
 </div>

@@ -1324,6 +1324,11 @@ describe('Checkout Pro Fast Payments (Classic checkout)', () => {
       expect(runtime.finalizeClassic).not.toHaveBeenCalled();
       expect(runtime.authenticator.authorizePayment).not.toHaveBeenCalled();
       expect(originMarker()).toBeNull();
+      // Every refused submit is counted with its reason; nothing was hidden, so nothing restored.
+      expect(metricCalls('MP_CHO_PRO_FAST_PAYMENTS_SUBMIT_BLOCKED')).toEqual([
+        ['MP_CHO_PRO_FAST_PAYMENTS_SUBMIT_BLOCKED', reason, METRIC_TARGET, METRIC_DETAILS],
+      ]);
+      expect(metricCalls('MP_CHO_PRO_FAST_PAYMENTS_HOST_RESTORED')).toHaveLength(0);
 
       if (reason === 'loading') await advance(15100);
       else el(SELECTORS.other).click();
@@ -1458,6 +1463,39 @@ describe('Checkout Pro Fast Payments (Classic checkout)', () => {
 
       expect(customBox.closest('li')).toBe(el(SELECTORS.customRow));
       expect(customBox.style.getPropertyValue('display')).toBe('flex');
+    });
+
+    test('Given the list went back to the card row, When a script shows the Checkout Pro box, Then nothing is restored any more', async () => {
+      await startEligible();
+      selectGateway(SELECTORS.customRadio);
+      await flush();
+
+      $(el(SELECTORS.basicBox)).show();
+      $(el(SELECTORS.customBox)).hide();
+      await drain();
+
+      expect(el(SELECTORS.customBox).closest('li')).toBe(el(SELECTORS.customRow));
+      expect(el(SELECTORS.basicBox).style.display).not.toBe('none');
+      expect(metricCalls('MP_CHO_PRO_FAST_PAYMENTS_HOST_RESTORED')).toHaveLength(0);
+    });
+
+    test('Given updated_checkout re-hosted the list in a new section, When a script shows the new Checkout Pro box, Then the new list is shown again', async () => {
+      await startEligible();
+      replacePaymentSection();
+      $(document.body).trigger('updated_checkout');
+      const basicBox = el(SELECTORS.basicBox);
+      const customBox = el(SELECTORS.customBox);
+      expect(customBox.classList).toContain(HOST);
+
+      $(basicBox).show();
+      await drain();
+
+      expect(basicBox.style.display).toBe('none');
+      expect(customBox.style.getPropertyValue('display')).toBe('flex');
+      expect(customBox.style.getPropertyPriority('display')).toBe('important');
+      expect(metricCalls('MP_CHO_PRO_FAST_PAYMENTS_HOST_RESTORED')).toEqual([
+        ['MP_CHO_PRO_FAST_PAYMENTS_HOST_RESTORED', 'reselect', METRIC_TARGET, METRIC_DETAILS],
+      ]);
     });
 
     test('Given the buyer went to the card row and back, When the Mercado Pago row is selected again, Then a new decision hosts the list again', async () => {

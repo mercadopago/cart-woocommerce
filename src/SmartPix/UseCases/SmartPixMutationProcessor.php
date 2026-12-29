@@ -322,6 +322,7 @@ final class SmartPixMutationProcessor
         ) {
             $category = $response['error']['category'] ?? null;
             throw new RuntimeException(in_array($category, ['timeout', 'unavailable', 'rate_limit', 'validation', 'authentication', 'conflict'], true)
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The allowlisted failure category is compared as a machine-readable reason.
                 ? $category : 'invalid_response');
         }
         $snapshot = $response['order_context'] ?? null;
@@ -346,6 +347,7 @@ final class SmartPixMutationProcessor
             || $this->invalid(count($payments) !== 1, 'mutation snapshot requires exactly one payment')
             || $this->invalid(array_keys($payments) !== [0], 'normalized payments must be a sequential single-payment list')
         ) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The exception keeps the normalized snapshot validation detail for server diagnostics.
             throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
         }
         // Only the explicitly supported single-payment contract; never pick one of several movements.
@@ -368,6 +370,7 @@ final class SmartPixMutationProcessor
             || $this->invalid(($state === 'rejected' && ($response['outcome'] !== 'failure' || $response['state'] !== 'terminal_failure')), 'rejected payment must have a failed terminal result')
             || $this->invalid(($state === 'rejected' && !$this->isRejectionError($response['error'])), 'rejected payment has an invalid rejection error contract')
         ) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The exception keeps the payment snapshot mismatch for server diagnostics.
             throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
         }
         return ['payment_state' => $state, 'refunded' => $snapshot['refunded_amount']];

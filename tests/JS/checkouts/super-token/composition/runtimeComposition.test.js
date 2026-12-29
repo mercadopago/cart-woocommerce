@@ -159,4 +159,51 @@ describe('composeRuntime', () => {
 
     expect(metrics.storeLanguageDivergesFromSite).not.toHaveBeenCalled();
   });
+
+  describe('Consumer Credits discard listener', () => {
+    const { PaymentMethodCatalog } = require('@super-token/core/checkoutSession/PaymentMethodCatalog');
+
+    const composeDiscardListener = async () => {
+      window.mpSdkInstance = {};
+      window.mpSuperTokenTriggerHandler = {};
+      createDomainConfig.mockReturnValueOnce({ paymentMethodsOrder: 'cards_first', siteId: 'mlc' });
+      metrics.consumerCreditsDiscarded = jest.fn();
+
+      await composeRuntime({ site_id: 'MLC' }, recompose, metrics);
+
+      const [, siteId, onDiscarded] = PaymentMethodCatalog.mock.calls[0];
+      expect(siteId).toBe('mlc');
+      return onDiscarded;
+    };
+
+    it('Given the catalog discards MLC Credits, When the listener runs, Then it reports the joined reasons for the site', async () => {
+      const onDiscarded = await composeDiscardListener();
+
+      onDiscarded(['missing_cae', 'missing_tim']);
+
+      expect(metrics.consumerCreditsDiscarded).toHaveBeenCalledTimes(1);
+      expect(metrics.consumerCreditsDiscarded).toHaveBeenCalledWith('missing_cae/missing_tim', 'mlc');
+    });
+
+    it('Given re-renders repeat a reason set, When the listener runs, Then each distinct set is reported once', async () => {
+      const onDiscarded = await composeDiscardListener();
+
+      onDiscarded(['missing_labels']);
+      onDiscarded(['missing_labels']);
+      onDiscarded(['invalid_total']);
+
+      expect(metrics.consumerCreditsDiscarded.mock.calls).toEqual([
+        ['missing_labels', 'mlc'],
+        ['invalid_total', 'mlc'],
+      ]);
+    });
+
+    it('Given the metric adapter throws, When the listener runs, Then the error does not reach the catalog', async () => {
+      const onDiscarded = await composeDiscardListener();
+      metrics.consumerCreditsDiscarded.mockImplementation(() => { throw new Error('telemetry down'); });
+
+      expect(() => onDiscarded(['no_installments'])).not.toThrow();
+      expect(metrics.consumerCreditsDiscarded).toHaveBeenCalledWith('no_installments', 'mlc');
+    });
+  });
 });

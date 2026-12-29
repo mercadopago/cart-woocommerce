@@ -13,8 +13,9 @@
 import type { Installment, PaymentMethod } from '@super-token/types/external-globals';
 import type { RenderRowSession } from '@super-token/ports';
 import type { InstallmentOption } from '@super-token/core/paymentMethods/BasePaymentMethodWithInstallments';
+import type { ConsumerCreditsHint } from '@super-token/core/paymentMethods/ConsumerCreditsMethod';
 import { isConsumerCredits } from '@super-token/core/checkoutSession/PaymentMethodClassifier';
-import { BRAZIL_ACCRONYM } from '@super-token/core/constants';
+import { BRAZIL_ACCRONYM, CHILE_ACCRONYM } from '@super-token/core/constants';
 import type { VariantViewDeps } from '../VariantViewDeps';
 import { el } from './dom';
 import { SHARED_STYLES } from './styles';
@@ -109,8 +110,8 @@ function buildDueDateCopy(copy: string): Node[] {
 // Fills the due-date slot via DOM APIs (the date comes from the SDK, so it must never reach an
 // HTML sink); throws when the slot is absent (mirrors the legacy method, whose throw is caught
 // by the change handler to record the due-date failure metric).
-function renderDueDate(paymentMethod: PaymentMethod, deps: VariantViewDeps): void {
-  const element = document.getElementById(DUE_DATE_ID);
+function renderDueDate(row: HTMLElement, paymentMethod: PaymentMethod, deps: VariantViewDeps): void {
+  const element = row.querySelector<HTMLElement>(`#${DUE_DATE_ID}`);
   if (!element) {
     throw new Error('Consumer credits due date element not found');
   }
@@ -130,15 +131,17 @@ function renderDueDate(paymentMethod: PaymentMethod, deps: VariantViewDeps): voi
       ],
     }),
   );
+  element.style.display = 'block';
 }
 
-function renderMlbLegalText(deps: VariantViewDeps): void {
-  const element = document.getElementById(DEBIT_AUTO_ID);
+function renderMlbLegalText(row: HTMLElement, deps: VariantViewDeps): void {
+  const element = row.querySelector<HTMLElement>(`#${DEBIT_AUTO_ID}`);
   if (!element) {
     return;
   }
   element.textContent = '';
   element.appendChild(el('span', { text: deps.copy.consumerCreditsDebitAutoText }));
+  element.style.display = 'block';
 }
 
 function wireConsumerCredits(
@@ -146,7 +149,7 @@ function wireConsumerCredits(
   paymentMethod: PaymentMethod,
   deps: VariantViewDeps,
   session: RenderRowSession,
-  hint: (installment: Installment) => string,
+  hint: (installment: Installment) => ConsumerCreditsHint,
 ): void {
   const select = findInstallmentsSelect(row, paymentMethod);
   if (!select || !isConsumerCredits(paymentMethod)) {
@@ -155,6 +158,26 @@ function wireConsumerCredits(
 
   select.addEventListener('blur', () => {
     setInstallmentsErrorState(paymentMethod, !installmentsWasSelected(paymentMethod));
+  });
+
+  const isMlc = deps.siteId === CHILE_ACCRONYM;
+  const findInstallment = (count: number) => paymentMethod.installments?.find(
+    (installment) => installment.installments === count,
+  );
+
+  select.addEventListener('change', () => {
+    if (!select.isConnected || !row.classList.contains(SHARED_STYLES.PAYMENT_METHOD_SELECTED)) {
+      return;
+    }
+
+    const installments = parseInt(select.value, 10);
+    if (installments > 0) {
+      syncCardInstallments(String(installments), 'change');
+      const selectedInstallment = isMlc ? findInstallment(installments) : undefined;
+      if (selectedInstallment) {
+        renderInstallmentHint(row, session, hint, selectedInstallment);
+      }
+    }
   });
 
   session.reportInstallmentDispatcherMissing(DISPATCHER_MISSING_CONTEXT);
@@ -169,84 +192,93 @@ function wireConsumerCredits(
   session
     .renderCreditsContract(LEGAL_TEXT_ID, parameters)
     .then((contractController) => {
+      // A checkout reset removes this select even when the SDK contract is still pending.
+      if (!select.isConnected) {
+        return;
+      }
       session.recordCreditsContractRendered(true);
 
-      document.getElementById(LEGAL_TEXT_ID)?.addEventListener('click', (event) => {
+      row.querySelector(`#${LEGAL_TEXT_ID}`)?.addEventListener('click', (event) => {
         const target = event.target as HTMLElement;
         if (target.tagName === 'A') {
           session.recordOpenCreditsInfoModal(target.textContent?.trim() ?? '');
         }
       });
 
-      select.addEventListener('change', (event) => {
-        const selectedValue = (event.target as HTMLSelectElement).value;
-        if (!selectedValue) {
+      const updateSelectedContract = () => {
+        const selectedValue = select.value;
+        if (!select.isConnected || !selectedValue) {
           return;
         }
         session.dispatchInstallmentsFilledField();
 
         if (deps.siteId === BRAZIL_ACCRONYM) {
-          renderMlbLegalText(deps);
-          const debitAuto = document.getElementById(DEBIT_AUTO_ID);
-          if (debitAuto) {
-            debitAuto.style.display = 'block';
-          }
+          renderMlbLegalText(row, deps);
         }
 
-        syncCardInstallments(`${parseInt(selectedValue, 10)}`, 'change');
-
-        const selectedInstallment = (paymentMethod.installments ?? []).find(
-          (installment) => installment.installments === parseInt(selectedValue, 10),
-        );
+        const selectedInstallment = findInstallment(parseInt(selectedValue, 10));
         if (selectedInstallment) {
-          applySelectedInstallmentDetails(paymentMethod, deps, session, hint, selectedInstallment);
+          if (!isMlc) {
+            renderInstallmentHint(row, session, hint, selectedInstallment);
+          }
+          applySelectedInstallmentDetails(row, paymentMethod, deps, session);
         }
 
         session.updateCreditsContract(contractController, selectedValue);
-      });
+      };
 
-      // Restore the selection (e.g. after a payment error) once the change listener is live.
-      if (select.value) {
-        select.dispatchEvent(new Event('change'));
-      }
+      select.addEventListener('change', updateSelectedContract);
+      // Apply any selection made or restored while the contract was loading.
+      updateSelectedContract();
     })
     .catch((error) => {
-      session.recordCreditsContractRendered(false, error);
+      if (select.isConnected) {
+        session.recordCreditsContractRendered(false, error);
+      }
     });
 }
 
-function applySelectedInstallmentDetails(
-  paymentMethod: PaymentMethod,
-  deps: VariantViewDeps,
+function renderInstallmentHint(
+  row: HTMLElement,
   session: RenderRowSession,
-  hint: (installment: Installment) => string,
+  hint: (installment: Installment) => ConsumerCreditsHint,
   selectedInstallment: Installment,
 ): void {
-  const hintElement = document.getElementById(HINT_ID);
-  if (hintElement) {
-    try {
-      const hintContent = hint(selectedInstallment);
-      hintElement.innerHTML = hintContent;
-      hintElement.style.display = hintContent ? 'block' : 'none';
-      session.recordConsumerCreditsHint(!!hintContent, hintContent ? undefined : NO_HINT_CONTENT);
-    } catch (error) {
-      hintElement.style.display = 'none';
-      session.recordConsumerCreditsHint(false, error);
-    }
+  const hintElement = row.querySelector<HTMLElement>(`#${HINT_ID}`);
+  if (!hintElement) {
+    return;
   }
 
   try {
-    renderDueDate(paymentMethod, deps);
-    session.recordConsumerCreditsDueDate(true);
-    const dueDate = document.getElementById(DUE_DATE_ID);
-    if (dueDate) {
-      dueDate.style.display = 'block';
+    const hintContent = hint(selectedInstallment);
+    if (typeof hintContent === 'string') {
+      hintElement.textContent = hintContent;
+    } else {
+      hintElement.replaceChildren(el('strong', { text: hintContent.emphasis }), hintContent.suffix);
     }
+    hintElement.style.display = hintContent ? 'block' : 'none';
+    session.recordConsumerCreditsHint(!!hintContent, hintContent ? undefined : NO_HINT_CONTENT);
+  } catch (error) {
+    hintElement.textContent = '';
+    hintElement.style.display = 'none';
+    session.recordConsumerCreditsHint(false, error);
+  }
+}
+
+function applySelectedInstallmentDetails(
+  row: HTMLElement,
+  paymentMethod: PaymentMethod,
+  deps: VariantViewDeps,
+  session: RenderRowSession,
+): void {
+  try {
+    renderDueDate(row, paymentMethod, deps);
+    session.recordConsumerCreditsDueDate(true);
   } catch (error) {
     session.recordConsumerCreditsDueDate(false, error);
   }
 
-  const legal = document.getElementById(LEGAL_TEXT_ID);
+  const legal = row.querySelector<HTMLElement>(`#${LEGAL_TEXT_ID}`);
   if (legal) {
     legal.style.display = 'block';
   }
@@ -258,7 +290,7 @@ export function buildConsumerCreditsRow(
   presentation: RowPresentation,
   session: RenderRowSession,
   installmentOptions: (paymentMethod: PaymentMethod) => InstallmentOption[],
-  hint: (installment: Installment) => string,
+  hint: (installment: Installment) => ConsumerCreditsHint,
 ): HTMLElement {
   const row = buildInteractiveRow(paymentMethod, deps, presentation, session);
   try {

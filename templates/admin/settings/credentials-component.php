@@ -16,7 +16,7 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-$i18n = I18n::get('admin.credentialsLinkComponents');
+$mercadopago_i18n = I18n::get('admin.credentialsLinkComponents');
 
 ?>
 
@@ -25,16 +25,16 @@ $i18n = I18n::get('admin.credentialsLinkComponents');
         <div class="mp-settings-auto-credentials-consult">
             <div class="mp-settings-auto-link-state">
                 <h1 class="mp-settings-auto-link-state-title">
-                    <?= wp_kses($credentialsState['title'], $allowedHtmlTags) ?>
+                    <?php echo wp_kses($credentialsState['title'], $allowedHtmlTags) ?>
                 </h1>
                 <span class="mp-settings-auto-link-state-description mp-settings-subtitle-font-size">
-                    <?= wp_kses($credentialsState['description'], $allowedHtmlTags) ?>
+                    <?php echo wp_kses($credentialsState['description'], $allowedHtmlTags) ?>
                 </span>
             </div>
         </div>
         <div class="mp-settings-auto-divider"></div>
         <div class="mp-settings-auto-credentials-consult">
-            <section class="mp-settings-auto-linked-store <?= esc_attr($credentialsState['type'])?>">
+            <section class="mp-settings-auto-linked-store <?php echo esc_attr($credentialsState['type'])?>">
                 <?php if ($credentialsState['linked_account'] == 'error') { ?>
                     <div class="linked-store-img-warning"></div>
                 <?php } else { ?>
@@ -42,39 +42,39 @@ $i18n = I18n::get('admin.credentialsLinkComponents');
                 <?php } ?>
                 <div class="linked-store-data">
                     <span class="mp-settings-subtitle-font-size">
-                        <span><?= wp_kses($credentialsState['store_name'], $allowedHtmlTags) ?></span>
+                        <span><?php echo wp_kses($credentialsState['store_name'], $allowedHtmlTags) ?></span>
                     </span>
                     <span class="linked-store-data-contact">
-                        <?= wp_kses($credentialsState['store_contact'], $allowedHtmlTags) ?>
+                        <?php echo wp_kses($credentialsState['store_contact'], $allowedHtmlTags) ?>
                     </span>
                     <?php if ($credentialsState['linked_account'] != 'error') { ?>
                         <div aria-labelledby="valid-text" class="linked-store-status">
                             <div id="valid-img" class="linked-store-valid-img"></div>
                             <span id="valid-text" class="mp-font-color-secondary">
-                                <?= wp_kses($credentialsState['linked_account'], $allowedHtmlTags) ?>
+                                <?php echo wp_kses($credentialsState['linked_account'], $allowedHtmlTags) ?>
                             </span>
                         </div>
                     <?php } ?>
                 </div>
                 <?php if ($credentialsState['linked_account'] == 'error') { ?>
                     <button class="mp-settings-button mp-auto-button" onclick="window.location.reload()">
-                        <?= wp_kses($credentialsState['button'], $allowedHtmlTags) ?>
+                        <?php echo wp_kses($credentialsState['button'], $allowedHtmlTags) ?>
                     </button>
                 <?php } else { ?>
                     <button id="mp-switch-account-btn" class="mp-settings-button mp-auto-button">
-                        <?= wp_kses($credentialsState['button'], $allowedHtmlTags) ?>
+                        <?php echo wp_kses($credentialsState['button'], $allowedHtmlTags) ?>
                     </button>
                 <?php } ?>
             </section>
             <?php if ($credentialsState['linked_account'] != 'error') { ?>
                 <div class="mp-settings-auto-data-consult mp-text-small">
                     <span class="mp-font-color-secondary">
-                        <?= wp_kses($credentialsState['more_info'], $allowedHtmlTags) ?>
+                        <?php echo wp_kses($credentialsState['more_info'], $allowedHtmlTags) ?>
                         <span>
                             <a href="#" id="mp-settings-auto-data-consult">
-                                <?= wp_kses($credentialsState['linked_data'], $allowedHtmlTags) ?>
+                                <?php echo wp_kses($credentialsState['linked_data'], $allowedHtmlTags) ?>
                             </a>
-                            <span aria-disabled="true"><?= wp_kses($credentialsState['period'], $allowedHtmlTags) ?></span>
+                            <span aria-disabled="true"><?php echo wp_kses($credentialsState['period'], $allowedHtmlTags) ?></span>
                         </span>
                     </span>
                 </div>
@@ -90,23 +90,23 @@ $i18n = I18n::get('admin.credentialsLinkComponents');
         <?php Template::render('admin/settings/credentials-not-linked-initial', $credentialsState); ?>
     <?php else : ?>
         <div class="mp-settings-auto-credentials auto-credentials-create-link mp-block">
-            <div class="mp-settings-<?= wp_kses($credentialsState['type'], $allowedHtmlTags) ?>-img mp-settings-auto-img-size">
+            <div class="mp-settings-<?php echo wp_kses($credentialsState['type'], $allowedHtmlTags) ?>-img mp-settings-auto-img-size">
             </div>
             <div class="mp-settings-auto-credentials-create">
                 <h1 class="mp-settings-auto-title">
-                    <?= wp_kses($credentialsState['title'], $allowedHtmlTags) ?>
+                    <?php echo wp_kses($credentialsState['title'], $allowedHtmlTags) ?>
                 </h1>
                 <span class="mp-settings-auto-description mp-settings-subtitle-font-size">
-                    <?= wp_kses($credentialsState['description'], $allowedHtmlTags) ?>
+                    <?php echo wp_kses($credentialsState['description'], $allowedHtmlTags) ?>
                 </span>
                 <div>
                     <button class="mp-button mp-button-large" id="<?php echo $credentialsState['type'] === 'update' ? "mp-integration-auth-login-update" : "mp-integration-auth-failed" ?>">
-                        <?= wp_kses($credentialsState['button'], $allowedHtmlTags) ?>
+                        <?php echo wp_kses($credentialsState['button'], $allowedHtmlTags) ?>
                     </button>
                     <?php if (isset($credentialsState['secondary_button'])) : ?>
                         <button class="mp-button mp-button-large mp-button-light-blue"
                             id="<?php echo $credentialsState['type'] === 'unauthorized' ? "mp-integration-auth-login-update" : "" ?>">
-                            <?= wp_kses($credentialsState['secondary_button'], $allowedHtmlTags) ?>
+                            <?php echo wp_kses($credentialsState['secondary_button'], $allowedHtmlTags) ?>
                         </button>
                     <?php endif ?>
                 </div>

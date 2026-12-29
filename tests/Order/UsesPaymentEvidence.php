@@ -53,8 +53,8 @@ trait UsesPaymentEvidence
     private function withAttemptStorage(WC_Order $order): void
     {
         $values = [];
-        $order->shouldReceive('get_meta')->andReturnUsing(static function ($key) use (&$values) {
-            return $values[$key] ?? '';
+        $order->shouldReceive('get_meta')->andReturnUsing(static function ($key, bool $single = true) use (&$values) {
+            return $single ? ($values[$key] ?? '') : (isset($values[$key]) ? [$values[$key]] : []);
         })->byDefault();
         $order->shouldReceive('update_meta_data')->andReturnUsing(static function ($key, $value) use (&$values) {
             $values[$key] = $value;

@@ -89,6 +89,7 @@ export interface TriggerHandlerPaymentMethods {
   hideAllPaymentMethodDetails(): void;
   unmountActiveSecurityCodeInstance(): void;
   clearActivePaymentMethod(): void;
+  observeCvvRecovery(method: PaymentMethod | null): void;
 }
 
 /** The one method of the ported error handler the deferred last-exception tail calls. */

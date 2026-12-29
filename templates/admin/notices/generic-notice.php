@@ -15,14 +15,14 @@ if (!defined('ABSPATH')) {
 
 ?>
 
-<div id="message" class="notice <?= esc_attr($type) ?> <?= esc_attr($isDismissible) ?>">
+<div id="message" class="notice <?php echo esc_attr($type) ?> <?php echo esc_attr($isDismissible) ?>">
     <div class="mp-alert-frame">
         <div class="mp-left-alert">
-            <img src="<?= esc_url($minilogo) ?>" alt="Mercado Pago mini logo" />
+            <img src="<?php echo esc_url($minilogo) ?>" alt="Mercado Pago mini logo" />
         </div>
 
         <div class="mp-right-alert">
-            <p><?= wp_kses_post($message) ?></p>
+            <p><?php echo wp_kses_post($message) ?></p>
         </div>
     </div>
 </div>

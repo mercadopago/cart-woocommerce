@@ -34,19 +34,19 @@ class Cron
         add_filter('cron_schedules', function ($schedules) {
             $schedules['5minutes'] = array(
                 'interval' => 300,
-                'display'  => __('Every 5 minutes')
+                'display'  => __('Every 5 minutes', 'woocommerce-mercadopago')
             );
             $schedules['10minutes'] = array(
                 'interval' => 600,
-                'display'  => __('Every 10 minutes')
+                'display'  => __('Every 10 minutes', 'woocommerce-mercadopago')
             );
             $schedules['15minutes'] = array(
                 'interval' => 900,
-                'display'  => __('Every 15 minutes')
+                'display'  => __('Every 15 minutes', 'woocommerce-mercadopago')
             );
             $schedules['30minutes'] = array(
                 'interval' => 1800,
-                'display'  => __('Every 30 minutes')
+                'display'  => __('Every 30 minutes', 'woocommerce-mercadopago')
             );
 
             return $schedules;

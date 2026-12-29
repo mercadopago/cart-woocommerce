@@ -23,6 +23,7 @@ describe.each(['source', 'minified'])('Native notices layout (%s)', assetVariant
   let intersectionObserver;
   let rect;
   let originalIntersectionObserver;
+  const originalAbortController = window.AbortController;
   let originalWidth;
   let originalPushState;
   let originalReplaceState;
@@ -72,7 +73,7 @@ describe.each(['source', 'minified'])('Native notices layout (%s)', assetVariant
     originalURL = window.location.href;
     originalHistoryState = window.history.state;
     window.history.replaceState(null, '', '/wp-admin/index.php');
-    fetch = jest.fn(() => Promise.resolve({ ok: true }));
+    fetch = jest.fn(() => Promise.resolve({ text: () => Promise.resolve('{"success":true}') }));
     window.fetch = fetch;
     window.wc_mercadopago_native_notices_params = {
       enabled: '1',
@@ -105,6 +106,7 @@ describe.each(['source', 'minified'])('Native notices layout (%s)', assetVariant
     delete window.wc_mercadopago_native_notices_params;
     delete window.fetch;
     window.IntersectionObserver = originalIntersectionObserver;
+    window.AbortController = originalAbortController;
     window.innerWidth = originalWidth;
     delete document.documentElement.dataset.mpNativeNoticeErrors;
     jest.useRealTimers();
@@ -337,6 +339,32 @@ describe.each(['source', 'minified'])('Native notices layout (%s)', assetVariant
     link.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
     expect(events().map(event => event.event)).toEqual(['view', 'click', 'click']);
     expect(fetch.mock.calls[1][1]).toMatchObject({ keepalive: true, credentials: 'same-origin', method: 'POST' });
+  });
+
+  it.each(['headers', 'body'])('cancels the request while waiting for its %s', async phase => {
+    jest.useFakeTimers();
+    const pending = new Promise(() => {});
+    const readBody = jest.fn(() => pending);
+    fetch.mockReturnValue(phase === 'body' ? Promise.resolve({ text: readBody }) : pending);
+    load();
+    observeNative();
+    await Promise.resolve();
+    const { signal } = fetch.mock.calls[0][1];
+    expect(readBody).toHaveBeenCalledTimes(phase === 'body' ? 1 : 0);
+    jest.advanceTimersByTime(4999);
+    expect(signal.aborted).toBe(false);
+    jest.advanceTimersByTime(1);
+    expect(signal.aborted).toBe(true);
+    expect(events().map(event => event.event)).toEqual(['view']);
+  });
+
+  it.each(['complete', 'rejected'])('releases the deadline when the request is %s', async outcome => {
+    jest.useFakeTimers();
+    if (outcome === 'rejected') fetch.mockRejectedValue(new Error('controlled network failure'));
+    load();
+    observeNative();
+    await jest.advanceTimersByTimeAsync(5000);
+    expect(fetch.mock.calls[0][1].signal.aborted).toBe(false);
   });
 
   it('preserves the native notice when telemetry rejects or throws', async () => {
@@ -832,8 +860,8 @@ describe.each(['source', 'minified'])('Native notices layout (%s)', assetVariant
     expect(fetch).not.toHaveBeenCalled();
   });
 
-  it('preserves the CTA default action when the browser has no fetch transport', () => {
-    delete window.fetch;
+  it.each(['fetch', 'AbortController'])('preserves the CTA default action without %s', name => {
+    delete window[name];
     load();
     observeNative();
     const click = new MouseEvent('click', { bubbles: true, cancelable: true });

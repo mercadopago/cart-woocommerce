@@ -13,7 +13,14 @@ import pluginJest from "eslint-plugin-jest";
 export default [
   {
     // Local tooling runs on Node, separately from browser/payment sources.
-    files: ["scripts/quality-core.js", "scripts/quality-gate.js", "scripts/quality/**/*.js", "tooling-tests/quality-gate/**/*.cjs"],
+    files: [
+      "bin/check-plugin-zip.js",
+      "webpack.config.js",
+      "scripts/quality-core.js",
+      "scripts/quality-gate.js",
+      "scripts/quality/**/*.js",
+      "tooling-tests/quality-gate/**/*.cjs",
+    ],
     languageOptions: {
       sourceType: "commonjs",
       ecmaVersion: 2022,

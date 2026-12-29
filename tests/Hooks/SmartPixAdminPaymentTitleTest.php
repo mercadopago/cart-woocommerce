@@ -78,6 +78,17 @@ class SmartPixAdminPaymentTitleTest extends TestCase
         $this->assertSame('Configured Pix', $this->hooks->adminPaymentMethodTitle('Configured Pix', PixGateway::ID));
     }
 
+    public function testGivenAnAdminScreenWithoutAnIdWhenReadingThePixTitleThenItIsUnchanged(): void
+    {
+        WP_Mock::userFunction('is_admin', ['return' => true]);
+        WP_Mock::userFunction('wp_doing_ajax', ['return' => false]);
+        WP_Mock::userFunction('get_current_screen', ['return' => null]);
+        $this->nativeOrder();
+        $this->metadata->shouldNotReceive('getPaymentContract');
+
+        $this->assertSame('Pix', $this->hooks->adminPaymentMethodTitle('Pix', PixGateway::ID));
+    }
+
     public function testGivenACardGatewayWhenReadingItsTitleThenSmartPixDoesNotInspectOrRenameIt(): void
     {
         $this->metadata->shouldNotReceive('getPaymentContract');

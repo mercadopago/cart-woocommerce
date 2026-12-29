@@ -54,6 +54,10 @@ class StoreTranslationsTest extends TestCase
     {
         $translations = $this->buildStoreTranslations();
 
+        $this->assertSame(
+            '<strong>' . self::CARD_CHECKOUT_CONTEXT . '|Choose the number of installments to complete the payment</strong>',
+            $translations->checkoutErrorMessages['installments_required']
+        );
         $cardCheckoutCopy = array_merge(
             [
                 $translations->customCheckout['card_installments_label'],
@@ -62,7 +66,7 @@ class StoreTranslationsTest extends TestCase
                 $translations->commonMessages['cho_form_error'],
                 $translations->buyerRefusedMessages['buyer_cc_rejected_invalid_installments'],
             ],
-            array_values($translations->checkoutErrorMessages),
+            array_values(array_diff_key($translations->checkoutErrorMessages, ['installments_required' => true])),
             array_values($translations->checkoutErrorMessagesV2)
         );
 

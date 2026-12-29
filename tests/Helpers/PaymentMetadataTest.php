@@ -8,6 +8,14 @@ use MercadoPago\Woocommerce\Helpers\PaymentMetadata;
 
 class PaymentMetadataTest extends TestCase
 {
+    public function testLegacySnapshotPreservesOrdersReferencesWithoutChangingLegacyValueTypes(): void
+    {
+        $this->assertSame(123, PaymentMetadata::preserveOrderPaymentIds('456', 123));
+        $this->assertSame('123, PPPAYTESTA', PaymentMetadata::preserveOrderPaymentIds('456, PPPAYTESTA', '123'));
+        $this->assertSame('PPPAYTESTA', PaymentMetadata::preserveOrderPaymentIds('PPPAYTESTA', ''));
+        $this->assertSame('123, PPPAYTESTA', PaymentMetadata::preserveOrderPaymentIds('PPPAYTESTA', '123, PPPAYTESTA'));
+    }
+
     public function setUp(): void
     {
         WP_Mock::setUp();

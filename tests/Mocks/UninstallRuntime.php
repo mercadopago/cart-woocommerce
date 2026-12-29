@@ -60,6 +60,11 @@ function delete_option($name)
     return true;
 }
 
+function wp_parse_url($url, $component = -1)
+{
+    return parse_url($url, $component);
+}
+
 function wp_json_encode($value)
 {
     return json_encode($value);

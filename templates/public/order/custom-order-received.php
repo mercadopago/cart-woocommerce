@@ -7,7 +7,7 @@
  * @var string $total_paid_amount
  * @var string $transaction_amount
  * @var string $total_diff_cost
- * @var string $installment_amount
+ * @var string|null $installment_amount
  * @var float $installments
  *
  * @see \MercadoPago\Woocommerce\Gateways\CustomGateway
@@ -24,26 +24,30 @@ if (!defined('ABSPATH')) {
         <tfoot>
             <tr>
                 <th style="width: 55.5%;">
-                    <?= esc_html($title_installment_cost); ?>
+                    <?php echo esc_html($title_installment_cost); ?>
                 </th>
 
                 <td class="order_details">
-                    <?= esc_html($total_diff_cost); ?>
+                    <?php echo esc_html($total_diff_cost); ?>
                 </td>
             </tr>
 
             <tr>
                 <th style="width: 55.5%;">
-                    <?= esc_html($title_installment_total); ?>
+                    <?php echo esc_html($title_installment_total); ?>
                 </th>
 
                 <td class="order_details">
-                    <?= esc_html($total_paid_amount); ?>
+                    <?php echo esc_html($total_paid_amount); ?>
+                    <?php if ($installments > 0) : ?>
                     (
-                        <?= esc_html($installments); ?>
-                        <?= esc_html($text_installments); ?>
-                        <?= esc_html($installment_amount); ?>
+                        <?php echo esc_html($installments); ?>
+                        <?php echo esc_html($text_installments); ?>
+                        <?php if ($installment_amount !== null) : ?>
+                            <?php echo esc_html($installment_amount); ?>
+                        <?php endif; ?>
                     )
+                    <?php endif; ?>
                 </td>
             </tr>
         </tfoot>

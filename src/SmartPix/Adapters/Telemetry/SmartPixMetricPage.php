@@ -13,8 +13,10 @@ final class SmartPixMetricPage
 {
     public static function current(string $storeUrl): ?string
     {
-        if ((defined('DOING_CRON') && DOING_CRON) || (defined('WP_CLI') && WP_CLI)
-            || (defined('WC_API_REQUEST') && WC_API_REQUEST)) {
+        if (
+            (defined('DOING_CRON') && DOING_CRON) || (defined('WP_CLI') && WP_CLI)
+            || (defined('WC_API_REQUEST') && WC_API_REQUEST)
+        ) {
             return null;
         }
         return self::fromRequest(
@@ -27,11 +29,13 @@ final class SmartPixMetricPage
     public static function fromRequest(array $server, string $storeUrl, bool $endpointRequest = false): ?string
     {
         $request = $server['REQUEST_URI'] ?? null;
-        if (!is_string($request) || strlen($request) > 4096 || strpos($request, '/') !== 0
-            || strpos($request, '//') === 0) {
+        if (
+            !is_string($request) || strlen($request) > 4096 || strpos($request, '/') !== 0
+            || strpos($request, '//') === 0
+        ) {
             return null;
         }
-        $parts = parse_url($request);
+        $parts = wp_parse_url($request);
         if (!is_array($parts)) {
             return null;
         }
@@ -54,17 +58,21 @@ final class SmartPixMetricPage
     /** Same origin only. Discard query/fragment and normalize private path identifiers. */
     public static function sanitize($page, string $storeUrl): ?string
     {
-        if (!is_string($page) || strlen($page) > 4096 || preg_match('/[\x00-\x20\\\\]/', $page)
-            || self::origin($page) === null || self::origin($page) !== self::origin($storeUrl)) {
+        if (
+            !is_string($page) || strlen($page) > 4096 || preg_match('/[\x00-\x20\\\\]/', $page)
+            || self::origin($page) === null || self::origin($page) !== self::origin($storeUrl)
+        ) {
             return null;
         }
-        $parts = parse_url($page);
+        $parts = wp_parse_url($page);
         $rawPath = $parts['path'] ?? '/';
         $path = rawurldecode($rawPath);
         // Reject encoded separators, contact data and ambiguous paths rather than leaking them.
-        if (preg_match('/%(?:2f|5c|25)/i', $rawPath)
+        if (
+            preg_match('/%(?:2f|5c|25)/i', $rawPath)
             || preg_match('#\A/[A-Za-z0-9._~{}/-]*\z#D', $path) !== 1
-            || strpos($path, '//') !== false) {
+            || strpos($path, '//') !== false
+        ) {
             return null;
         }
         $segments = explode('/', $path);
@@ -80,9 +88,11 @@ final class SmartPixMetricPage
                 $segments[] = '';
                 break;
             }
-            if (preg_match('/\A(?:[0-9]+|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\z/iD', $segment)
+            if (
+                preg_match('/\A(?:[0-9]+|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})\z/iD', $segment)
                 || preg_match('/\A(?:wc_order_|APP_USR-|TEST-)/i', $segment)
-                || strlen($segment) > 64) {
+                || strlen($segment) > 64
+            ) {
                 $segments[$index] = '{id}';
             }
         }
@@ -92,11 +102,13 @@ final class SmartPixMetricPage
 
     private static function origin(string $url): ?string
     {
-        $parts = parse_url($url);
-        if (!is_array($parts) || isset($parts['user']) || isset($parts['pass'])
+        $parts = wp_parse_url($url);
+        if (
+            !is_array($parts) || isset($parts['user']) || isset($parts['pass'])
             || !isset($parts['scheme'], $parts['host'])
             || !in_array(strtolower($parts['scheme']), ['http', 'https'], true)
-            || preg_match('/\A[A-Za-z0-9.\[\]:-]+\z/D', $parts['host']) !== 1) {
+            || preg_match('/\A[A-Za-z0-9.\[\]:-]+\z/D', $parts['host']) !== 1
+        ) {
             return null;
         }
         $scheme = strtolower($parts['scheme']);

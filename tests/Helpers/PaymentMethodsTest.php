@@ -123,4 +123,96 @@ class PaymentMethodsTest extends TestCase
 
         $this->assertEquals('', $result);
     }
+
+    /** @dataProvider walletAvailability */
+    public function testEnabledGatewayIncludesWalletOnlyWhenItsButtonIsAvailable(bool $walletEnabled, array $expected): void
+    {
+        $gateway = Mockery::mock('WC_Payment_Gateway');
+        $gateway->id = 'woo-mercado-pago-custom';
+        $gateway->shouldReceive('get_option')->once()->with('enabled')->andReturn('yes');
+        $gateway->shouldReceive('getWalletButtonEnabled')->once()->withNoArgs()->andReturn($walletEnabled);
+        $registry = $this->availableGatewayRegistry([$gateway]);
+        $wc = Mockery::mock('WooCommerce');
+        $wc->shouldReceive('payment_gateways')->twice()->withNoArgs()->andReturn($registry);
+        WP_Mock::userFunction('WC')->twice()->withNoArgs()->andReturn($wc);
+
+        $this->assertSame($expected, $this->paymentMethods->getEnabledPaymentMethods());
+        $this->assertSame(1, $registry->reads);
+    }
+
+    public function walletAvailability(): array
+    {
+        return [
+            'gateway and wallet enabled' => [true, ['woo-mercado-pago-custom', 'woo-mercado-pago-wallet-button']],
+            'only gateway enabled' => [false, ['woo-mercado-pago-custom']],
+        ];
+    }
+
+    public function testAnEmptyGatewayResultIsReadAgainWhenAvailabilityChanges(): void
+    {
+        $gateway = new class {
+            public string $id = 'bank-transfer';
+
+            public function get_option(string $key): string
+            {
+                return $key === 'enabled' ? 'yes' : '';
+            }
+        };
+        $registry = $this->availableGatewayRegistry([]);
+        $wc = Mockery::mock('WooCommerce');
+        $wc->shouldReceive('payment_gateways')->times(4)->withNoArgs()->andReturn($registry);
+        WP_Mock::userFunction('WC')->times(4)->withNoArgs()->andReturn($wc);
+
+        $this->assertSame([], $this->paymentMethods->getEnabledPaymentMethods());
+        $registry->gateways = [$gateway];
+        $this->assertSame(['bank-transfer'], $this->paymentMethods->getEnabledPaymentMethods());
+        $this->assertSame(2, $registry->reads);
+    }
+
+    private function availableGatewayRegistry(array $gateways): object
+    {
+        return new class ($gateways) {
+            public array $gateways;
+            public int $reads = 0;
+
+            public function __construct(array $gateways)
+            {
+                $this->gateways = $gateways;
+            }
+
+            public function get_available_payment_gateways(): array
+            {
+                $this->reads++;
+                return $this->gateways;
+            }
+        };
+    }
+
+    public function testTicketPlacesExpandInOrderAndKeepTheStandalonePaymentMethod(): void
+    {
+        $methods = [
+            [
+                'id' => 'boleto',
+                'payment_places' => [
+                    ['payment_option_id' => 'bank', 'name' => 'Bank', 'thumbnail' => 'https://example.test/bank.png'],
+                    ['payment_option_id' => 'store', 'name' => 'Store', 'thumbnail' => 'https://example.test/store.png'],
+                ],
+            ],
+            ['id' => 'ticket', 'name' => 'Ticket', 'secure_thumbnail' => 'https://example.test/ticket.png'],
+        ];
+
+        $this->assertSame([
+            ['id' => 'boleto_bank', 'value' => 'boleto_bank', 'rowText' => 'Bank', 'img' => 'https://example.test/bank.png', 'alt' => 'Bank'],
+            ['id' => 'boleto_store', 'value' => 'boleto_store', 'rowText' => 'Store', 'img' => 'https://example.test/store.png', 'alt' => 'Store'],
+            ['id' => 'ticket', 'value' => 'ticket', 'rowText' => 'Ticket', 'img' => 'https://example.test/ticket.png', 'alt' => 'Ticket'],
+        ], $this->paymentMethods->treatTicketPaymentMethods($methods));
+    }
+
+    public function testEmptyTicketPlacesDoNotInventASelectableLocation(): void
+    {
+        $this->assertSame([], $this->paymentMethods->treatTicketPaymentMethods([]));
+        $this->assertSame([], $this->paymentMethods->treatTicketPaymentMethods([
+            ['id' => 'boleto', 'payment_places' => []],
+        ]));
+    }
 }

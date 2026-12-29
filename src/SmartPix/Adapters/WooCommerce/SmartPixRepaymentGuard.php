@@ -89,6 +89,7 @@ final class SmartPixRepaymentGuard
             return;
         }
 
+        // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- WooCommerce renders this translated processing notice through its notice template.
         throw new Exception(__(
             'We are processing your Pix via Open Finance payment. Your order remains pending until the payment is confirmed.',
             'woocommerce-mercadopago'

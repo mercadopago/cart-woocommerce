@@ -29,7 +29,7 @@ if (!defined('ABSPATH')) {
 ?>
 
 <p class="mp-details-title">
-    <?= esc_html($title_purchase_pix); ?>
+    <?php echo esc_html($title_purchase_pix); ?>
 </p>
 
 <div class="mp-details-pix">
@@ -37,33 +37,33 @@ if (!defined('ABSPATH')) {
 
         <div class="mp-col-md-4">
 
-            <img src="<?= esc_html($img_pix); ?>" class="mp-details-pix-img"/>
+            <img src="<?php echo esc_html($img_pix); ?>" class="mp-details-pix-img"/>
 
             <p class="mp-details-pix-title">
-                <?= esc_html($title_how_to_pay); ?>
+                <?php echo esc_html($title_how_to_pay); ?>
             </p>
             <ul class="mp-steps-congrats mp-pix-left">
                 <li class="mp-details-list">
                     <p class="mp-details-pix-number-p">1</p>
-                    <p class="mp-details-list-description"><?= esc_html($step_one); ?></p>
+                    <p class="mp-details-list-description"><?php echo esc_html($step_one); ?></p>
                 </li>
                 <li class="mp-details-list">
                     <p class="mp-details-pix-number-p">
                         2
                     </p>
-                    <p class="mp-details-list-description"><?= esc_html($step_two); ?></p>
+                    <p class="mp-details-list-description"><?php echo esc_html($step_two); ?></p>
                 </li>
                 <li class="mp-details-list">
                     <p class="mp-details-pix-number-p">
                         3
                     </p>
-                    <p class="mp-details-list-description"><?= esc_html($step_three); ?></p>
+                    <p class="mp-details-list-description"><?php echo esc_html($step_three); ?></p>
                 </li>
                 <li class="mp-details-list">
                     <p class="mp-details-pix-number-p">
                         4
                     </p>
-                    <p class="mp-details-list-description"><?= esc_html($step_four); ?></p>
+                    <p class="mp-details-list-description"><?php echo esc_html($step_four); ?></p>
                 </li>
             </ul>
 
@@ -72,31 +72,31 @@ if (!defined('ABSPATH')) {
         <div class="mp-col-md-8 mp-text-center mp-pix-right">
             <p class="mp-details-pix-amount">
                 <span class="mp-details-pix-qr">
-                    <?= esc_html($text_amount); ?>
+                    <?php echo esc_html($text_amount); ?>
                 </span>
                 <span class="mp-details-pix-qr-value">
-                    <?= esc_html($amount); ?>
+                    <?php echo esc_html($amount); ?>
                 </span>
             </p>
             <p class="mp-details-pix-qr-title">
-                <?= esc_html($text_scan_qr); ?>
+                <?php echo esc_html($text_scan_qr); ?>
             </p>
-            <img data-cy="qrcode-pix" class="mp-details-pix-qr-img" src="data:image/jpeg;base64,<?= esc_html($qr_base64); ?>" alt="Qr code"/>
+            <img data-cy="qrcode-pix" class="mp-details-pix-qr-img" src="data:image/jpeg;base64,<?php echo esc_html($qr_base64); ?>" alt="Qr code"/>
             <p class="mp-details-pix-qr-subtitle">
-                <?= esc_html($text_time_qr_one); ?><?php esc_html_e($qr_date_expiration, 'woocommerce-mercadopago'); ?>
+                <?php echo esc_html($text_time_qr_one . $qr_date_expiration); ?>
             </p>
             <div class="mp-details-pix-container">
                 <p class="mp-details-pix-qr-description">
-                    <?= esc_html($text_description_qr); ?>
+                    <?php echo esc_html($text_description_qr); ?>
                 </p>
                 <div class="mp-row-checkout-pix-container">
-                    <input id="mp-qr-code" value="<?= esc_html($qr_code); ?>" class="mp-qr-input"></input>
+                    <input id="mp-qr-code" value="<?php echo esc_html($qr_code); ?>" class="mp-qr-input"></input>
 
                     <button
                         onclick="copy_qr_code()"
                         class="mp-details-pix-button"
                     >
-                        <?= esc_html($text_button); ?>
+                        <?php echo esc_html($text_button); ?>
                     </button>
 
                     <script>

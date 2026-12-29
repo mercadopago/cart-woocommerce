@@ -185,21 +185,25 @@ class CoreNotificationRefundAccumulationTest extends TestCase
         };
     }
 
-    public function testFirstDeliveryAddsTheRefundPersistingPendingMarkerThenTotalThenDone(): void
+    /** @testWith ["r-1", 10]
+     *            ["1", 1]
+     */
+    public function testFirstDeliveryAddsTheRefundPersistingPendingMarkerThenTotalThenDone(string $refundId, float $amount): void
     {
+        $markerKey = '_mp_refund_applied_999_' . $refundId;
         $this->db = ['meta' => [self::PAYMENT_KEY => $this->paymentRow(15)]];
         $order    = $this->requestOrder([self::PAYMENT_KEY => $this->paymentRow(15)]);
         $this->lock->shouldReceive('acquire')->once()->with(28, 3)->andReturn(self::LOCK);
         $this->lock->shouldReceive('release')->once()->with(self::LOCK)->andReturn(true);
         $this->lock->shouldReceive('assertOwned')->atLeast()->times(3)->with(self::LOCK);
 
-        $this->notification->updatePaymentDetails($order, $this->data());
+        $this->notification->updatePaymentDetails($order, $this->data($refundId, $amount));
 
-        $this->assertSame('done:10', $this->db['meta'][self::MARKER_KEY]);
-        $this->assertStringContainsString('[Refund 25]', $this->db['meta'][self::PAYMENT_KEY]);
-        $this->assertSame([self::MARKER_KEY, self::PAYMENT_KEY, self::MARKER_KEY], $this->db['writes'], 'pending marker, total, done');
-        $this->assertStringContainsString('[Refund 25]', $order->state['meta'][self::PAYMENT_KEY]);
-        $this->assertSame('done:10', $order->state['meta'][self::MARKER_KEY]);
+        $this->assertSame('done:' . $amount, $this->db['meta'][$markerKey]);
+        $this->assertStringContainsString('[Refund ' . (15 + $amount) . ']', $this->db['meta'][self::PAYMENT_KEY]);
+        $this->assertSame([$markerKey, self::PAYMENT_KEY, $markerKey], $this->db['writes'], 'pending marker, total, done');
+        $this->assertStringContainsString('[Refund ' . (15 + $amount) . ']', $order->state['meta'][self::PAYMENT_KEY]);
+        $this->assertSame('done:' . $amount, $order->state['meta'][$markerKey]);
     }
 
     public function testConcurrentRefundOfAnotherPaymentIsNotLostAndTheTotalComesFromTheFreshRead(): void

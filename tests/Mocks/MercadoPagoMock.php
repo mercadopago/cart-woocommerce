@@ -59,9 +59,6 @@ use MercadoPago\Woocommerce\IO\Downloader;
 use MercadoPago\Woocommerce\Libraries\Logs\Transports\File;
 use MercadoPago\Woocommerce\Libraries\Logs\Transports\Remote;
 use MercadoPago\Woocommerce\SuperToken\SuperTokenPaymentProcessor;
-use MercadoPago\Woocommerce\SuperToken\SuperTokenValidator;
-use MercadoPago\Woocommerce\SuperToken\Adapters\DefaultSuperTokenTransactionFactory;
-use MercadoPago\Woocommerce\SuperToken\Adapters\OrderMetadataSuperTokenWriter;
 use Mockery;
 use Mockery\MockInterface;
 
@@ -81,6 +78,7 @@ class MercadoPagoMock
         $mock->hooks = Mockery::mock(Hooks::class);
         $mock->hooks->admin = Mockery::mock(Admin::class);
         $mock->hooks->blocks = Mockery::mock(Blocks::class);
+        $mock->hooks->blocks->shouldReceive('registerFastPaymentsCartAmount')->byDefault();
         $mock->hooks->cart = Mockery::mock(CartHook::class);
         $mock->hooks->checkout = Mockery::mock(Checkout::class);
         $mock->hooks->endpoints = Mockery::mock(Endpoints::class);
@@ -195,12 +193,8 @@ class MercadoPagoMock
         // Non-Pix payments end an earlier Smart Pix attempt; a no-op for orders without one.
         $mock->orderMetadata->shouldReceive('endSmartPixAttempt')->byDefault()->andReturnNull();
 
-        // Super Token processor (real service, mirrors Dependencies wiring)
-        $mock->superTokenPaymentProcessor = new SuperTokenPaymentProcessor(
-            new SuperTokenValidator(),
-            new DefaultSuperTokenTransactionFactory(),
-            new OrderMetadataSuperTokenWriter($mock->orderMetadata)
-        );
+        // Gateway tests stub this service boundary; Orders integration tests compose it for real.
+        $mock->superTokenPaymentProcessor = Mockery::mock(SuperTokenPaymentProcessor::class);
 
         // Country mocks
         $mock->country = Mockery::mock(Country::class);

@@ -51,6 +51,10 @@ class MPCardForm {
             document.dispatchEvent(new CustomEvent('mp_sdk_instance_ready'));
         }
 
+        // Without the card fields (Fast Payments in the Mercado Pago row, card row off) the SDK mount
+        // fails, and the SDK then returns that failed instance to every later cardForm() of the page.
+        if (!this.hasCardFields()) return undefined;
+
         return new Promise((resolve, reject) => {
             this.createTimeoutToWaitInitCardForm(reject);
 
@@ -74,6 +78,10 @@ class MPCardForm {
             this.sendMetric('MP_CARDFORM_ERROR', parsedError, 'mp_custom_checkout_security_fields_client');
             console.error('Mercado Pago cardForm error: ', parsedError);
         });
+    }
+
+    hasCardFields() {
+        return !!document.getElementById(this.getCardFormConfig().cardNumber.id);
     }
 
     createTimeoutToWaitInitCardForm(reject = () => {}) {
@@ -159,7 +167,8 @@ class MPCardForm {
                 resolve();
             },
             onFormMounted: (error) => {
-                this.formMounted = true;
+                // The SDK also calls this when the mount failed; unmount() throws in that case.
+                this.formMounted = !error;
                 document.dispatchEvent(new CustomEvent('mp_card_form_mounted'));
                 resolve();
 

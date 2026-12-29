@@ -4,7 +4,9 @@ namespace MercadoPago\Woocommerce\Tests\Blocks;
 
 use MercadoPago\Woocommerce\Blocks\BasicBlock;
 use MercadoPago\Woocommerce\Gateways\BasicGateway;
+use MercadoPago\Woocommerce\Helpers\Template;
 use MercadoPago\Woocommerce\Tests\Traits\SetNotAccessibleProperty;
+use WP_Mock;
 
 if (!defined('ABSPATH')) {
     exit;
@@ -37,11 +39,37 @@ class BasicBlockTest extends BlockTestCase
         $this->assertSame(['enabled' => false], $this->block->getScriptParams()['fast_payments']);
     }
 
+    /**
+     * Classic and Order Pay: the row renders its own Super Token list only when the card row is not on
+     * the page, hidden and outside WooCommerce's `payment_box` (shown by checkout.js in a store with a
+     * single payment method).
+     *
+     * @testWith [true]
+     *           [false]
+     */
+    public function testRowRendersItsOwnHiddenListOnlyWithoutTheCardRow(bool $withoutCard): void
+    {
+        $html = Template::html('public/checkouts/basic-checkout-container', array_merge($this->gateway->getPaymentFieldsParams(), [
+            'fast_payments'      => true,
+            'fast_payments_host' => $withoutCard
+                ? ['amount' => 100.5, 'currency_ratio' => 0.5, 'fast_payments_order_pay_amount' => '50.25'] : null,
+        ]));
+
+        $this->assertStringContainsString('mp-fp-cho-pro-loader', $html);
+        $expected = $withoutCard ? 1 : 0;
+        $this->assertSame($expected, substr_count($html, '<div data-fp-cho-pro-host style="display:none;">'));
+        $this->assertSame($expected, substr_count($html, '<div id="mp-checkout-super-token-root" style="display:none;">'));
+        $this->assertSame($expected, substr_count($html, 'id="mp-amount"'));
+        $this->assertSame($expected, substr_count($html, 'data-mp-fast-payments-order-pay-amount="50.25"'));
+        $this->assertStringNotContainsString('payment_box', $html);
+    }
+
     public function testBasicScriptUsesItsOwnAssetAndWooCommerceDependencies(): void
     {
+        WP_Mock::expectActionAdded('wp_enqueue_scripts', [$this->gateway, 'registerFastPaymentsScriptsWithoutCard'], 1);
         // The validation store (wc-blocks-data-store, wp-data) backs the Fast Payments finalization.
         $this->assertScriptContract('wc_mercadopago_basic_blocks', 'basic.block.js', 'basic.block.asset.php', [
-            'react', 'wc-blocks-checkout', 'wc-blocks-data-store', 'wc-blocks-registry', 'wc-settings', 'wp-data',
+            'wc-blocks-checkout', 'wc-blocks-data-store', 'wc-blocks-registry', 'wc-settings', 'wp-data',
             'wp-element', 'wp-html-entities',
         ]);
     }

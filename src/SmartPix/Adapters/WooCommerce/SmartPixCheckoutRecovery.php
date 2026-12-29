@@ -76,9 +76,11 @@ final class SmartPixCheckoutRecovery
             return null;
         }
         $order = wc_get_order((int) $orderId);
-        if (!$order instanceof WC_Order || $order->get_payment_method() !== PixGateway::ID
+        if (
+            !$order instanceof WC_Order || $order->get_payment_method() !== PixGateway::ID
             || $this->metadata->getPaymentContract($order) !== OrderMetadata::PAYMENT_CONTRACT_ORDERS_SMART_PIX_V1
-            || ((int) $order->get_customer_id() !== 0 && (int) $order->get_customer_id() !== $userId)) {
+            || ((int) $order->get_customer_id() !== 0 && (int) $order->get_customer_id() !== $userId)
+        ) {
             return null;
         }
         if (!in_array($order->get_status(), ['pending', 'on-hold'], true)) {

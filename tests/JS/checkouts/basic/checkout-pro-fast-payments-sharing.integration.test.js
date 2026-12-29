@@ -507,6 +507,7 @@ describe('Checkout Pro and cards over the actual shared Super Token runtime', ()
     jest.clearAllTimers();
     const form = document.querySelector('form');
     form.id = 'order_review';
+    form.querySelector('#mp-amount').dataset.mpFastPaymentsOrderPayAmount = '17.08';
     form.classList.remove('checkout');
     document.getElementById('billing_email').remove();
     document.body.classList.add('woocommerce-order-pay');
@@ -517,7 +518,7 @@ describe('Checkout Pro and cards over the actual shared Super Token runtime', ()
     document.querySelector(SELECTORS.basicRadio).checked = true;
     orderPay.startDecision();
     await advance();
-    expect(sdk.authenticator.mock.calls[0].slice(0, 2)).toEqual(['150.00', 'buyer@example.test']);
+    expect(sdk.authenticator.mock.calls[0].slice(0, 2)).toEqual(['17.08', 'buyer@example.test']);
     await resolveMethods();
     expect(orderPay.hostBox()).not.toBeNull();
     orderPay.unhost();

@@ -3,11 +3,11 @@ import { registerPaymentMethod } from '@woocommerce/blocks-registry';
 import { getSetting } from '@woocommerce/settings';
 import { useEffect, useRef, useState } from '@wordpress/element';
 import { decodeEntities } from '@wordpress/html-entities';
-import { addDiscountAndCommission, handleCartTotalChange, removeDiscountAndCommission } from './helpers/cart-update.helper';
+import { addDiscountAndCommission, handleCartTotalChange, readFastPaymentsCartAmount, removeDiscountAndCommission } from './helpers/cart-update.helper';
 import { VALIDATION_STORE_KEY } from '@woocommerce/block-data';
-import { select } from '@wordpress/data';
+import { select, useSelect } from '@wordpress/data';
 import { extensionCartUpdate } from '@woocommerce/blocks-checkout';
-import { beginSuperTokenAttempt } from './helpers/super-token-attempt.helper';
+import { beginSuperTokenAttempt, readSuperTokenAmount } from './helpers/super-token-attempt.helper';
 
 import RowImageSelect from './components/RowImageSelect';
 
@@ -32,15 +32,20 @@ const Content = (props) => {
   const { eventRegistration, emitResponse, onSubmit, checkoutStatus, activePaymentMethod } = props;
   const { onPaymentSetup, onCheckoutSuccess, onCheckoutFail } = eventRegistration;
   const [totalValue, setTotalValue] = useState(null);
+  const cartTotal = props.billing.cartTotal.value;
+  const fastPaymentsAmount = useSelect(
+    (selectStore) => readFastPaymentsCartAmount(selectStore('wc/store/cart')?.getCartData?.(), cartTotal),
+    [cartTotal]
+  );
   const contentRef = useRef(null);
   const pendingCardholderFocus = useRef(null);
   // The Super Token attempt in progress (super-token-attempt.helper.js); any other one is obsolete.
   const superTokenAttempt = useRef(null);
 
   useEffect(() => () => {
-    // A late SDK answer after the block unmounts must not touch the shared runtime.
+    // An authorization belongs to the cart quote it started with.
     superTokenAttempt.current = null;
-  }, []);
+  }, [fastPaymentsAmount]);
 
   useEffect(() => {
     if (activePaymentMethod !== paymentMethodName) {
@@ -101,8 +106,8 @@ const Content = (props) => {
   }, [onPaymentSetup]);
 
   useEffect(() => {
-    if (props.billing.cartTotal.value == totalValue) {
-      handleCartTotalChange(props.billing.cartTotal.value, props.billing.currency, settings.params.currencyRatio)
+    if (cartTotal == totalValue) {
+      handleCartTotalChange(cartTotal, props.billing.currency, settings.params.currencyRatio, fastPaymentsAmount)
     } else {
       addDiscountAndCommission(extensionCartUpdate, paymentMethodName)
         .then((result) => {
@@ -112,7 +117,7 @@ const Content = (props) => {
           console.error(error);
         });
     }
-  }, [props.billing.cartTotal.value, totalValue]);
+  }, [cartTotal, totalValue, fastPaymentsAmount]);
 
   useEffect(() => {
     const beginAttempt = (paymentMethods) => beginSuperTokenAttempt({
@@ -149,6 +154,11 @@ const Content = (props) => {
 
       switch (document.querySelector('#mp_checkout_type')?.value) {
         case 'super_token': {
+          const appliedAmount = readSuperTokenAmount(document.querySelector('#mercadopago-utilities'));
+          const sdkAmount = window.mpSuperTokenAuthenticator?.getAmountUsed?.();
+          if (!fastPaymentsAmount || appliedAmount !== fastPaymentsAmount || (sdkAmount != null && sdkAmount !== fastPaymentsAmount)) {
+            return rejectIncompleteSuperToken();
+          }
           // Prefer the unified refactored finalization; fall back to the legacy inline flow if the
           // refactored bundle or its instances are absent, so the checkout never breaks. On success
           // we break (not return) to keep the common success tail that assembles
@@ -340,6 +350,7 @@ const Content = (props) => {
         });
       }
       if (checkoutType === 'super_token') {
+        paymentMethodData['mercadopago_custom[amount]'] = readSuperTokenAmount(checkoutInputs);
         paymentMethodData['mercadopago_custom[fast_payments_ab_variant]'] = telemetryVariant;
       }
 
@@ -363,7 +374,7 @@ const Content = (props) => {
     });
 
     return () => unsubscribe();
-  }, [onPaymentSetup]);
+  }, [onPaymentSetup, fastPaymentsAmount]);
 
   useEffect(() => {
     return () => {

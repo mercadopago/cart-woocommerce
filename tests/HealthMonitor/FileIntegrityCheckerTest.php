@@ -22,16 +22,31 @@ class FileIntegrityCheckerTest extends TestCase
     /** Controls the hash_file() namespace override defined at the bottom of this file. */
     public static bool $throwHashException = false;
 
+    public static ?string $failedManifestReadPath = null;
+
+    public static array $failedManifestReads = [];
+
     private string $tempDir;
 
     private FileIntegrityChecker $checker;
 
     private \Mockery\MockInterface $datadogMock;
 
+    private array $previousDatadogInstance;
+
+    private array $previousMercadoPagoGlobal;
+
     public function setUp(): void
     {
         parent::setUp();
         WP_Mock::setUp();
+
+        $this->previousMercadoPagoGlobal = array_key_exists('mercadopago', $GLOBALS)
+            ? ['mercadopago' => $GLOBALS['mercadopago']]
+            : [];
+        $instances = new \ReflectionProperty(Singleton::class, 'instances');
+        $instances->setAccessible(true);
+        $this->previousDatadogInstance = array_intersect_key($instances->getValue(null), [Datadog::class => true]);
 
         $this->tempDir = sys_get_temp_dir() . '/mp-integrity-test-' . uniqid();
         mkdir($this->tempDir, 0755, true);
@@ -47,7 +62,11 @@ class FileIntegrityCheckerTest extends TestCase
         $this->addToAssertionCount(Mockery::getContainer()->mockery_getExpectationCount());
         $this->clearDatadogMock();
         $this->cleanTempDir($this->tempDir);
-        unset($GLOBALS['mercadopago']);
+        if (array_key_exists('mercadopago', $this->previousMercadoPagoGlobal)) {
+            $GLOBALS['mercadopago'] = $this->previousMercadoPagoGlobal['mercadopago'];
+        } else {
+            unset($GLOBALS['mercadopago']);
+        }
         WP_Mock::tearDown();
         Mockery::close();
         parent::tearDown();
@@ -149,6 +168,30 @@ class FileIntegrityCheckerTest extends TestCase
         $this->assertEmpty($result['files']);
     }
 
+    public function testRunIgnoresAManifestReadFailureAfterTheFileChecks(): void
+    {
+        $this->createManifest(['missing.js' => 'expected-hash']);
+        $this->mockPluginDirPath();
+        $this->datadogMock->shouldNotReceive('sendEvent');
+
+        $this->assertSame(['status' => 'tampered', 'files' => ['missing.js']], $this->checker->run());
+
+        $previousPath = self::$failedManifestReadPath;
+        $previousReads = self::$failedManifestReads;
+        self::$failedManifestReadPath = $this->tempDir . '/integrity-manifest.json';
+        self::$failedManifestReads = [];
+
+        try {
+            $this->assertTrue(is_file(self::$failedManifestReadPath));
+            $this->assertTrue(is_readable(self::$failedManifestReadPath));
+            $this->assertSame(['status' => 'ok', 'files' => []], $this->checker->run());
+            $this->assertSame([self::$failedManifestReadPath], self::$failedManifestReads);
+        } finally {
+            self::$failedManifestReadPath = $previousPath;
+            self::$failedManifestReads = $previousReads;
+        }
+    }
+
     /** Entrada de diretório no manifesto é detectada como tampered */
     public function testRunDetectsDirectoryEntryAsTampered(): void
     {
@@ -187,6 +230,38 @@ class FileIntegrityCheckerTest extends TestCase
     // -------------------------------------------------------------------------
     // runWithRateLimit() — transients + Datadog
     // -------------------------------------------------------------------------
+
+    public function testRunWithRateLimitReportsInitialTransientFailureWithoutWritingState(): void
+    {
+        $this->datadogMock = $this->mockDatadog();
+        $this->checker = new FileIntegrityChecker();
+        $events = [];
+        $reads = [];
+        $writes = [];
+        $message = 'Rate limit storage is unavailable';
+
+        $this->datadogMock->shouldReceive('sendEvent')->andReturnUsing(static function (...$arguments) use (&$events): void {
+            $events[] = $arguments;
+        });
+        WP_Mock::userFunction('get_transient', [
+            'return' => static function ($name) use (&$reads, $message) {
+                $reads[] = $name;
+                throw new \RuntimeException($message);
+            },
+        ]);
+        WP_Mock::userFunction('set_transient', [
+            'return' => static function (...$arguments) use (&$writes): bool {
+                $writes[] = $arguments;
+                return true;
+            },
+        ]);
+
+        $this->checker->runWithRateLimit();
+
+        $this->assertSame(['mp_health_integrity_checked'], $reads);
+        $this->assertSame([], $writes);
+        $this->assertSame([['mp_file_integrity_checker_error', 'true', $message]], $events);
+    }
 
     /** TC-FI-08 — segunda chamada dentro da hora é ignorada */
     public function testRunWithRateLimitSkipsWhenTransientIsAlreadySet(): void
@@ -359,6 +434,7 @@ class FileIntegrityCheckerTest extends TestCase
         $reflection->setAccessible(true);
         $current = $reflection->getValue(null);
         unset($current[Datadog::class]);
+        $current += $this->previousDatadogInstance;
         $reflection->setValue(null, $current);
     }
 
@@ -385,6 +461,15 @@ class FileIntegrityCheckerTest extends TestCase
 // without modifying production code.
 // -----------------------------------------------------------------------------
 namespace MercadoPago\Woocommerce\HealthMonitor;
+
+function file_get_contents(string $path, ...$arguments)
+{
+    if ($path === \MercadoPago\Woocommerce\Tests\HealthMonitor\FileIntegrityCheckerTest::$failedManifestReadPath) {
+        \MercadoPago\Woocommerce\Tests\HealthMonitor\FileIntegrityCheckerTest::$failedManifestReads[] = $path;
+        return false;
+    }
+    return \file_get_contents($path, ...$arguments);
+}
 
 function hash_file(string $algo, string $path)
 {

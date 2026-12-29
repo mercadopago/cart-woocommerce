@@ -23,6 +23,15 @@ Consumers receive only validation and the `smart_transfer` projection, never the
 response or direct access to the authenticator session.
 Do not remove generation checks, ESC/CVV handling or event-handler dependency injection.
 
+CVV error feedback tolerates partially customized DOM: each label, input wrapper,
+helper and message slot is optional when showing or clearing feedback. The existing
+container still receives its error state, and available children are updated independently.
+With the secure field still mounted, a valid SDK event clears any prior error
+even when a feedback element is missing. A required CVV is accepted locally
+only when the event belongs to the current SDK mount and the same host and
+iframe remain connected. SDK messages stay in plain text with translated copy
+and the helper's ARIA label.
+
 Saved-method and CVV interaction origins come from their DOM host, independently
 of the page metrics context. Selection includes the existing DOM ID for the coordinated
 Melidata client; CHO Pro uses `chopro_` IDs for select/place-order and
@@ -64,7 +73,10 @@ plugin release. Plugins still using local scripts cannot be migrated through CDN
 The transitional CSS retains v2 selectors for independently cached old JS; it does not
 restore a v2 implementation. Browser cache combinations still require visual homologation.
 
-The runtime JavaScript and CSS share stamp `1.2.16`, independent of the plugin and Scripts package versions.
+The runtime JavaScript and CSS share stamp `1.2.18`, independent of the plugin and Scripts package versions.
+`adapters/checkout/ChoProHostGuard.ts` keeps the Checkout Pro row's hosted list on screen for
+plugins 8.11.0/8.11.1 when WooCommerce swaps the payment boxes on a click on the selected row; it is inert
+where the plugin publishes `wc_mercadopago_checkout_pro_fast_payments_params.host_guard`.
 The runtime sends Datadog row and confirmed CHO Pro assignment; absent
 assignment remains `ab_variant: "not_available"`, while `js_version` identifies its code. External Melidata collection and old loader events can still reflect old cookies
 or lack a version. Do not reinterpret them as proof of which UI rendered.
@@ -99,7 +111,7 @@ NGINX route. Future A/B winners are promoted to `v1/`; only challengers get new 
 
 The runtime safeguards CDN CSS with `ensureSuperTokenCss`: five seconds for the original
 link, one versioned corrective link in the same folder and five seconds for its result.
-The build emits the stamp as a CSS string (`--mp-super-token-loader-version:"1.2.16"`),
+The build emits the stamp as a CSS string (`--mp-super-token-loader-version:"1.2.18"`),
 so WebKit does not serialize a multi-dot numeric token sequence with `/**/` separators.
 The reader removes paired string quotes or those empty separators in legacy unquoted
 values, then compares the complete version. Comments inside a string stay literal.

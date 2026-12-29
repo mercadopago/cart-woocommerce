@@ -177,6 +177,40 @@ class PixOrderStatusLockTest extends TestCase
             $this->assertContains($exception->getReason(), ['busy', 'unavailable', 'lost']);
         }
     }
+
+    public function testAcquisitionWithoutVerifiableConnectionReleasesTheDatabaseLock(): void
+    {
+        $connection = new FakeNamedLockConnection(11);
+        $connection->connectionResult = 'unavailable';
+        $lock = new PixOrderStatusLock($connection);
+
+        try {
+            $lock->acquire(9);
+            self::fail('An unverifiable connection was admitted.');
+        } catch (OrderStatusLockException $failure) {
+            self::assertSame('unavailable', $failure->getReason());
+            self::assertSame(1, $connection->releaseCalls);
+            self::assertSame([], FakeNamedLockServer::$owners);
+            self::assertFalse($lock->isHeld(9));
+        }
+    }
+
+    public function testNonNumericOwnerNeverAuthorizesAnEffect(): void
+    {
+        $connection = new FakeNamedLockConnection(11);
+        $lock = new PixOrderStatusLock($connection);
+        $held = $lock->acquire(9);
+        $connection->ownerResult = 'unavailable';
+
+        try {
+            $lock->assertOwned($held);
+            self::fail('An unverifiable lock owner was admitted.');
+        } catch (OrderStatusLockException $failure) {
+            self::assertSame('lost', $failure->getReason());
+        } finally {
+            self::assertTrue($lock->release($held));
+        }
+    }
 }
 
 class FakeNamedLockServer
@@ -202,6 +236,12 @@ class FakeNamedLockConnection
     public int $getLockCalls = 0;
 
     public bool $failGetLock = false;
+
+    public ?string $connectionResult = null;
+
+    public ?string $ownerResult = null;
+
+    public int $releaseCalls = 0;
 
     private int $connectionId;
 
@@ -234,12 +274,13 @@ class FakeNamedLockConnection
             return '1';
         }
         if (strpos($query, 'CONNECTION_ID()') !== false) {
-            return (string) $this->connectionId;
+            return $this->connectionResult ?? (string) $this->connectionId;
         }
         if (preg_match("/IS_USED_LOCK\('([^']+)'/", $query, $m)) {
-            return isset(FakeNamedLockServer::$owners[$m[1]]) ? (string) FakeNamedLockServer::$owners[$m[1]] : null;
+            return $this->ownerResult ?? (isset(FakeNamedLockServer::$owners[$m[1]]) ? (string) FakeNamedLockServer::$owners[$m[1]] : null);
         }
         if (preg_match("/RELEASE_LOCK\('([^']+)'/", $query, $m)) {
+            $this->releaseCalls++;
             if ((FakeNamedLockServer::$owners[$m[1]] ?? null) === $this->connectionId) {
                 unset(FakeNamedLockServer::$owners[$m[1]]);
                 return '1';

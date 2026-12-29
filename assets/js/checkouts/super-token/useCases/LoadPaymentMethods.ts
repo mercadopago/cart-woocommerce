@@ -42,7 +42,7 @@ export class LoadPaymentMethods {
   private readonly registry: PaymentMethodRegistry;
 
   constructor(config: SuperTokenDomainConfig) {
-    this.catalog = new PaymentMethodCatalog(config.paymentMethodsOrder);
+    this.catalog = new PaymentMethodCatalog(config.paymentMethodsOrder, config.siteId);
     this.registry = new PaymentMethodRegistry(config);
   }
 

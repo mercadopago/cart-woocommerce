@@ -16,6 +16,7 @@ use MercadoPago\Woocommerce\SmartPix\Adapters\Telemetry\SmartPixEnvironment;
 use MercadoPago\Woocommerce\SmartPix\Adapters\Telemetry\SmartPixTelemetry;
 use MercadoPago\Woocommerce\SmartPix\Contracts\SmartPixMetricSink;
 use MercadoPago\Woocommerce\SmartPix\Adapters\Telemetry\SmartPixMetricSchema;
+use MercadoPago\Woocommerce\Tests\Mocks\DirectAccessTestTrait;
 use Mockery;
 use PHPUnit\Framework\TestCase;
 use WC_Order;
@@ -24,6 +25,13 @@ use WP_Mock;
 
 class RealSmartPixOrderClientTest extends TestCase
 {
+    use DirectAccessTestTrait;
+
+    public function testDirectAccessWithoutWordPressStopsExecution(): void
+    {
+        $this->assertDirectAccessIsBlocked('src/SmartPix/Adapters/Http/RealSmartPixOrderClient.php');
+    }
+
     /** @dataProvider contractDiagnosticProvider */
     public function testHttpSuccessReportsTheExactRejectedFieldOnlyInServerDiagnostics(bool $query, string $field, string $expected): void
     {

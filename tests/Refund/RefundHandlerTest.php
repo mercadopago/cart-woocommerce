@@ -19,6 +19,7 @@ use WP_Mock;
  */
 class RefundHandlerTest extends TestCase
 {
+    use \MercadoPago\Woocommerce\Tests\Traits\TransactionMetadataMock;
     use WoocommerceMock;
     use \MercadoPago\Woocommerce\Tests\Order\UsesPaymentEvidence;
     use MockeryPHPUnitIntegration;
@@ -29,6 +30,48 @@ class RefundHandlerTest extends TestCase
     private $mercadopagoMock;
     private $sellerConfig;
     private bool $userCanManageWoocommerce = true;
+
+    /** @dataProvider unsupportedOrdersContextProvider */
+    public function testOrdersContextIsReportedWithoutRefundingThroughPayments(array $storedMetadata): void
+    {
+        foreach ($storedMetadata as $key => $values) {
+            $this->order->shouldReceive('get_meta')->with($key, false)->andReturn($values);
+        }
+        $this->order->shouldReceive('get_id')->once()->andReturn(75);
+        $this->order->shouldNotReceive('update_meta_data', 'save', 'save_meta_data');
+        $this->requester->shouldNotReceive('get', 'post', 'put');
+        $this->sellerConfig->shouldNotReceive('getCredentialsAccessToken');
+        $loggedContext = null;
+        $this->mercadopagoMock->logs->file = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Logs\Transports\File::class);
+        $this->mercadopagoMock->logs->file->shouldReceive('error')->once()
+            ->with('Refund processing failed - Invalid Request', Mockery::type('string'), Mockery::type('array'))
+            ->andReturnUsing(static function ($message, $source, array $context) use (&$loggedContext): void {
+                $loggedContext = $context;
+            });
+        $this->mockDatadogError('400', 'Invalid Request');
+        try {
+            $this->refundHandler->processRefund(10.0);
+            $this->fail('Orders context reached the legacy refund route.');
+        } catch (RefundException $exception) {
+            $context = $exception->getLoggingContext();
+            $this->assertSame(400, $exception->getCode());
+            $this->assertSame(75, $context['order_id']);
+            $this->assertSame('orders_context', $context['context']['reason']);
+            $this->assertArrayNotHasKey('payment_id', $context);
+            $this->assertSame($context, $loggedContext);
+        }
+    }
+
+    public static function unsupportedOrdersContextProvider(): array
+    {
+        return [
+            'mixed Payments and Orders references' => [['_Mercado_Pago_Payment_IDs' => ['123, PPPAYTESTA']]],
+            'prepared Orders attempt with a numeric payment' => [[
+                '_Mercado_Pago_Payment_IDs' => ['123'],
+                '_mp_fast_payments_order_attempts' => [\MercadoPago\Woocommerce\Tests\Order\Support\TransactionMetadataStore::attempt()],
+            ]],
+        ];
+    }
 
     private array $balances = [];
 
@@ -94,6 +137,7 @@ class RefundHandlerTest extends TestCase
 
         $this->requester = Mockery::mock(Requester::class);
         $this->order = Mockery::mock('WC_Order');
+        $this->mockLegacyTransactionMetadata($this->order);
         $this->order->shouldReceive('read_meta_data')->with(true)->byDefault();
 
         // Add default expectation for _currency_ratio metadata
@@ -1277,7 +1321,7 @@ class RefundHandlerTest extends TestCase
 
     public function testFullRefundOnRenewalUsesRenewalPaymentId(): void
     {
-        $renewalPaymentId = 'RENEWAL-PAY-9001';
+        $renewalPaymentId = '9001';
         $accessToken      = 'TEST-ACCESS-TOKEN';
 
         $this->expectVerifiedPayments($renewalPaymentId);
@@ -1303,7 +1347,7 @@ class RefundHandlerTest extends TestCase
 
     public function testPartialRefundOnRenewalUsesRenewalPaymentId(): void
     {
-        $renewalPaymentId = 'RENEWAL-PAY-9001';
+        $renewalPaymentId = '9001';
         $accessToken      = 'TEST-ACCESS-TOKEN';
 
         $this->expectVerifiedPayments($renewalPaymentId);
@@ -1345,8 +1389,8 @@ class RefundHandlerTest extends TestCase
 
     public function testRenewalRefundNeverReadsParentPaymentId(): void
     {
-        $renewalPaymentId = 'RENEWAL-PAY-9001';
-        $parentPaymentId  = 'PARENT-PAY-1001';
+        $renewalPaymentId = '9001';
+        $parentPaymentId  = '1001';
         $accessToken      = 'TEST-ACCESS-TOKEN';
 
         $this->expectVerifiedPayments($renewalPaymentId);
@@ -1382,6 +1426,7 @@ class RefundHandlerTest extends TestCase
     public function testIdempotencyKeyIsDeterministic(): void
     {
         $order = Mockery::mock('WC_Order');
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_id')->andReturn(7);
         $handler = new RefundHandler($this->requester, $order, $this->mercadopagoMock);
 
@@ -1402,6 +1447,7 @@ class RefundHandlerTest extends TestCase
     public function testIdempotencyKeyChangesWithPriorRefundedTotal(): void
     {
         $order = Mockery::mock('WC_Order');
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_id')->andReturn(7);
         $handler = new RefundHandler($this->requester, $order, $this->mercadopagoMock);
 

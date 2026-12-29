@@ -32,6 +32,7 @@ class OrderMetadataTest extends TestCase
     public function setUp(): void
     {
         $this->orderMetaMock = Mockery::mock(OrderMeta::class);
+        $this->orderMetaMock->shouldReceive('get')->with(Mockery::any(), '_Mercado_Pago_Payment_IDs', false)->andReturn([])->byDefault();
         $this->orderMock = Mockery::mock('WC_Order');
         $this->orderMock->shouldReceive('get_id')->andReturn(1)->byDefault();
 
@@ -78,6 +79,92 @@ class OrderMetadataTest extends TestCase
         $this->orderMetaMock->shouldReceive('get')->with($this->orderMock, '_used_gateway')->andReturn('test_gateway');
         $result = $this->orderMetadata->getUsedGatewayData($this->orderMock);
         $this->assertEquals('test_gateway', $result);
+    }
+
+    /** @dataProvider transactionPaymentHistoryProvider */
+    public function testTransactionPaymentReaderIncludesOrdersWithoutChangingLegacyReader(
+        array $storedValues,
+        string $history,
+        array $expectedTransactions,
+        array $expectedLegacy
+    ): void {
+        $rows = array_map(static function ($value): WC_Meta_Data {
+            return new WC_Meta_Data(['key' => '_Mercado_Pago_Payment_IDs', 'value' => $value]);
+        }, $storedValues);
+        $this->orderMock->shouldReceive('get_meta')->twice()->with('_Mercado_Pago_Payment_IDs', false)->andReturn($rows);
+        $this->orderMock->shouldReceive('get_meta')->twice()->with('PAYMENT_ID: DATE', true)->andReturn($history);
+        $this->orderMock->shouldNotReceive('update_meta_data', 'save', 'save_meta_data');
+        $metadata = new OrderMetadata(new OrderMeta(), $this->logsMock);
+
+        $this->assertSame($expectedTransactions, $metadata->getTransactionPaymentIds($this->orderMock));
+        $this->assertSame($expectedLegacy, $metadata->getPaymentIds($this->orderMock));
+    }
+
+    public static function transactionPaymentHistoryProvider(): array
+    {
+        return [
+            'mixed rows preserve Orders and recover numeric history' => [
+                ['123, PPPAYTESTA', ['456', 'PPPAYTESTA', 'invalid', 12.5]],
+                "456: 2026-11-01T10:00:00.000-04:00,\n789: 2026-11-02T10:00:00.000-04:00,\nPPPAYOLD: 2026-11-03T10:00:00.000-04:00",
+                ['123', 'PPPAYTESTA', '456', '789'],
+                ['123', '456', '789'],
+            ],
+            'historical Payments without a current snapshot' => [
+                [], "123: 2026-11-01T10:00:00.000-04:00,\n123: 2026-11-02T10:00:00.000-04:00", ['123'], ['123'],
+            ],
+            'Orders payments are excluded from the legacy reader' => [
+                ['PPPAYTESTA'], '', ['PPPAYTESTA'], [],
+            ],
+            'no transaction metadata' => [[], '', [], []],
+        ];
+    }
+
+    /** @dataProvider transactionOrderReferencesProvider */
+    public function testTransactionOrderReaderKeepsOnlyDistinctOrderReferences(array $storedValues, array $expected): void
+    {
+        $rows = array_map(static function ($value): WC_Meta_Data {
+            return new WC_Meta_Data(['key' => '_Mercado_Pago_Order_IDs', 'value' => $value]);
+        }, $storedValues);
+        $this->orderMock->shouldReceive('get_meta')->once()->with('_Mercado_Pago_Order_IDs', false)->andReturn($rows);
+        $this->orderMock->shouldNotReceive('update_meta_data', 'save', 'save_meta_data');
+        $metadata = new OrderMetadata(new OrderMeta(), $this->logsMock);
+
+        $this->assertSame($expected, $metadata->getTransactionOrderIds($this->orderMock));
+    }
+
+    public static function transactionOrderReferencesProvider(): array
+    {
+        return [
+            'mixed rows deduplicate Orders without treating payments as Orders' => [
+                ['PPORDTESTA, PPORDTESTB', ['PPORDTESTA', 'PPPAYTESTA', '123', 'invalid']],
+                ['PPORDTESTA', 'PPORDTESTB'],
+            ],
+            'no Orders metadata' => [[], []],
+            'payment references cannot populate the Orders index' => [['PPPAYTESTA, 123'], []],
+        ];
+    }
+
+    public function testLegacyAppendPreservesOrdersPaymentReferences(): void
+    {
+        $this->orderMetaMock->shouldReceive('get')->with($this->orderMock, '_Mercado_Pago_Payment_IDs', false)->andReturn(['123, PPPAYTESTA']);
+        $this->orderMetaMock->shouldReceive('add')->once()->with($this->orderMock, '_Mercado_Pago_Payment_IDs', '456, PPPAYTESTA');
+        $this->orderMetadata->setPaymentsIdData($this->orderMock, '456');
+    }
+
+    public function testLegacyReplacementPreservesOrdersPaymentReferences(): void
+    {
+        $this->orderMetaMock->shouldReceive('get')->with($this->orderMock, '_Mercado_Pago_Payment_IDs', false)->andReturn(['123, PPPAYTESTA']);
+        $this->orderMetaMock->shouldReceive('update')->once()->with($this->orderMock, '_Mercado_Pago_Payment_IDs', '456, PPPAYTESTA');
+        $this->assertTrue($this->orderMetadata->replacePaymentIds($this->orderMock, ['456']));
+    }
+
+    public function testSelectingTheLatestLegacyPaymentDoesNotEraseOrdersReferences(): void
+    {
+        $this->orderMetaMock->shouldReceive('get')->with($this->orderMock, 'PAYMENT_ID: DATE')
+            ->andReturn("123: 2026-11-01T10:00:00.000-04:00,\n456: 2026-11-02T10:00:00.000-04:00");
+        $this->orderMetaMock->shouldReceive('get')->with($this->orderMock, '_Mercado_Pago_Payment_IDs', false)->andReturn(['PPPAYTESTA']);
+        $this->orderMetaMock->shouldReceive('update')->once()->with($this->orderMock, '_Mercado_Pago_Payment_IDs', '456, PPPAYTESTA');
+        $this->invokePrivateMethod($this->orderMetadata, 'updateLatestPaymentId', [$this->orderMock]);
     }
 
     public function testGetIsProductionModeData()
@@ -1753,6 +1840,25 @@ class OrderMetadataTest extends TestCase
         $paymentData = ['id' => '', 'date_created' => '2024-03-20T10:00:00.000-04:00'];
         $result = $this->invokePrivateMethod($this->orderMetadata, 'extractPaymentId', [$paymentData]);
         $this->assertNull($result);
+    }
+
+    public function testExtractPaymentIdWithEmptyValueInIndexedArray()
+    {
+        $this->assertNull($this->invokePrivateMethod($this->orderMetadata, 'extractPaymentId', [['']]));
+    }
+
+    /**
+     * hasMetadataField finds a value only inside an existing, non-empty field.
+     */
+    public function testHasMetadataFieldRequiresTheValueInsideAnExistingField()
+    {
+        $this->orderMock->shouldReceive('get_meta')->with('empty')->andReturn('');
+        $this->orderMock->shouldReceive('get_meta')->with('other')->andReturn('[Amount 10]');
+        $this->orderMock->shouldReceive('get_meta')->with('refunded')->andReturn('[Amount 10]/[Refund 5]');
+
+        $this->assertFalse($this->orderMetadata->hasMetadataField($this->orderMock, 'empty', '[Refund'));
+        $this->assertFalse($this->orderMetadata->hasMetadataField($this->orderMock, 'other', '[Refund'));
+        $this->assertTrue($this->orderMetadata->hasMetadataField($this->orderMock, 'refunded', '[Refund'));
     }
 
     /**

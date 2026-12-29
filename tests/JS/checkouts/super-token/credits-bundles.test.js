@@ -7,6 +7,16 @@ const VARIANTS = [
   ['local', () => jest.requireActual('../../../../build/super-token/bootstrap.ts.js')],
 ];
 const THUMBNAIL = '/assets/images/icons/icon-credits-fast-payment.svg';
+const MLC_INSTALLMENTS = [
+  {
+    installments: 1,
+    installment_rate: 0.928,
+    installment_amount: '100928',
+    total_amount: '100928',
+    labels: ['TNA_10,00%|CAE_10,80%|TIM_0,83%|ITE_0,066%|MLC_FRENCH'],
+    consumer_credits: { conditions: {} },
+  },
+];
 
 describe.each(VARIANTS)('Fast Payment Credits in the generated %s bundle', (variant, loadVariant) => {
   let runtime;
@@ -74,18 +84,69 @@ describe.each(VARIANTS)('Fast Payment Credits in the generated %s bundle', (vari
     ])[0].name).toBe('Mercado Crédito');
   });
 
-  test('Given MLC, Then Credits stays excluded', async () => {
+  test('Given MLC and an SDK Credits offer with its rates, Then the generated entry keeps Mercado Crédito', async () => {
     await loadBundle('MLC');
-    expect(window.mpSuperTokenOrderAndDecorate([
-      { id: 'consumer_credits', type: 'digital_currency', installments: [] },
-    ])).toEqual([]);
+    const installments = MLC_INSTALLMENTS;
+    const result = window.mpSuperTokenOrderAndDecorate([
+      { id: 'consumer_credits', type: 'digital_currency', installments },
+    ]);
+    expect(result).toHaveLength(1);
+    expect(result[0].name).toBe('Mercado Crédito');
+    expect(result[0].thumbnail).toBe(THUMBNAIL);
+    expect(result[0].installments).toBe(installments);
+  });
+
+  test('Given MLC and an SDK Credits offer with incomplete terms, Then the entry removes Credits and reports each reason set once', async () => {
+    const previousFetch = global.fetch;
+    global.fetch = jest.fn(() => Promise.resolve({ ok: true }));
+    try {
+      await loadBundle('MLC');
+      const withoutLabels = [{ ...MLC_INSTALLMENTS[0], labels: undefined }];
+      const withoutTotal = [{ ...MLC_INSTALLMENTS[0], total_amount: '0' }];
+      const withoutConditions = [{ ...MLC_INSTALLMENTS[0], consumer_credits: {} }];
+      const withoutCount = [{
+        ...MLC_INSTALLMENTS[0], installments: undefined, installment_amount: undefined,
+      }];
+      const order = (installments) => window.mpSuperTokenOrderAndDecorate([
+        { id: 'account_money', type: 'account_money' },
+        { id: 'consumer_credits', type: 'digital_currency', installments },
+      ]).map((pm) => pm.id);
+
+      expect(order(withoutLabels)).toEqual(['account_money']);
+      expect(order(withoutLabels)).toEqual(['account_money']);
+      expect(order(withoutTotal)).toEqual(['account_money']);
+      expect(order(withoutConditions)).toEqual(['account_money']);
+      expect(order(withoutCount)).toEqual(['account_money']);
+
+      const discards = global.fetch.mock.calls
+        .filter(([url]) => String(url).endsWith('/super_token_consumer_credits_discarded'))
+        .map(([, request]) => JSON.parse(request.body));
+      expect(discards.map((payload) => payload.value)).toEqual([
+        'missing_labels', 'invalid_total', 'missing_conditions', 'invalid_installment_count',
+      ]);
+      expect(discards.map((payload) => payload.message)).toEqual(['MLC', 'MLC', 'MLC', 'MLC']);
+    } finally {
+      if (previousFetch === undefined) delete global.fetch;
+      else global.fetch = previousFetch;
+    }
   });
 
   test.each([
-    ['MLB', 'Mercado Parcelado'],
-    ['MLM', 'Mercado Crédito'],
-  ])('Given %s, When Credits is selected, Then the rendered name is %s and the due date keeps its bold markers', async (siteId, expectedName) => {
+    ['MLB', true, 'Mercado Parcelado'],
+    ['MLM', true, 'Mercado Crédito'],
+    ['MLC', true, 'Mercado Crédito'],
+    ['MLC', false, 'Mercado Crédito'],
+  ])('Given %s with plugin rate labels %s, When Credits is selected, Then the rendered name is %s and the due date keeps its bold markers', async (siteId, withPluginLabels, expectedName) => {
     await loadBundle(siteId, {
+      ...(siteId === 'MLC' ? {
+        intl: 'es-CL',
+        currency: 'CLP',
+        ...(withPluginLabels ? {
+          cae_mlc_text: 'CAE',
+          interest_rate_mlc_text: 'Tasa de interés mensual',
+          total_cost_mlc_text: 'Costo total del crédito',
+        } : {}),
+      } : {}),
       consumer_credits_due_date: 'La primera mensualidad <b>vence el</b>',
       months_abbreviated: { nov: 'nov' },
       input_title: { installments: 'Meses' },
@@ -115,7 +176,10 @@ describe.each(VARIANTS)('Fast Payment Credits in the generated %s bundle', (vari
         id: 'consumer_credits',
         type: 'digital_currency',
         next_due_date: '2026-11-17',
-        installments: [{
+        installments: siteId === 'MLC' ? [
+          { installments: 1, installment_rate: 0.928, installment_amount: '100928', total_amount: '100928', labels: ['TNA_10,00%|CAE_10,80%|TIM_0,83%|ITE_0,066%|MLC_FRENCH'], consumer_credits: { conditions: {} } },
+          { installments: 12, installment_rate: 6.428, installment_amount: '8869', total_amount: '106428', labels: ['TNA_10,00%|CAE_11,51%|TIM_0,83%|ITE_0,066%|MLC_FRENCH'], consumer_credits: { conditions: {} } },
+        ] : [{
           installments: 1,
           installment_rate: 0,
           installment_amount: 20.05,
@@ -127,16 +191,26 @@ describe.each(VARIANTS)('Fast Payment Credits in the generated %s bundle', (vari
       await contract;
       const select = container.querySelector('select');
       expect(select).not.toBeNull();
-      select.value = '1';
-      select.dispatchEvent(new Event('change'));
       const row = container.querySelector('[data-id="consumer_credits"]');
       window.mpSuperTokenPaymentMethods.selectPaymentMethod(row);
       expect(row.getAttribute('aria-selected')).toBe('true');
+      select.value = '1';
+      select.dispatchEvent(new Event('change'));
       expect(row.querySelector('.mp-super-token-payment-method__title').textContent).toBe(expectedName);
       const dueDate = container.querySelector('#mp-consumer-credits-due-date');
       expect(dueDate.textContent).toBe('La primera mensualidad vence el 17/nov.');
       expect([...dueDate.querySelectorAll('b')].map((node) => node.textContent)).toEqual(['vence el', '17/nov']);
       expect(dueDate.textContent).not.toContain('<b>');
+      if (siteId === 'MLC') {
+        const hint = container.querySelector('#mp-consumer-credits-hint');
+        expect(hint.textContent).toBe('CAE 10,80%. Tasa de interés mensual 0,83%. Costo total del crédito $100.928.');
+        expect(hint.style.display).toBe('block');
+        expect(select.options[2].textContent).toBe('12x $8.869 ($106.428)');
+        select.value = '12';
+        select.dispatchEvent(new Event('change'));
+        expect(hint.textContent).toBe('CAE 11,51%. Tasa de interés mensual 0,83%. Costo total del crédito $106.428.');
+        expect(dueDate.textContent).toBe('La primera mensualidad vence el 17/nov.');
+      }
     } finally {
       if (previousSdk === undefined) delete window.mpSdkInstance;
       else window.mpSdkInstance = previousSdk;

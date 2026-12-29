@@ -3,9 +3,15 @@
 namespace MercadoPago\Woocommerce\Tests\Notification;
 
 use Exception;
+use MercadoPago\Woocommerce\Api\Http\HttpResponse;
+use MercadoPago\Woocommerce\Configs\Seller;
+use MercadoPago\Woocommerce\Configs\Store;
 use MercadoPago\Woocommerce\Exceptions\OrderStatusLockException;
 use MercadoPago\Woocommerce\Exceptions\PixCompletionException;
+use MercadoPago\Woocommerce\Exceptions\TransactionLockBusyException;
 use MercadoPago\Woocommerce\Interfaces\MercadoPagoGatewayInterface;
+use MercadoPago\Woocommerce\Helpers\Requester;
+use MercadoPago\Woocommerce\Hooks\OrderMeta;
 use MercadoPago\Woocommerce\Notification\CoreNotification;
 use MercadoPago\Woocommerce\Notification\WebhookNotification;
 use MercadoPago\Woocommerce\Order\PixStatusRetry;
@@ -14,7 +20,9 @@ use MercadoPago\Woocommerce\Libraries\Logs\Transports\File;
 use MercadoPago\Woocommerce\Notification\AbstractNotification;
 use MercadoPago\Woocommerce\Notification\IpnNotification;
 use MercadoPago\Woocommerce\Order\OrderStatus;
+use MercadoPago\Woocommerce\Order\OrderMetadata;
 use MercadoPago\Woocommerce\Tests\Traits\WoocommerceMock;
+use MercadoPago\Woocommerce\Translations\StoreTranslations;
 use Mockery;
 use Mockery\Adapter\Phpunit\MockeryPHPUnitIntegration;
 use Mockery\MockInterface;
@@ -23,6 +31,7 @@ use WC_Order;
 
 class AbstractNotificationTest extends TestCase
 {
+    use \MercadoPago\Woocommerce\Tests\Traits\TransactionMetadataMock;
     use WoocommerceMock;
     use MockeryPHPUnitIntegration;
 
@@ -61,6 +70,7 @@ class AbstractNotificationTest extends TestCase
     public function testProcessStatusDelegatesToOrderStatus(): void
     {
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $data = ['status' => 'approved'];
         $gatewayClass = get_class($this->notification->gateway);
         $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
@@ -76,11 +86,20 @@ class AbstractNotificationTest extends TestCase
     public function testUpdateMetaWritesOrderMetadata(): void
     {
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('update_meta_data')
             ->once()
             ->with('_notification_status', 'approved');
 
         $this->notification->updateMeta($order, '_notification_status', 'approved');
+    }
+
+    public function testLegacyNotificationSnapshotPreservesOrdersPaymentReferences(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_meta')->with('_Mercado_Pago_Payment_IDs', false)->andReturn(['123, PPPAYTESTA']);
+        $order->shouldReceive('update_meta_data')->once()->with('_Mercado_Pago_Payment_IDs', '456, PPPAYTESTA');
+        $this->notification->updateMeta($order, '_Mercado_Pago_Payment_IDs', '456');
     }
 
     public function testSetResponseSendsJsonPayloadAndStatus(): void
@@ -101,6 +120,7 @@ class AbstractNotificationTest extends TestCase
     {
         $data = ['external_reference' => $prefix . '84'];
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         // Legacy notifications only skip Smart Pix Orders contracts (Smart Pix epic).
         $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
         $this->notification->orderStatus->shouldReceive('verifyNotification')->byDefault();
@@ -182,6 +202,7 @@ class AbstractNotificationTest extends TestCase
     {
         $data = ['external_reference' => 'WC-84'] + $notice;
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         // Legacy notifications only skip Smart Pix Orders contracts (Smart Pix epic).
         $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
         $this->notification->orderStatus->shouldReceive('verifyNotification')->byDefault();
@@ -295,6 +316,36 @@ class AbstractNotificationTest extends TestCase
         $this->file->shouldReceive('warning')->once()->withAnyArgs();
         $this->notification->shouldReceive('handleSuccessfulRequestInternal')->andThrow(new OrderStatusLockException('busy'));
         $this->notification->shouldReceive('setResponse')->once()->with(503, Mockery::type('string'));
+
+        try {
+            $this->notification->handleSuccessfulRequest($data);
+        } finally {
+            $mercadopago = $previous;
+        }
+    }
+
+    public function testTransactionContentionAnswers503WithoutQueueingPixRetry(): void
+    {
+        global $mercadopago;
+        $previous = $mercadopago ?? null;
+        $retry = Mockery::mock(PixStatusRetry::class);
+        $retry->shouldNotReceive('enqueue');
+        $mercadopago = (object) ['pixStatusRetry' => $retry];
+
+        $data = ['external_reference' => 'WC-84', 'id' => 'P-123'];
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_id')->andReturn(84);
+        \WP_Mock::userFunction('get_option')->with('_mp_store_identificator', 'WC-')->andReturn('WC-');
+        \WP_Mock::userFunction('wc_get_order')->with(84)->andReturn($order);
+        $this->notification->orderStatus = Mockery::mock(OrderStatus::class);
+        $this->notification->orderStatus->shouldReceive('isOwnedBySmartPixOrders')->with($order)->andReturn(false);
+        $this->notification->orderStatus->shouldReceive('verifyNotification')->once()->with($order, $data)->andReturn(false);
+        $this->file->shouldReceive('info')->twice()->withAnyArgs();
+        $this->file->shouldReceive('warning')->once()->with('Transaction effects are busy.', get_class($this->notification));
+        $this->file->shouldReceive('error')->never();
+        $this->notification->shouldReceive('handleSuccessfulRequestInternal')->once()->with($data, $order)
+            ->andThrow(new TransactionLockBusyException());
+        $this->notification->shouldReceive('setResponse')->once()->with(503, 'Order is being processed, try again');
 
         try {
             $this->notification->handleSuccessfulRequest($data);
@@ -454,5 +505,177 @@ class AbstractNotificationTest extends TestCase
         $this->notification->shouldReceive('handleSuccessfulRequestInternal')->once()->with($data, $original);
         $this->notification->handleSuccessfulRequest($data);
         $this->addToAssertionCount(1);
+    }
+
+    /** @testWith [true]
+     *            [false]
+     */
+    public function testRejectedConventionalEvidenceCannotChangeTheResolvedOrder(bool $resolvedByPrefix): void
+    {
+        $reference = $resolvedByPrefix ? 'WC-142' : 'ORIGINAL-42';
+        $data = ['id' => '81', 'status' => 'approved', 'external_reference' => $reference];
+        $order = $this->readOnlyNotificationOrder($resolvedByPrefix ? 142 : 42, false, $resolvedByPrefix ? null : $reference);
+        \WP_Mock::userFunction('get_option')->with('_mp_store_identificator', 'WC-')->andReturn('WC-');
+        if ($resolvedByPrefix) {
+            \WP_Mock::userFunction('get_option')->with('siteurl')->andReturn('https://synthetic-store.invalid');
+            \WP_Mock::userFunction('wc_get_order')->once()->with(Mockery::on(static fn ($id): bool => $id === 142))->andReturn($order);
+            $this->expectNotificationAttemptLookup([]);
+        } else {
+            \WP_Mock::userFunction('wc_get_order')->never();
+            $this->expectNotificationAttemptLookup([$order]);
+        }
+        $requester = Mockery::mock(Requester::class);
+        $requester->shouldReceive('get')->once()->with('/v1/payments/81', ['Authorization: Bearer synthetic-token'])
+            ->andReturn($this->rejectedNotificationPayment());
+        $this->file->shouldReceive('info');
+        $expectedContext = ['external_reference' => $reference, 'status' => 'approved', 'payment_ids' => ['81']];
+        $this->file->shouldReceive('error')->once()->with(
+            'Payment evidence mismatch', WebhookNotification::class,
+            Mockery::on(static fn ($context): bool => $context === $expectedContext)
+        );
+
+        $this->assertTerminalNotificationResponse(
+            $this->notificationWithRealEvidence($requester),
+            $data,
+            422,
+            'Notification could not be processed'
+        );
+    }
+
+    /** @testWith [false]
+     *            [true]
+     */
+    public function testAttemptResolvedSmartPixOrderKeepsItsNativeReceiverWhenVerificationFails(bool $unavailable): void
+    {
+        $data = ['id' => '81', 'status' => 'approved', 'external_reference' => 'ORIGINAL-42'];
+        $order = $this->readOnlyNotificationOrder(42, true, $data['external_reference']);
+        \WP_Mock::userFunction('get_option')->with('_mp_store_identificator', 'WC-')->andReturn('WC-');
+        \WP_Mock::userFunction('wc_get_order')->never();
+        $this->expectNotificationAttemptLookup([$order]);
+        $requester = Mockery::mock(Requester::class);
+        $requester->shouldReceive('get')->once()->with('/v1/payments/81', ['Authorization: Bearer synthetic-token'])
+            ->andReturn($unavailable ? new HttpResponse(503) : $this->rejectedNotificationPayment());
+        $this->file->shouldReceive('info');
+        $this->file->shouldReceive('error')->never();
+
+        $this->assertTerminalNotificationResponse(
+            $this->notificationWithRealEvidence($requester),
+            $data,
+            200,
+            'Notification ignored'
+        );
+    }
+
+    public function testPrefixCollisionVerifiesTheRecordedSmartPixOrderBeforeIgnoringTheNotification(): void
+    {
+        $data = ['id' => '81', 'status' => 'approved', 'external_reference' => 'WC-142'];
+        $wrong = $this->readOnlyNotificationOrder(142, false, null);
+        $original = $this->readOnlyNotificationOrder(42, true, $data['external_reference']);
+        \WP_Mock::userFunction('get_option')->with('_mp_store_identificator', 'WC-')->andReturn('WC-');
+        \WP_Mock::userFunction('get_option')->with('siteurl')->andReturn('https://synthetic-store.invalid');
+        \WP_Mock::userFunction('wc_get_order')->once()->with(Mockery::on(static fn ($id): bool => $id === 142))->andReturn($wrong);
+        $this->expectNotificationAttemptLookup([$original]);
+        $requester = Mockery::mock(Requester::class);
+        $requester->shouldReceive('get')->twice()->with('/v1/payments/81', ['Authorization: Bearer synthetic-token'])
+            ->andReturn($this->rejectedNotificationPayment());
+        $this->file->shouldReceive('info');
+        $this->file->shouldReceive('error')->never();
+
+        $this->assertTerminalNotificationResponse(
+            $this->notificationWithRealEvidence($requester),
+            $data,
+            200,
+            'Notification ignored'
+        );
+    }
+
+    private function expectNotificationAttemptLookup(array $orders): void
+    {
+        $expected = ['limit' => 2, 'meta_query' => [
+            'relation' => 'OR', ['key' => '_mp_attempt_payment_' . hash('sha256', '81'), 'compare' => 'EXISTS'],
+        ]];
+        \WP_Mock::userFunction('wc_get_orders')->once()
+            ->with(Mockery::on(static fn ($query): bool => $query === $expected))->andReturn($orders);
+    }
+
+    private function readOnlyNotificationOrder(int $id, bool $smartPix, ?string $reference): WC_Order
+    {
+        $metadata = ['is_production_mode' => 'no'];
+        if ($reference !== null) {
+            $metadata['_mp_attempt_payment_' . hash('sha256', '81')] = [
+                'order_id' => (string) $id, 'reference' => $reference, 'currency' => 'BRL',
+                'amount' => 100, 'collector' => '310', 'ratio' => 1,
+            ];
+        }
+        $contract = [];
+        if ($smartPix) {
+            $row = Mockery::mock(\WC_Meta_Data::class);
+            $row->id = 1;
+            $row->value = OrderMetadata::PAYMENT_CONTRACT_ORDERS_SMART_PIX_V1;
+            $contract[] = $row;
+        }
+        $order = Mockery::mock(WC_Order::class);
+        $order->shouldReceive('get_id')->andReturn($id);
+        $order->shouldReceive('get_meta')->andReturnUsing(static function (string $key, bool $single = true) use ($metadata, $contract) {
+            if ($key === '_mp_payment_contract' && !$single) {
+                return $contract;
+            }
+            return $single ? ($metadata[$key] ?? '') : [];
+        });
+        $order->shouldReceive('get_status', 'update_meta_data', 'add_meta_data', 'delete_meta_data',
+            'save', 'save_meta_data', 'set_status', 'update_status', 'payment_complete', 'add_order_note')->never();
+        return $order;
+    }
+
+    private function notificationWithRealEvidence(Requester $requester): WebhookNotification
+    {
+        \WP_Mock::userFunction('wc_create_refund')->never();
+        if (function_exists('wcs_order_contains_renewal')) {
+            \WP_Mock::userFunction('wcs_order_contains_renewal')->andReturn(false);
+        }
+        $requester->shouldReceive('post', 'put', 'delete')->never();
+        $seller = Mockery::mock(Seller::class);
+        $seller->shouldReceive('getCredentialsAccessTokenTest')->andReturn('synthetic-token');
+        $translations = Mockery::mock(StoreTranslations::class);
+        $translations->orderStatus = [];
+        $translations->commonMessages = [];
+        $logs = $this->notification->logs;
+        $metadata = new OrderMetadata(new OrderMeta(), $logs);
+        $status = new OrderStatus($translations, $metadata, $seller, $requester, $logs);
+
+        return new WebhookNotification($this->notification->gateway, $logs, $status, $seller, Mockery::mock(Store::class), $requester);
+    }
+
+    private function rejectedNotificationPayment(): HttpResponse
+    {
+        return new HttpResponse(200, [], '', [
+            'id' => '81', 'status' => 'approved', 'external_reference' => 'UNRELATED-999',
+            'collector_id' => '310', 'currency_id' => 'BRL', 'transaction_amount' => 100,
+            'transaction_amount_refunded' => 0, 'transaction_details' => ['total_paid_amount' => 100],
+            'payment_method_id' => 'visa', 'payment_type_id' => 'credit_card',
+        ]);
+    }
+
+    private function assertTerminalNotificationResponse(WebhookNotification $notification, array $data, int $expectedStatus, string $message): void
+    {
+        $response = null;
+        $status = null;
+        $terminated = new \Error('wp_send_json terminated the request');
+        \WP_Mock::userFunction('wp_send_json')->once()
+            ->andReturnUsing(static function ($payload, $statusCode) use (&$response, &$status, $terminated): void {
+                $response = $payload;
+                $status = $statusCode;
+                throw $terminated;
+            });
+
+        try {
+            $notification->handleSuccessfulRequest($data);
+            $this->fail('The response must terminate notification processing.');
+        } catch (\Error $error) {
+            $this->assertSame($terminated, $error);
+        }
+
+        $this->assertSame($expectedStatus, $status);
+        $this->assertSame(['status' => $expectedStatus, 'message' => $message], $response);
     }
 }

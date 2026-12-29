@@ -226,11 +226,13 @@ class OrderCancellationTelemetry
             ];
             if ($this->observations->recordCancellation($orderId, $transition)) {
                 $reason = $evaluation->reason ?? 'awaiting_evidence';
-                if (!in_array($reason, [
+                if (
+                    !in_array($reason, [
                     'all_known_payments_terminal',
                     'remote_cancellation_confirmed',
                     'smart_pix_reconciliation_allowed',
-                ], true)) {
+                    ], true)
+                ) {
                     $reason = 'awaiting_evidence';
                 }
                 $this->send(self::APPLIED, 'cancelled', $reason, $transition);
@@ -247,8 +249,10 @@ class OrderCancellationTelemetry
         $depth = 0;
         // phpcs:ignore QITStandard.PHP.DebugCode.DebugFunctionFound -- counts nested WC_Abstract_Order::save() frames; no stack data is output or stored.
         foreach (debug_backtrace(DEBUG_BACKTRACE_PROVIDE_OBJECT | DEBUG_BACKTRACE_IGNORE_ARGS) as $frame) {
-            if (($frame['object'] ?? null) === $order && ($frame['class'] ?? null) === WC_Abstract_Order::class
-                && $frame['function'] === 'save') {
+            if (
+                ($frame['object'] ?? null) === $order && ($frame['class'] ?? null) === WC_Abstract_Order::class
+                && $frame['function'] === 'save'
+            ) {
                 $depth++;
             }
         }
@@ -334,8 +338,10 @@ class OrderCancellationTelemetry
                 $confirmed = $transition['confirmed_at'] ?? null;
                 if ($approved === null) {
                     $reason = 'approval_date_missing';
-                } elseif ($started === null || $confirmed === null || $confirmed < $started
-                    || (floor($approved) >= floor($started) && floor($approved) <= floor($confirmed))) {
+                } elseif (
+                    $started === null || $confirmed === null || $confirmed < $started
+                    || (floor($approved) >= floor($started) && floor($approved) <= floor($confirmed))
+                ) {
                     $reason = 'approval_time_ambiguous';
                 } else {
                     $beforeCancellation = $approved < $started;
@@ -365,8 +371,10 @@ class OrderCancellationTelemetry
         }
         $amount = $payment['transaction_amount'] ?? null;
         $refunded = $payment['transaction_amount_refunded'] ?? null;
-        if (!is_numeric($total) || !is_numeric($amount) || !is_numeric($refunded)
-            || !is_finite((float) $total) || !is_finite((float) $amount) || !is_finite((float) $refunded)) {
+        if (
+            !is_numeric($total) || !is_numeric($amount) || !is_numeric($refunded)
+            || !is_finite((float) $total) || !is_finite((float) $amount) || !is_finite((float) $refunded)
+        ) {
             return 'payment_amount_unverified';
         }
         if ((float) $refunded !== 0.0 || ($payment['status_detail'] ?? null) === 'partially_refunded') {

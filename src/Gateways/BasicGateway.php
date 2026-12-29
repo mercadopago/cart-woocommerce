@@ -235,6 +235,8 @@ class BasicGateway extends AbstractGateway
             SmartPixEnvironment::resolve($this->mercadopago->storeConfig) === SmartPixEnvironment::HOMOLOGATION
                 ? Scripts::SMART_PIX_ENV_HOMOLOGATION : Scripts::SMART_PIX_ENV_PRODUCTION
         );
+
+        add_action('wp_enqueue_scripts', [$this, 'registerFastPaymentsScriptsWithoutCard'], 1);
     }
 
     /**
@@ -247,6 +249,9 @@ class BasicGateway extends AbstractGateway
             'other_description'     => $this->storeTranslations['fast_payments_other_description'],
             'mp_icon'               => $this->mercadopago->helpers->url->getImageAsset('icons/icon-other-payment-methods.svg'),
             'default_error_message' => $this->mercadopago->storeTranslations->customCheckout['default_error_message'],
+            // Read by the Super Token runtime's CDN mitigation: this plugin keeps the
+            // hosted list on screen by itself, so that mitigation must not act.
+            'host_guard'            => '1',
         ];
     }
 
@@ -255,8 +260,9 @@ class BasicGateway extends AbstractGateway
      * Blocks params) and processed from it (process_payment()).
      *
      * The Super Token runtime and the saved-method payment belong to the Custom gateway, so it must
-     * be available and not in a subscription context (where Super Token is dequeued; on Order Pay the
-     * decision follows the order being paid). Discount and commission may differ between the two
+     * be registered and not in a subscription context (where Super Token is dequeued; on Order Pay the
+     * decision follows the order being paid). The seller does not need to offer the card row: see
+     * canProcessFastPaymentsWithoutCard(). Discount and commission may differ between the two
      * gateways: the saved-method payment is posted with this gateway chosen, so the order and the
      * authorized amount both carry this gateway's discount/commission before the delegation.
      */
@@ -264,7 +270,50 @@ class BasicGateway extends AbstractGateway
     {
         $customGateway = $this->getCustomGateway();
 
-        return $customGateway && $customGateway->is_available() && $customGateway->isSuperTokenAvailable();
+        return $customGateway
+            && ($customGateway->is_available() || $this->canProcessFastPaymentsWithoutCard($customGateway))
+            && $customGateway->isSuperTokenAvailable();
+    }
+
+    /**
+     * Whether the Custom gateway can process a saved-method payment while the seller keeps the card
+     * row off. It charges with its own currency conversion setting, which that seller may
+     * never have configured: when the two settings would produce different amounts, the row stays as
+     * the regular Checkout Pro.
+     */
+    private function canProcessFastPaymentsWithoutCard(CustomGateway $customGateway): bool
+    {
+        if ($customGateway->isMissingCredentials()) {
+            return false;
+        }
+
+        $currency = $this->mercadopago->helpers->currency;
+
+        return $currency->validateConversion()
+            || $currency->isConversionEnabled($this) === $currency->isConversionEnabled($customGateway);
+    }
+
+    /**
+     * Loads the card and Super Token scripts for this row when the Custom gateway did not register
+     * them itself because the card row is off. Runs before the default priority of wp_enqueue_scripts,
+     * when the cart, the order being paid and the gateways are known, so subscriptions and every other
+     * context rejected by isFastPaymentsEnabled() load nothing. The Blocks checkout registers the
+     * scripts of this gateway even when the seller keeps it off, so its own availability counts too.
+     */
+    public function registerFastPaymentsScriptsWithoutCard(): void
+    {
+        $scripts       = $this->mercadopago->hooks->scripts;
+        $customGateway = $this->getCustomGateway();
+
+        if (
+            !$customGateway || $customGateway->is_available() || !$this->is_available()
+            || !$scripts->isPaymentFormPage() || !$this->isFastPaymentsEnabled()
+        ) {
+            return;
+        }
+
+        $scripts->useSuperTokenWithoutCard();
+        $customGateway->registerCheckoutScripts();
     }
 
     /**
@@ -389,12 +438,29 @@ class BasicGateway extends AbstractGateway
     public function payment_fields(): void
     {
         // Classic only: BasicBlock renders the same template through getPaymentFieldsParams().
+        $fastPayments = $this->isFastPaymentsEnabled();
         $this->mercadopago->hooks->template->getWoocommerceTemplate(
             'public/checkouts/basic-checkout.php',
             array_merge($this->getPaymentFieldsParams(), [
-                'fast_payments' => $this->isFastPaymentsEnabled(),
+                'fast_payments'      => $fastPayments,
+                'fast_payments_host' => $fastPayments ? $this->getFastPaymentsHostParams() : null,
             ])
         );
+    }
+
+    /**
+     * Fields of the row's own Super Token host on Classic and Order Pay; null when the card row is on
+     * the page, since its payment box is the host then and the field ids must stay unique. It follows
+     * the gateways WooCommerce lists, so a card row removed by another plugin counts as absent.
+     */
+    private function getFastPaymentsHostParams(): ?array
+    {
+        $customGateway = $this->getCustomGateway();
+        if (!$customGateway || isset(WC()->payment_gateways()->get_available_payment_gateways()[CustomGateway::ID])) {
+            return null;
+        }
+
+        return $customGateway->getSuperTokenFieldParams();
     }
 
     /**

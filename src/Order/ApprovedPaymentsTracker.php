@@ -3,6 +3,7 @@
 namespace MercadoPago\Woocommerce\Order;
 
 use MercadoPago\Woocommerce\Libraries\Metrics\Datadog;
+use MercadoPago\Woocommerce\SuperToken\TransactionResult;
 use Throwable;
 use WC_Order;
 
@@ -57,6 +58,21 @@ class ApprovedPaymentsTracker
     {
         try {
             $this->recordPayments($order, [self::SMART_PIX_ENTRY => self::SMART_PIX_ENTRY]);
+        } catch (Throwable $exception) {
+            // Observability only.
+        }
+    }
+
+    /** Lists an authenticated Fast Payments approval without interpreting Orders as a Payments payload. */
+    public function recordTransactionApproval(WC_Order $order, TransactionResult $transaction): void
+    {
+        if ($transaction->state() !== 'confirmed' || !TransactionReferences::isOrderPaymentId($transaction->transactionReference())) {
+            return;
+        }
+        try {
+            $data = $transaction->toArray();
+            $type = $data['payment_type_id'] ?? '';
+            $this->recordPayments($order, [$transaction->transactionReference() => is_string($type) && $type !== '' ? $type : 'unknown']);
         } catch (Throwable $exception) {
             // Observability only.
         }

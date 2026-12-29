@@ -23,6 +23,8 @@ import { publishLegacyDelegationSeams } from '@super-token/composition/legacyDel
 import { composeRuntime } from '@super-token/composition/runtimeComposition';
 import { startInitializationResilience } from '@super-token/composition/initializationResilience';
 import { ensureSuperTokenCss } from '@super-token/adapters/platform/ensureSuperTokenCss';
+import { ChoProHostGuard } from '@super-token/adapters/checkout/ChoProHostGuard';
+import type { ChoProHostJQuery } from '@super-token/adapters/checkout/ChoProHostGuard';
 
 // Publish the legacy-delegation seams (synchronous, both modes).
 publishLegacyDelegationSeams();
@@ -58,6 +60,21 @@ const metrics = new CoreMonitorMetricsAdapter(
 
 // Check cached CDN CSS independently; rendering and SDK readiness never await this repair.
 ensureSuperTokenCss(metrics);
+
+// CDN mitigation for plugins 8.11.0/8.11.1: keep the hosted Checkout Pro list on screen
+// when WooCommerce swaps the payment boxes on a click on the selected row. Independent of the SDK
+// and of the composition; inert where the plugin publishes `host_guard`. Never blocks the runtime.
+try {
+  new ChoProHostGuard({
+    document,
+    MutationObserver: window.MutationObserver,
+    jQuery: () => window.jQuery as unknown as ChoProHostJQuery | undefined,
+    pluginGuardsHost: () => !!window.wc_mercadopago_checkout_pro_fast_payments_params?.host_guard,
+    reportRestored: () => metrics.choProHostRestored?.(),
+  }).start();
+} catch (error) {
+  // The checkout keeps working without the mitigation.
+}
 
 if (domainParams) {
   // The SDK watcher must observe the real composition callback. Starting it before this Promise

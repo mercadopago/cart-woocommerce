@@ -19,6 +19,7 @@ use WC_Order;
 
 class PaymentReconciliationTest extends TestCase
 {
+    use \MercadoPago\Woocommerce\Tests\Traits\TransactionMetadataMock;
     use UsesPaymentEvidence;
 
     private OrderMetadata $orderMetadata;
@@ -46,6 +47,7 @@ class PaymentReconciliationTest extends TestCase
         $this->orderStatus = $this->statusUsingEvidence($this->orderMetadata, $this->requester, $this->logs);
         $this->installOwnershipDatabase();
         $this->order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($this->order);
         $this->order->shouldReceive('get_id')->andReturn(75)->byDefault();
         $this->withAttemptStorage($this->order);
         $this->order->shouldReceive('read_meta_data')->with(true)->byDefault();
@@ -74,6 +76,14 @@ class PaymentReconciliationTest extends TestCase
         $this->assertFalse(
             $this->reconciliation->canCancelOrder($this->order, 'WC-75', 'woo-mercado-pago-basic')
         );
+    }
+
+    public function testPreparedOrdersAttemptPreventsCancellationBasedOnLegacySubset(): void
+    {
+        $this->order->shouldReceive('get_meta')->with('_mp_fast_payments_order_attempts', false)->andReturn(['prepared']);
+        $this->orderMetadata->shouldNotReceive('getPaymentIds', 'getPreferenceIds');
+        $this->requester->shouldNotReceive('get', 'put');
+        $this->assertFalse($this->reconciliation->canCancelOrder($this->order, 'WC-75', 'woo-mercado-pago-custom'));
     }
 
     /**
@@ -907,6 +917,7 @@ class PaymentReconciliationTest extends TestCase
     private function inMemoryOrder(array &$storedMetadata): WC_Order
     {
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('read_meta_data')->with(true);
         $order->shouldReceive('get_meta')
             ->andReturnUsing(static function (string $key, bool $single = true) use (&$storedMetadata) {

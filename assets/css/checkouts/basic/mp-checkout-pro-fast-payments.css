@@ -86,7 +86,8 @@
 
 /* ─── Fast Payments list hosted in the row ────────────────────────────────────────────────────── */
 
-#payment .payment_box.mp-fp-cho-pro-host {
+#payment .payment_box.mp-fp-cho-pro-host,
+#payment [data-fp-cho-pro-host] > .mp-fp-cho-pro-host {
   margin-top: 12px;
 }
 

@@ -39,6 +39,7 @@ class ErrorMessagesTest extends TestCase
             return 'A problem was occurred when processing your payment. Please, try again.';
         });
         $this->storeTranslationsMock->commonMessages['cho_form_error'] = '<strong>Your payment was declined because something went wrong</strong><br>Please make sure all the information was entered correctly.';
+        $this->storeTranslationsMock->commonMessages['cho_payment_processing_check_status'] = 'Your payment is still being processed. Check your order status again later.';
         $this->storeTranslationsMock->commonMessages['smart_pix_unavailable'] = 'Smart Pix is temporarily unavailable. Please choose another payment option.';
         $this->storeTranslationsMock->commonMessages['smart_pix_processing_failed'] = 'We could not process your payment. Try again or use another payment method.';
         $this->storeTranslationsMock->commonMessages['smart_pix_existing_pix'] = 'There is already a pending payment for this order. To change the payment method, contact the store.';
@@ -91,6 +92,16 @@ class ErrorMessagesTest extends TestCase
     public function tearDown(): void
     {
         Mockery::close();
+    }
+
+    public function testUnrecordedFastPaymentsOrderUsesTheProcessingNoticeInsteadOfARefusal(): void
+    {
+        $errorMessages = new ErrorMessages($this->storeTranslationsMock);
+
+        $this->assertSame(
+            'Your payment is still being processed. Check your order status again later.',
+            $errorMessages->findErrorMessage('cho_payment_processing_check_status')
+        );
     }
 
     public function testSmartPixUnavailableUsesDedicatedBuyerMessage(): void

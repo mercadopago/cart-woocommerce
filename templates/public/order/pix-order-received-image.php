@@ -17,18 +17,18 @@ if (!defined('ABSPATH')) {
 
 <div class="mp-pix-image-container">
     <div>
-        <img class="mp-pix-image" src="<?= esc_html($qr_code_image) ?>" alt="pix" />
+        <img class="mp-pix-image" src="<?php echo esc_html($qr_code_image) ?>" alt="pix" />
     </div>
 
     <div class="mp-pix-image-date-expiration">
         <small>
-            <?php esc_html_e($expiration_date_text) . esc_html_e($expiration_date, 'woocommerce-mercadopago'); ?>
+            <?php echo esc_html($expiration_date_text . $expiration_date); ?>
         </small>
     </div>
 
     <div class="mp-pix-image-qr-code">
         <p>
-            <?= esc_html($qr_code) ?>
+            <?php echo esc_html($qr_code) ?>
         </p>
     </div>
 </div>

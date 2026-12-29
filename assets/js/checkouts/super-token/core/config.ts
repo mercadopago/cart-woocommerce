@@ -20,6 +20,10 @@ export interface ConsumerCreditsHintCopy {
   noIvaMlm: string;
   tnaMlm: string;
   systemAmortizationMlm: string;
+  // MLC
+  caeMlc: string;
+  interestRateMlc: string;
+  totalCostMlc: string;
   // MLA / default
   cfteaMla: string;
   tnaMla: string;

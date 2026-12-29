@@ -104,6 +104,16 @@ class NotificationFactoryTest extends TestCase
         );
     }
 
+    /** @testWith ["pporder_id", "webhooks"]
+     *            ["pporder.id", "ipn"]
+     */
+    public function testOrdersHintUsesCoreRegardlessOfDeliveryTransport(string $key, string $source): void
+    {
+        $notification = (new NotificationFactory())->createNotificationHandler($this->gateway,
+            [$key => 'PPORDTESTA', 'type' => 'payment', 'topic' => 'merchant_order', 'source_news' => $source]);
+        $this->assertInstanceOf(CoreNotification::class, $notification);
+    }
+
     private function assertCommonDependencies($notification): void
     {
         $this->assertSame($this->gateway, $notification->gateway);

@@ -42,6 +42,12 @@ function formatCartAmount(value, currency, currencyRatio = 1) {
     : formattedAmount;
 }
 
+function readFastPaymentsCartAmount(cart, cartTotal) {
+  const quote = cart?.extensions?.mercadopago_fast_payments;
+  if (!quote || quote.cart_total !== String(cartTotal) || typeof quote.amount !== 'string') return null;
+  return /^\d+(?:\.\d{2})?$/.test(quote.amount) ? quote.amount : null;
+}
+
 async function waitForHandler(getHandler, metric) {
   const WAIT_HANDLER_INTERVAL = 100;
   const MAX_WAIT_HANDLER = 15000;
@@ -61,9 +67,9 @@ async function waitForHandler(getHandler, metric) {
   return handler;
 }
 
-async function handleCartTotalChange(value, currency, currencyRatio = 1) {
+async function handleCartTotalChange(value, currency, currencyRatio = 1, fastPaymentsAmount = null) {
   if (_cartUpdateInProgress) {
-    _pendingCartUpdate = { value, currency, currencyRatio };
+    _pendingCartUpdate = { value, currency, currencyRatio, fastPaymentsAmount };
     return;
   }
 
@@ -110,7 +116,11 @@ async function handleCartTotalChange(value, currency, currencyRatio = 1) {
         errorType: 'mp_super_token_init_error',
       }
     );
-    await superTokenTriggerHandler?.loadSuperToken(updatedAmount);
+    if (superTokenTriggerHandler) {
+      const amountField = document.querySelector('#mercadopago-utilities input[name="mercadopago_custom[amount]"]');
+      if (amountField) amountField.dataset.mpFastPaymentsBlocksAmount = fastPaymentsAmount ?? '';
+      await superTokenTriggerHandler.loadSuperToken(fastPaymentsAmount);
+    }
   } catch (e) {
     if (typeof sendMetric === 'function') {
       sendMetric('error_to_update_cart_total', e?.message || 'Unknown error', "mp_cart_total_change_error");
@@ -121,7 +131,7 @@ async function handleCartTotalChange(value, currency, currencyRatio = 1) {
     if (_pendingCartUpdate !== null) {
       const next = _pendingCartUpdate;
       _pendingCartUpdate = null;
-      handleCartTotalChange(next.value, next.currency, next.currencyRatio);
+      handleCartTotalChange(next.value, next.currency, next.currencyRatio, next.fastPaymentsAmount);
     } else {
       setTimeout(() => window.mpCustomCheckoutHandler?.cardForm?.removeLoadSpinner(), REMOVE_LOAD_SPINNER_DELAY);
     }
@@ -131,6 +141,7 @@ async function handleCartTotalChange(value, currency, currencyRatio = 1) {
 export {
   addDiscountAndCommission,
   formatCartAmount,
+  readFastPaymentsCartAmount,
   handleCartTotalChange,
   removeDiscountAndCommission,
 };

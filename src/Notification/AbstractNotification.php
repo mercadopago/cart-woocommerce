@@ -9,6 +9,7 @@ use MercadoPago\Woocommerce\Configs\Store;
 use MercadoPago\Woocommerce\Exceptions\OrderStatusLockException;
 use MercadoPago\Woocommerce\Exceptions\PaymentEvidenceUnavailableException;
 use MercadoPago\Woocommerce\Exceptions\PixCompletionException;
+use MercadoPago\Woocommerce\Exceptions\TransactionLockBusyException;
 use MercadoPago\Woocommerce\Interfaces\NotificationInterface;
 use MercadoPago\Woocommerce\Libraries\Logs\Logs;
 use MercadoPago\Woocommerce\Order\OrderStatus;
@@ -147,6 +148,9 @@ abstract class AbstractNotification implements NotificationInterface
             $this->logs->file->warning($e->getMessage(), static::class);
             $this->queuePixRetry($order ?? null, $data);
             $this->setResponse(503, 'Order is being processed, try again');
+        } catch (TransactionLockBusyException $e) {
+            $this->logs->file->warning($e->getMessage(), static::class);
+            $this->setResponse(503, 'Order is being processed, try again');
         } catch (Exception $e) {
             $this->logs->file->error($e->getMessage(), static::class, $this->rejectedNotificationContext((array) $data));
             $this->setResponse(422, 'Notification could not be processed');
@@ -280,7 +284,10 @@ abstract class AbstractNotification implements NotificationInterface
      */
     public function updateMeta(WC_Order $order, string $key, $value): void
     {
-            $order->update_meta_data($key, $value);
+        if ($key === \MercadoPago\Woocommerce\Helpers\PaymentMetadata::PAYMENT_IDS_META_KEY) {
+            $value = \MercadoPago\Woocommerce\Helpers\PaymentMetadata::preserveOrderPaymentIds($order->get_meta($key, false), $value);
+        }
+        $order->update_meta_data($key, $value);
     }
 
     /**

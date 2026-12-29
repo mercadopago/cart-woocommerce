@@ -132,6 +132,7 @@ final class SmartPixNotificationBody
             $body = '';
             $budget = $this->maxBytes + 1;
             while (strlen($body) < $budget && !feof($stream)) {
+                // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fread -- Read only the remaining request budget from the open input stream.
                 $chunk = fread($stream, $budget - strlen($body));
                 if ($chunk === false) {
                     return null;
@@ -143,6 +144,7 @@ final class SmartPixNotificationBody
             }
             return $body;
         } finally {
+            // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Close the owned input resource on success, short reads and errors.
             fclose($stream);
         }
     }

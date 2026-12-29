@@ -7,6 +7,7 @@ const { setCheckoutTelemetryContext } = require('@super-token/adapters/platform/
 const { LegacyRenderSession } = require('@super-token/adapters/session/LegacyRenderSession');
 const { buildInteractiveRow } = require('@super-token/adapters/view/shared/interactiveRow');
 const { buildCardRow } = require('@super-token/adapters/view/shared/cardRow');
+const { buildSecurityCodeField } = require('@super-token/adapters/view/shared/securityCodeField');
 const { syncCardInstallments } = require('@super-token/adapters/view/shared/installmentsDom');
 const { buildViewDeps } = require('../view/fixtures');
 const { loadFile } = require('../../../../helpers/load-file');
@@ -126,7 +127,11 @@ const buildSdkField = () => {
   const handlers = {};
   const field = {
     handlers,
-    mount: jest.fn(() => field),
+    // Like the SDK, a successful mount appends the field iframe to its host.
+    mount: jest.fn((hostId) => {
+      document.getElementById(hostId)?.appendChild(document.createElement('iframe'));
+      return field;
+    }),
     on: jest.fn((event, cb) => {
       handlers[event] = cb;
       return field;
@@ -1139,6 +1144,388 @@ describe('SuperTokenPaymentMethods', () => {
     });
   });
 
+  describe('toggleSecurityCodeErrorMessage', () => {
+    const missingChildren = [
+      ['label', 'label'],
+      ['input wrapper', '.mp-super-token-security-code-input'],
+      ['error message', '#mp-super-token-security-code-error-message'],
+      ['helper and its nested message', '#mp-input-with-tooltip-helper-error'],
+      ['all children', null],
+    ];
+
+    const renderSecurityCode = (card) => {
+      const container = buildSecurityCodeField(card, buildViewDeps());
+      document.body.appendChild(container);
+      return container;
+    };
+
+    const removeChildren = (container, selector) => {
+      if (selector) container.querySelector(selector).remove();
+      else container.replaceChildren();
+    };
+
+    const expectErrorState = (container, hasError) => {
+      [container, ...container.querySelectorAll('label, .mp-super-token-security-code-input')]
+        .forEach((element) => expect(element.classList.contains('error')).toBe(hasError));
+      const helper = container.querySelector('#mp-input-with-tooltip-helper-error');
+      const message = container.querySelector('#mp-super-token-security-code-error-message');
+      if (helper) expect(helper.style.display).toBe(hasError ? 'flex' : 'none');
+      if (message) expect(message.textContent).toBe(hasError ? 'Invalid CVV' : '');
+    };
+
+    it('shows and clears a translated CVV error when all rendered children exist', () => {
+      const { controller } = build();
+      const card = creditCard();
+      const container = buildSecurityCodeField(card, buildViewDeps());
+      document.body.appendChild(container);
+      const label = container.querySelector('label');
+      const input = container.querySelector('.mp-super-token-security-code-input');
+      const helper = container.querySelector('#mp-input-with-tooltip-helper-error');
+      const message = container.querySelector('#mp-super-token-security-code-error-message');
+
+      controller.toggleSecurityCodeErrorMessage('invalid_type', card);
+
+      [container, label, input].forEach((element) => expect(element.classList.contains('error')).toBe(true));
+      expect(message.textContent).toBe('Invalid CVV');
+      expect(helper.getAttribute('aria-label')).toBe('Invalid CVV');
+      expect(helper.style.display).toBe('flex');
+
+      controller.toggleSecurityCodeErrorMessage('', card);
+
+      [container, label, input].forEach((element) => expect(element.classList.contains('error')).toBe(false));
+      expect(message.textContent).toBe('');
+      expect(helper.style.display).toBe('none');
+    });
+
+    it.each(missingChildren)('shows an error on remaining elements without the %s', (_name, selector) => {
+      const { controller } = build();
+      const card = creditCard();
+      const container = renderSecurityCode(card);
+      removeChildren(container, selector);
+
+      expect(() => controller.toggleSecurityCodeErrorMessage('invalid_type', card)).not.toThrow();
+
+      expectErrorState(container, true);
+    });
+
+    it.each(missingChildren)('clears a previous error without the %s', (_name, selector) => {
+      const { controller } = build();
+      const card = creditCard();
+      const container = renderSecurityCode(card);
+      controller.toggleSecurityCodeErrorMessage('invalid_type', card);
+      removeChildren(container, selector);
+
+      expect(() => controller.toggleSecurityCodeErrorMessage('', card)).not.toThrow();
+
+      expectErrorState(container, false);
+    });
+
+    it.each(['invalid_type', ''])('handles a missing container with message %j', (errorMessage) => {
+      const { controller } = build();
+
+      expect(() => controller.toggleSecurityCodeErrorMessage(errorMessage, creditCard())).not.toThrow();
+    });
+
+    it('keeps an unmapped SDK message as text and preserves unrelated merchant styling', () => {
+      const { controller } = build();
+      const card = creditCard();
+      const container = renderSecurityCode(card);
+      const helper = container.querySelector('#mp-input-with-tooltip-helper-error');
+      const message = container.querySelector('#mp-super-token-security-code-error-message');
+      container.classList.add('merchant-cvv');
+      helper.style.color = 'blue';
+      const sdkMessage = '<strong>Invalid CVV</strong>';
+
+      controller.toggleSecurityCodeErrorMessage(sdkMessage, card);
+
+      expect(message.textContent).toBe(sdkMessage);
+      expect(message.querySelector('strong')).toBeNull();
+      expect(helper.getAttribute('aria-label')).toBe(sdkMessage);
+      controller.toggleSecurityCodeErrorMessage('', card);
+      expect(container.classList.contains('merchant-cvv')).toBe(true);
+      expect(helper.style.color).toBe('blue');
+    });
+
+    describe('SDK validity and forced validation', () => {
+      beforeEach(() => jest.useFakeTimers());
+      afterEach(() => jest.useRealTimers());
+
+      const validCvv = { errorMessages: [] };
+      const invalidCvv = { errorMessages: [{ cause: 'invalid_type' }] };
+
+      const prepareSelectedCvvCard = () => {
+        const createField = jest.fn();
+        const sdk = buildSdk({ fields: { create: createField, createCardToken: jest.fn() } });
+        const { controller } = build({ sdk });
+        const card = creditCard();
+        const row = document.createElement('article');
+        row.id = controller.paymentMethodIdentifier(card);
+        const container = buildSecurityCodeField(card, buildViewDeps());
+        row.appendChild(container);
+        document.body.appendChild(row);
+        controller.storeActivePaymentMethod(card);
+
+        const mountField = () => {
+          const field = buildSdkField();
+          const iframe = document.createElement('iframe');
+          field.mount.mockImplementation((hostId) => {
+            document.getElementById(hostId).appendChild(iframe);
+            return field;
+          });
+          field.unmount.mockImplementation(() => iframe.remove());
+          createField.mockReturnValueOnce(field);
+          controller.mountSecurityCodeField(card);
+          jest.advanceTimersByTime(200);
+          return { field, iframe };
+        };
+        return { controller, card, container, mountField };
+      };
+
+      it.each(missingChildren.filter(([_name, selector]) => selector && selector !== '.mp-super-token-security-code-input'))('processes invalid and valid callbacks after removing the %s', (_name, selector) => {
+        const { controller, card, container, mountField } = prepareSelectedCvvCard();
+        const { field, iframe } = mountField();
+        field.handlers.ready();
+        field.handlers.validityChange(invalidCvv);
+        removeChildren(container, selector);
+
+        expect(() => field.handlers.validityChange(invalidCvv)).not.toThrow();
+        expect(controller.verifyIsSecurityCodeReferenceTrue(card)).toBe(false);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+        expectErrorState(container, true);
+        expect(() => field.handlers.validityChange(validCvv)).not.toThrow();
+        expect(controller.verifyIsSecurityCodeReferenceTrue(card)).toBe(true);
+        expectErrorState(container, false);
+        expect(container.querySelector('iframe')).toBe(iframe);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(true);
+      });
+
+      it('keeps the selection invalid and preserves feedback after the CVV wrapper is removed', () => {
+        const { controller, container, mountField } = prepareSelectedCvvCard();
+        const { field, iframe } = mountField();
+        field.handlers.ready();
+        field.handlers.validityChange(invalidCvv);
+        expectErrorState(container, true);
+
+        container.querySelector('.mp-super-token-security-code-input').remove();
+        field.handlers.validityChange(validCvv);
+
+        expect(iframe.isConnected).toBe(false);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+        expectErrorState(container, true);
+      });
+
+      it('rejects the previous validity when its iframe is replaced inside the same wrapper', () => {
+        const { controller, container, mountField } = prepareSelectedCvvCard();
+        const { field, iframe } = mountField();
+        field.handlers.ready();
+        field.handlers.validityChange(validCvv);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(true);
+
+        const replacement = document.createElement('iframe');
+        iframe.replaceWith(replacement);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+        field.handlers.validityChange(validCvv);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+        field.handlers.validityChange(invalidCvv);
+
+        expect(container.querySelector('iframe')).toBe(replacement);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+        expectErrorState(container, false);
+      });
+
+      it('releases the pending CVV field when switching cards before ready', async () => {
+        document.body.innerHTML = `
+          <input id="mp_checkout_type" value="custom" />
+          <input id="paymentMethodId" />
+          <input id="paymentTypeId" />
+          <input id="cardTokenId" />
+          <input id="cardInstallments" value="1" />
+        `;
+        const previousField = buildSdkField();
+        const currentField = buildSdkField();
+        const previousIframe = document.createElement('iframe');
+        const currentIframe = document.createElement('iframe');
+        previousField.mount.mockImplementation((hostId) => {
+          document.getElementById(hostId).appendChild(previousIframe);
+          return previousField;
+        });
+        previousField.unmount.mockImplementation(() => previousIframe.remove());
+        currentField.mount.mockImplementation((hostId) => {
+          document.getElementById(hostId).appendChild(currentIframe);
+          return currentField;
+        });
+        const sdk = buildSdk();
+        sdk.fields.create.mockReturnValueOnce(previousField).mockImplementationOnce(() => {
+          if (previousIframe.isConnected) throw new Error('The field securityCode has already been created');
+          return currentField;
+        });
+        const { controller } = build({ sdk });
+        const previousCard = creditCard({ type: 'debit_card', has_esc: false });
+        const currentCard = creditCard({ id: 'master', token: 'tok_master', type: 'debit_card' });
+        let resolveCurrentCard;
+        sdk.getAccountPaymentMethod.mockReturnValueOnce(new Promise((resolve) => {
+          resolveCurrentCard = resolve;
+        }));
+        const renderRow = (card) => {
+          const row = document.createElement('article');
+          row.id = controller.paymentMethodIdentifier(card);
+          row.appendChild(buildSecurityCodeField(card, buildViewDeps()));
+          document.body.appendChild(row);
+          return row;
+        };
+        const previousRow = renderRow(previousCard);
+        const currentRow = renderRow(currentCard);
+
+        await controller.onSelectSuperTokenPaymentMethod(previousRow, previousCard);
+        jest.advanceTimersByTime(200);
+        expect(previousIframe.isConnected).toBe(true);
+        expect(previousField.update).not.toHaveBeenCalled();
+
+        const pendingSelection = controller.onSelectSuperTokenPaymentMethod(currentRow, currentCard);
+        expect(previousField.unmount).toHaveBeenCalledTimes(1);
+        expect(previousIframe.isConnected).toBe(false);
+        expect(currentRow.querySelector('iframe')).toBeNull();
+
+        resolveCurrentCard({ data: currentCard });
+        await pendingSelection;
+        jest.advanceTimersByTime(200);
+        expect(currentRow.querySelector('iframe')).toBe(currentIframe);
+
+        previousField.handlers.ready();
+        previousField.handlers.validityChange(validCvv);
+        currentField.handlers.validityChange(validCvv);
+        expect(previousField.update).not.toHaveBeenCalled();
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+
+        currentField.handlers.ready();
+        currentField.handlers.validityChange(invalidCvv);
+        const currentContainer = currentRow.querySelector('.mp-super-token-security-code-container');
+        expectErrorState(currentContainer, true);
+        previousField.handlers.validityChange(validCvv);
+        expectErrorState(currentContainer, true);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+
+        currentField.handlers.validityChange(validCvv);
+        expectErrorState(currentContainer, false);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(true);
+      });
+
+      it('mounts the next card after a CVV field that failed to mount', async () => {
+        document.body.innerHTML = `
+          <input id="mp_checkout_type" value="custom" />
+          <input id="paymentMethodId" />
+          <input id="paymentTypeId" />
+          <input id="cardTokenId" />
+          <input id="cardInstallments" value="1" />
+        `;
+        const failedField = buildSdkField();
+        const currentField = buildSdkField();
+        const currentIframe = document.createElement('iframe');
+        // Like the SDK, a failed mount still returns the field and later refuses to unmount it.
+        failedField.mount.mockImplementation(() => failedField);
+        failedField.unmount.mockImplementation(() => {
+          throw new Error("Field 'securityCode' already unmounted");
+        });
+        currentField.mount.mockImplementation((hostId) => {
+          document.getElementById(hostId).appendChild(currentIframe);
+          return currentField;
+        });
+        const sdk = buildSdk();
+        sdk.fields.create.mockReturnValueOnce(failedField).mockReturnValueOnce(currentField);
+        sdk.getAccountPaymentMethod.mockResolvedValueOnce({ data: creditCard({ id: 'master', token: 'tok_master', type: 'debit_card' }) });
+        const { controller } = build({ sdk });
+        const failedCard = creditCard({ type: 'debit_card', has_esc: false });
+        const currentCard = creditCard({ id: 'master', token: 'tok_master', type: 'debit_card' });
+        const renderRow = (card) => {
+          const row = document.createElement('article');
+          row.id = controller.paymentMethodIdentifier(card);
+          row.appendChild(buildSecurityCodeField(card, buildViewDeps()));
+          document.body.appendChild(row);
+          return row;
+        };
+        const failedRow = renderRow(failedCard);
+        const currentRow = renderRow(currentCard);
+
+        await controller.onSelectSuperTokenPaymentMethod(failedRow, failedCard);
+        jest.advanceTimersByTime(200);
+        expect(failedField.mount).toHaveBeenCalledTimes(1);
+        expect(failedRow.querySelector('iframe')).toBeNull();
+
+        await expect(controller.onSelectSuperTokenPaymentMethod(currentRow, currentCard)).resolves.not.toThrow();
+        jest.advanceTimersByTime(200);
+        expect(failedField.unmount).not.toHaveBeenCalled();
+        expect(currentRow.querySelector('iframe')).toBe(currentIframe);
+
+        currentField.handlers.ready();
+        currentField.handlers.validityChange(validCvv);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(true);
+      });
+
+      it('ignores callbacks from the previous mount of the same card', () => {
+        const { controller, container, mountField } = prepareSelectedCvvCard();
+        const previous = mountField();
+        previous.field.handlers.ready();
+
+        const current = mountField();
+        previous.field.handlers.ready();
+        current.field.handlers.ready();
+        current.field.handlers.validityChange(invalidCvv);
+        expectErrorState(container, true);
+
+        previous.field.handlers.validityChange(validCvv);
+        expect(previous.field.unmount).toHaveBeenCalledTimes(1);
+        expect(previous.field.update).toHaveBeenCalledTimes(1);
+        expect(current.field.update).toHaveBeenCalledTimes(1);
+        expect(container.querySelector('iframe')).toBe(current.iframe);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+        expectErrorState(container, true);
+
+        current.field.handlers.validityChange(validCvv);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(true);
+        expectErrorState(container, false);
+      });
+
+      it('invalidates an explicitly unmounted field even while the SDK iframe is still connected', () => {
+        const { controller, container, mountField } = prepareSelectedCvvCard();
+        const { field, iframe } = mountField();
+        field.handlers.ready();
+        field.handlers.validityChange(validCvv);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(true);
+
+        field.unmount.mockImplementationOnce(() => {});
+        controller.unmountActiveSecurityCodeInstance();
+        field.handlers.validityChange(validCvv);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+        field.handlers.validityChange(invalidCvv);
+
+        expect(field.unmount).toHaveBeenCalledTimes(1);
+        expect(iframe.isConnected).toBe(true);
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+        expectErrorState(container, false);
+      });
+
+      it.each([false, true])('forces error feedback with a partial DOM and active SDK instance=%s', (hasInstance) => {
+        const { controller } = build();
+        const card = creditCard();
+        const container = renderSecurityCode(card);
+        container.querySelector('label').remove();
+        const field = buildSdkField();
+        if (hasInstance) controller.storeActiveSecurityCodeInstance(field);
+
+        expect(() => {
+          controller.forceSecurityCodeValidation(card);
+          jest.advanceTimersByTime(150);
+        }).not.toThrow();
+
+        expectErrorState(container, true);
+        if (hasInstance) {
+          expect(field.focus).toHaveBeenCalledTimes(1);
+          expect(field.blur).toHaveBeenCalledTimes(1);
+        }
+      });
+    });
+  });
+
   describe('mountSecurityCodeField', () => {
     beforeEach(() => jest.useFakeTimers());
     afterEach(() => jest.useRealTimers());
@@ -1154,6 +1541,78 @@ describe('SuperTokenPaymentMethods', () => {
         </div>
       `;
     };
+
+    it.each(['classic', 'blocks', 'order_pay'])('recovers one CVV field for a retry in %s', async (layout) => {
+      const field = buildSdkField();
+      const sdk = buildSdk({
+        getCardId: jest.fn().mockResolvedValue({ card_id: 'fixture-card-id' }),
+        fields: {
+          create: jest.fn(() => field),
+          createCardToken: jest.fn().mockResolvedValue({ id: 'fixture-card-token' }),
+        },
+      });
+      const { controller, metrics } = build({ sdk });
+      const card = creditCard();
+      renderCvvContainer(card.token);
+      if (layout === 'order_pay') {
+        document.body.insertAdjacentHTML('beforeend', '<form id="order_review"></form>');
+      }
+      const oldForm = {
+        formMounted: true,
+        form: { unmount: jest.fn(() => { throw new Error('MercadoPago.js - CardForm is not mounted'); }) },
+      };
+      if (layout !== 'blocks') window.mpCustomCheckoutHandler = { cardForm: oldForm };
+
+      controller.storeActivePaymentMethod(card);
+      await controller.updateSecurityCode(layout === 'order_pay' ? undefined : layout);
+      controller.clearActivePaymentMethod();
+      controller.observeCvvRecovery(card);
+      controller.storeActivePaymentMethod(card);
+      controller.mountSecurityCodeField(card);
+      jest.advanceTimersByTime(200);
+      field.handlers.ready();
+      field.handlers.validityChange({ errorMessages: [] });
+      await controller.updateSecurityCode(layout === 'order_pay' ? undefined : layout);
+      jest.advanceTimersByTime(15000);
+
+      if (layout !== 'blocks') expect(oldForm.formMounted).toBe(false);
+      expect(sdk.fields.create).toHaveBeenCalledTimes(1);
+      expect(document.querySelectorAll(`#mp-super-token-security-code-input-${card.token} iframe`)).toHaveLength(1);
+      expect(sdk.updatePseudotoken).toHaveBeenCalledTimes(2);
+      expect(metrics.sendMetric.mock.calls.filter(([name]) => name === 'super_token_cvv_recovery'))
+        .toEqual([['super_token_cvv_recovery', '1', layout, 'ready']]);
+    });
+
+    it.each([
+      ['another card', creditCard({ token: 'other_card', card: { card_number: { last_four_digits: '9876' } } })],
+      ['the same card with optional CVV', creditCard({ security_code_settings: { mode: 'optional', length: 3 } })],
+    ])('ends CVV recovery when the buyer returns to %s', (_scenario, method) => {
+      const { controller, metrics, sdk } = build();
+      const card = creditCard();
+
+      controller.observeCvvRecovery(card);
+      controller.storeActivePaymentMethod(method);
+      jest.advanceTimersByTime(15000);
+
+      expect(sdk.fields.create).not.toHaveBeenCalled();
+      expect(metrics.sendMetric.mock.calls.some(([name]) => name === 'super_token_cvv_recovery')).toBe(false);
+    });
+
+    it('reports a missing CVV field once when the retry cannot restore the saved card', () => {
+      const { controller, metrics } = build();
+      const card = creditCard();
+      const context = { checkout_row: 'chopro' };
+      setCheckoutTelemetryContext(context);
+      try {
+        controller.observeCvvRecovery(card);
+        jest.advanceTimersByTime(30000);
+      } finally {
+        setCheckoutTelemetryContext({ checkout_row: 'chocustom' });
+      }
+
+      expect(metrics.sendMetric.mock.calls.filter(([name]) => name === 'super_token_cvv_recovery'))
+        .toEqual([['super_token_cvv_recovery', '1', 'classic', 'field_missing']]);
+    });
 
     it.each([
       ['same secure iframe and new conventional form', false, 'same__appeared'],
@@ -1537,6 +1996,9 @@ describe('SuperTokenPaymentMethods', () => {
       const { controller, metrics } = build({ sdk });
       const card = creditCard();
       renderCvvContainer(card.token);
+      document.getElementById(`mp-super-token-security-code-input-${card.token}`)
+        .appendChild(document.createElement('iframe'));
+      controller.storeActivePaymentMethod(card);
 
       controller.mountSecurityCodeField(card);
       jest.advanceTimersByTime(200);
@@ -2016,18 +2478,6 @@ describe('SuperTokenPaymentMethods', () => {
   });
 
   describe('isSelectedPaymentMethodValid', () => {
-    const renderContainer = (token, { withError = false, helperVisible = false } = {}) => {
-      const container = document.createElement('div');
-      container.id = `mp-super-token-security-code-container-${token}`;
-      if (withError) container.classList.add('error');
-      const helper = document.createElement('div');
-      helper.id = 'mp-input-with-tooltip-helper-error';
-      helper.style.display = helperVisible ? 'flex' : 'none';
-      container.appendChild(helper);
-      document.body.appendChild(container);
-      return container;
-    };
-
     it('Given no active method, When validated, Then it returns false', () => {
       const { controller } = build();
 
@@ -2085,45 +2535,48 @@ describe('SuperTokenPaymentMethods', () => {
       expect(controller.isSelectedPaymentMethodValid()).toBe(false);
     });
 
-    it('Given a CVV-required card whose reference is not true, When validated, Then it returns false', () => {
-      const { controller } = build();
-      const card = creditCard();
-      const element = document.createElement('article');
-      element.id = controller.paymentMethodIdentifier(card);
-      document.body.appendChild(element);
-      renderContainer(card.token);
-      controller.storeActivePaymentMethod(card);
-      controller.securityFieldsActiveInstance = buildSdkField();
+    describe('with a current CVV mount', () => {
+      beforeEach(() => jest.useFakeTimers());
+      afterEach(() => jest.useRealTimers());
 
-      expect(controller.isSelectedPaymentMethodValid()).toBe(false);
-    });
+      const mountValidatedCvvCard = () => {
+        const field = buildSdkField();
+        const sdk = buildSdk({ fields: { create: jest.fn(() => field) } });
+        const { controller } = build({ sdk });
+        const card = creditCard();
+        const element = document.createElement('article');
+        element.id = controller.paymentMethodIdentifier(card);
+        const container = buildSecurityCodeField(card, buildViewDeps());
+        element.appendChild(container);
+        document.body.appendChild(element);
+        controller.storeActivePaymentMethod(card);
+        controller.mountSecurityCodeField(card);
+        jest.advanceTimersByTime(200);
+        field.handlers.ready();
+        field.handlers.validityChange({ errorMessages: [] });
+        return { controller, card, container };
+      };
 
-    it('Given a valid CVV-required card with a true reference and no error, When validated, Then it returns true', () => {
-      const { controller } = build();
-      const card = creditCard();
-      const element = document.createElement('article');
-      element.id = controller.paymentMethodIdentifier(card);
-      document.body.appendChild(element);
-      renderContainer(card.token);
-      controller.storeActivePaymentMethod(card);
-      controller.securityFieldsActiveInstance = buildSdkField();
-      controller.setSecurityCodeReferenceTrue(card);
+      it('Given a CVV validated on the active secure field, When validated, Then it returns true', () => {
+        const { controller } = mountValidatedCvvCard();
 
-      expect(controller.isSelectedPaymentMethodValid()).toBe(true);
-    });
+        expect(controller.isSelectedPaymentMethodValid()).toBe(true);
+      });
 
-    it('Given a CVV-required card whose container shows an error, When validated, Then it returns false', () => {
-      const { controller } = build();
-      const card = creditCard();
-      const element = document.createElement('article');
-      element.id = controller.paymentMethodIdentifier(card);
-      document.body.appendChild(element);
-      renderContainer(card.token, { withError: true });
-      controller.storeActivePaymentMethod(card);
-      controller.securityFieldsActiveInstance = buildSdkField();
-      controller.setSecurityCodeReferenceTrue(card);
+      it.each([
+        ['reference is not true', (controller, card) => controller.setSecurityCodeReferenceFalse(card)],
+        ['container shows an error', (_controller, _card, container) => container.classList.add('error')],
+        ['helper error is visible', (_controller, _card, container) => {
+          container.querySelector('#mp-input-with-tooltip-helper-error').style.display = 'flex';
+        }],
+      ])('Given a CVV-required card whose %s, When validated, Then it returns false', (_name, invalidate) => {
+        const { controller, card, container } = mountValidatedCvvCard();
+        expect(controller.isSelectedPaymentMethodValid()).toBe(true);
 
-      expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+        invalidate(controller, card, container);
+
+        expect(controller.isSelectedPaymentMethodValid()).toBe(false);
+      });
     });
   });
 

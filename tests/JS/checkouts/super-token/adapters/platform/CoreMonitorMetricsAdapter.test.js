@@ -83,6 +83,18 @@ describe('CoreMonitorMetricsAdapter', () => {
     expect(lastFetch().body.details).toMatchObject({ checkout_row: 'chocustom', ab_variant: 'cho_pro_A' });
   });
 
+  it('Given the CDN mitigation showed the hosted Checkout Pro list again, When it reports, Then one Checkout Pro row event is sent', () => {
+    setCheckoutTelemetryContext({ checkout_row: 'chopro', ab_variant: 'cho_pro_B' });
+
+    buildAdapter().choProHostRestored();
+
+    expect(global.fetch).toHaveBeenCalledTimes(1);
+    const { url, body } = lastFetch();
+    expect(url).toBe(`${CORE_MONITOR_URL}/super_token_cho_pro_host_restored`);
+    expect(body).toMatchObject({ value: 'true' });
+    expect(body.details).toMatchObject({ checkout_row: 'chopro', ab_variant: 'cho_pro_B' });
+  });
+
   it('does not read a persisted cookie as current experiment assignment', () => {
     document.cookie = 'mp_st_variant=cho_pro_B; path=/';
     buildAdapter().registerClickOnPlaceOrderButton();
@@ -275,6 +287,15 @@ describe('CoreMonitorMetricsAdapter', () => {
     const { url, body } = lastFetch();
     expect(url).toBe(`${CORE_MONITOR_URL}/super_token_store_language_divergence`);
     expect(body.value).toBe('es-es');
+    expect(body.message).toBe('MLC');
+  });
+
+  it('Given MLC Credits removed for missing rates, When reported, Then value is the reason set and message the site', () => {
+    buildAdapter().consumerCreditsDiscarded('missing_cae/missing_tim', 'mlc');
+
+    const { url, body } = lastFetch();
+    expect(url).toBe(`${CORE_MONITOR_URL}/super_token_consumer_credits_discarded`);
+    expect(body.value).toBe('missing_cae/missing_tim');
     expect(body.message).toBe('MLC');
   });
 

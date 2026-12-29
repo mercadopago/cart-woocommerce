@@ -27,48 +27,48 @@ if (!defined('ABSPATH')) {
 
 <div>
     <h3 class="mp_subtitle_body">
-        <?= esc_html($title) ?>
+        <?php echo esc_html($title) ?>
     </h3>
 
     <ul class="mp-row-flex">
         <li class="mp-col-md-3 mp-pb-10">
             <p class="mp-number-checkout-body">1</p>
             <p class="mp-text-steps mp-px-20">
-                <?= esc_html($step_one_text) ?>
+                <?php echo esc_html($step_one_text) ?>
             </p>
         </li>
 
         <li class="mp-col-md-3 mp-pb-10">
             <p class="mp-number-checkout-body">2</p>
             <p class="mp-text-steps mp-px-20">
-                <?= wp_kses_post($step_two_text) ?>
+                <?php echo wp_kses_post($step_two_text) ?>
             </p>
         </li>
 
         <li class="mp-col-md-3 mp-pb-10">
             <p class="mp-number-checkout-body">3</p>
             <p class="mp-text-steps mp-px-20">
-                <?= esc_html($step_three_text) ?>
+                <?php echo esc_html($step_three_text) ?>
             </p>
         </li>
     </ul>
 
     <div class="mp-col-md-12 mp-division-line-steps">
         <p class="mp-text-observation mp-gray-text">
-            <?= esc_html($observation_one) ?>
+            <?php echo esc_html($observation_one) ?>
             <br/>
-            <?= esc_html($observation_two) ?>
+            <?php echo esc_html($observation_two) ?>
         </p>
     </div>
 
     <div class="mp-col-md-12">
-        <a href=<?= esc_html($link_url_one) ?> target="_blank" class="components-button is-secondary mp-secondary-button"><?= esc_html($button_about_pix) ?></a>
+        <a href=<?php echo esc_html($link_url_one) ?> target="_blank" class="components-button is-secondary mp-secondary-button"><?php echo esc_html($button_about_pix) ?></a>
     </div>
 
     <div class="mp-col-md-12 mp-pb-10">
         <p class="mp-text-observation mp-gray-text">
-            <?= esc_html($observation_three) ?>
-            <a href=<?= esc_html($link_url_two) ?> target="_blank" class="mp-settings-blue-text"><?= esc_html($link_title_one) ?></a>
+            <?php echo esc_html($observation_three) ?>
+            <a href=<?php echo esc_html($link_url_two) ?> target="_blank" class="mp-settings-blue-text"><?php echo esc_html($link_title_one) ?></a>
         </p>
     </div>
 

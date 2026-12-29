@@ -29,13 +29,14 @@ function utilitiesMarkup() {
   const template = fs.readFileSync(path.join(ROOT, 'templates/public/checkouts/custom-checkout.php'), 'utf8');
   const block = template.match(/<div id="mercadopago-utilities"[\s\S]*?<\/div>/)[0];
   return block
-    .replace(/<\?=\s*esc_textarea\(\$amount\);\s*\?>/g, '150.00')
-    .replace(/<\?=\s*esc_textarea\(\$currency_ratio\);\s*\?>/g, '1')
-    .replace(/<\?=[\s\S]*?\?>/g, '');
+    .replace(/<\?php\s+echo\s+esc_textarea\(\$amount\);\s*\?>/g, '150.00')
+    .replace(/<\?php\s+echo\s+esc_textarea\(\$currency_ratio\);\s*\?>/g, '1')
+    .replace(/<\?php[\s\S]*?\?>/g, '');
 }
 
 const mockRegisterPaymentMethod = jest.fn();
 const mockHasValidationErrors = jest.fn(() => false);
+let mockFastPaymentsAmount = '150.00';
 const mockSettings = {
   title: 'Card',
   supports: ['products'],
@@ -54,6 +55,9 @@ jest.mock('@woocommerce/settings', () => ({ getSetting: () => mockSettings }), {
 jest.mock('@woocommerce/block-data', () => ({ VALIDATION_STORE_KEY: 'validation' }), { virtual: true });
 jest.mock('@wordpress/data', () => ({
   select: () => ({ hasValidationErrors: () => mockHasValidationErrors() }),
+  useSelect: (get) => get(() => ({ getCartData: () => ({
+    extensions: { mercadopago_fast_payments: { cart_total: '15000', amount: mockFastPaymentsAmount } },
+  }) })),
 }), { virtual: true });
 
 const drain = async () => {
@@ -138,6 +142,10 @@ describe.each(Object.keys(FLOWS))('card block Super Token payment (%s flow)', (f
         fieldset.disabled = true;
         return setup();
       },
+      refreshQuote: async (amount) => {
+        mockFastPaymentsAmount = amount;
+        await act(async () => root.render(React.cloneElement(paymentMethod.content, props)));
+      },
       unmount: async () => {
         await act(async () => root.unmount());
       },
@@ -146,6 +154,7 @@ describe.each(Object.keys(FLOWS))('card block Super Token payment (%s flow)', (f
   }
 
   beforeEach(() => {
+    mockFastPaymentsAmount = '150.00';
     mockHasValidationErrors.mockReturnValue(false);
   });
 
@@ -161,7 +170,9 @@ describe.each(Object.keys(FLOWS))('card block Super Token payment (%s flow)', (f
   });
 
   test('pays the chosen saved card with its own proof while the payment step is disabled', async () => {
+    mockFastPaymentsAmount = '160.00';
     const { setup } = await mountBlock();
+    el('#mp-amount').dataset.mpFastPaymentsBlocksAmount = '160.00';
     runtime.select(CARD);
 
     const response = await setup();
@@ -171,11 +182,13 @@ describe.each(Object.keys(FLOWS))('card block Super Token payment (%s flow)', (f
     expect(response.meta.paymentMethodData).toEqual(expect.objectContaining({
       external: 'preserved',
       'mercadopago_custom[checkout_type]': 'super_token',
+      'mercadopago_custom[amount]': '160.00',
       'mercadopago_custom[payment_method_id]': CARD.id,
       'mercadopago_custom[payment_type_id]': 'credit_card',
       'mercadopago_custom[installments]': '1',
       'mercadopago_custom[authorized_pseudotoken]': CARD.token,
     }));
+    expect(el('#mp-amount').value).toBe('150.00');
   });
 
   test('card A authorized, its checkout failed and card B ends without a proof: B is not sent with the proof of A', async () => {
@@ -253,6 +266,56 @@ describe.each(Object.keys(FLOWS))('card block Super Token payment (%s flow)', (f
 
     expect(await pending).toEqual({ type: RESPONSES.ERROR });
     expect(runtime.authenticator.setSuperTokenValidation).not.toHaveBeenCalled();
+  });
+
+  describe('amount guard before authorization', () => {
+    const expectRejectedWithoutAuthorization = (response) => {
+      expect(response).toEqual({ type: RESPONSES.ERROR, messageContext: 'payments', message: DEFAULT_ERROR_MESSAGE });
+      expect(runtime.authenticator.authorizePayment).not.toHaveBeenCalled();
+      expect(runtime.authenticator.setSuperTokenValidation).toHaveBeenCalledWith(false);
+      expect(runtime.trigger.resetSuperTokenOnError).toHaveBeenCalledWith(true);
+    };
+
+    test('without a server amount for the current cart the saved method is not authorized', async () => {
+      mockFastPaymentsAmount = null;
+      const { setup } = await mountBlock();
+      runtime.select(CARD);
+
+      expectRejectedWithoutAuthorization(await setup());
+    });
+
+    test('a submitted amount that differs from the server amount is not authorized', async () => {
+      const { setup } = await mountBlock();
+      el('#mp-amount').dataset.mpFastPaymentsBlocksAmount = '140.00';
+      runtime.select(CARD);
+
+      expectRejectedWithoutAuthorization(await setup());
+    });
+
+    test('an SDK amount that differs from the server amount is not authorized', async () => {
+      const { setup } = await mountBlock();
+      el('#mp-amount').dataset.mpFastPaymentsBlocksAmount = '150.00';
+      runtime.authenticator.getAmountUsed = jest.fn(() => '140.00');
+      runtime.select(CARD);
+
+      expectRejectedWithoutAuthorization(await setup());
+    });
+  });
+
+  test('a changed server amount invalidates a pending authorization before the form finishes reloading', async () => {
+    const { setup, refreshQuote } = await mountBlock();
+    el('#mp-amount').dataset.mpFastPaymentsBlocksAmount = '150.00';
+    runtime.select(CARD);
+    runtime.state.authorization = 'pending';
+    const pending = setup();
+    await drain();
+
+    await refreshQuote('160.00');
+    expect(el('#mp-amount').dataset.mpFastPaymentsBlocksAmount).toBe('150.00');
+    runtime.state.resolveAuthorization();
+
+    expect(await pending).toEqual({ type: RESPONSES.ERROR });
+    expect(runtime.trigger.resetSuperTokenOnError).not.toHaveBeenCalled();
   });
 
   test('a late rejection after a newer submit does not reset it, and the newer submit is paid', async () => {

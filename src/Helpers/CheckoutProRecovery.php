@@ -93,6 +93,7 @@ final class CheckoutProRecovery
         }
 
         // WooCommerce catches the exception before removing the existing order items.
+        // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- WooCommerce renders the translated preference recovery message through its notice template.
         throw new Exception(StoreTranslations::preferenceUnavailableMessage());
     }
 

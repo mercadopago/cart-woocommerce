@@ -18,6 +18,7 @@ use WC_Order;
 
 class IpnNotificationTest extends TestCase
 {
+    use \MercadoPago\Woocommerce\Tests\Traits\TransactionMetadataMock;
     use WoocommerceMock;
     use MockeryPHPUnitIntegration;
 
@@ -104,6 +105,7 @@ class IpnNotificationTest extends TestCase
             ->expects()
             ->get_status()
             ->getMock();
+        $this->mockLegacyTransactionMetadata($order);
 
         $this->notification
             ->expects()
@@ -135,6 +137,7 @@ class IpnNotificationTest extends TestCase
             ->expects()
             ->save()
             ->getMock();
+        $this->mockLegacyTransactionMetadata($order);
 
         $data = [
             'payments' => null,
@@ -224,6 +227,7 @@ class IpnNotificationTest extends TestCase
         string $expectedStatus
     ): void {
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->expects()->save()->once();
         $order->expects()->update_meta_data('_used_gateway', 'WC_WooMercadoPago_Basic_Gateway');
 
@@ -354,6 +358,7 @@ class IpnNotificationTest extends TestCase
     public function testNotificationOnlyObservesSuccessfulMatchingApprovals(array $responses, int $observed): void
     {
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('update_meta_data');
         $order->shouldReceive('save')->once();
         $this->notification->seller = Mockery::mock(Seller::class);
@@ -408,6 +413,7 @@ class IpnNotificationTest extends TestCase
         }
 
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('processing');
         $order->shouldReceive('update_meta_data')->withAnyArgs();
         $order->shouldReceive('save')->once();
@@ -450,6 +456,7 @@ class IpnNotificationTest extends TestCase
             ->andReturn(new Response(200, [], '', ['id' => 501, 'payment_type_id' => 'account_money', 'coupon_amount' => 0]));
 
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('processing');
         $order->shouldReceive('update_meta_data')->withAnyArgs();
         $order->shouldReceive('save')->once();
@@ -474,6 +481,7 @@ class IpnNotificationTest extends TestCase
     public function testPaymentFetchThatFailsDuringTheStatusFailsTheNotificationAsBefore(): void
     {
         $order = Mockery::mock(WC_Order::class)->expects()->get_status()->getMock();
+        $this->mockLegacyTransactionMetadata($order);
         $data = ['shipping_cost' => 0, 'total_amount' => 100, 'payments' => [['id' => 601, 'status' => 'approved']]];
 
         $this->notification->seller = Mockery::mock(Seller::class);
@@ -493,6 +501,7 @@ class IpnNotificationTest extends TestCase
     public function testPaymentTypeAlreadyPresentIsKeptWithoutFetching(): void
     {
         $order = Mockery::mock(WC_Order::class)->expects()->get_status()->getMock();
+        $this->mockLegacyTransactionMetadata($order);
         $data = ['payments' => [['id' => 301, 'status' => 'approved', 'payment_type_id' => 'ticket']]];
 
         $this->notification->shouldNotReceive('getPaymentInfo');
@@ -508,6 +517,7 @@ class IpnNotificationTest extends TestCase
     public function testTypeCopyNeverFetchesAndLeavesAPaymentTheStatusDidNotFetchUnchanged(): void
     {
         $order = Mockery::mock(WC_Order::class)->expects()->get_status()->getMock();
+        $this->mockLegacyTransactionMetadata($order);
         $data = ['payments' => [['id' => 401, 'status' => 'approved']]];
 
         $this->notification->shouldNotReceive('getPaymentInfo');
@@ -536,6 +546,7 @@ class IpnNotificationTest extends TestCase
             );
 
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('update_meta_data')->withAnyArgs()->byDefault();
         $order->expects()->update_meta_data(
             'Mercado Pago - Payment 701',
@@ -568,6 +579,7 @@ class IpnNotificationTest extends TestCase
             );
 
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('processing');
         $order->shouldReceive('update_meta_data')->withAnyArgs();
         $order->shouldReceive('save')->once();
@@ -603,6 +615,7 @@ class IpnNotificationTest extends TestCase
             );
 
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('pending');
         $order->shouldReceive('update_meta_data')->withAnyArgs();
         $order->shouldNotReceive('save');

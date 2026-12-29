@@ -15,7 +15,6 @@ use MercadoPago\Woocommerce\Helpers\Session;
 use MercadoPago\Woocommerce\Tests\Traits\GatewayMock;
 use MercadoPago\Woocommerce\Tests\Traits\FormMock;
 use MercadoPago\Woocommerce\Transactions\CustomTransaction;
-use MercadoPago\Woocommerce\Transactions\SupertokenTransaction;
 use MercadoPago\Woocommerce\Transactions\WalletButtonTransaction;
 use Mockery;
 use PHPUnit\Framework\TestCase;
@@ -266,71 +265,20 @@ class CustomGatewayTest extends TestCase
     }
 
     /**
-     * @dataProvider processPaymentSuperTokenProvider
+     * @testWith [false]
+     *            [true]
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
-    public function testProcessPaymentSuperToken(bool $isBlocks, bool $isOrderPayPage, array $checkout, array $response)
+    public function testFastPaymentsRoutesTheCheckoutDataToItsProcessor(bool $isBlocks): void
     {
-        $token = random()->uuid();
-        $token = random()->uuid();
-        $this->processPaymentMock(
-            array_merge([
-                'checkout_type' => 'super_token',
-                'token' => $token,
-                'authorized_pseudotoken' => $token,
-                'token' => $token,
-                'authorized_pseudotoken' => $token,
-                'amount' => 100,
-                'payment_method_id' => 'visa',
-            ], $checkout),
-            $isBlocks
-        );
-
-        // Mock get_id() specifically for this test
-        $this->order->shouldReceive('get_id')
-            ->andReturn(1)
-            ->byDefault();
-
-        $superTokenTransactionMock = Mockery::mock('overload:' . SupertokenTransaction::class);
-        $superTokenTransactionMock
-                ->expects()
-                ->createPayment()
-                ->once()
-                ->andReturn($response)
-                ->getMock()
-                ->expects()
-                ->getInternalMetadata()
-                ->andReturn($paymentMetadata = Mockery::mock(PaymentMetadata::class));
-
-        // Mock getCheckoutSessionData to return only the flow_id (used for metrics)
-        // Note: token and authorized_pseudotoken come from $checkout array, not from session data
-        $superTokenTransactionMock
-            ->expects()
-            ->getCheckoutSessionData()
-            ->andReturn(['_mp_flow_id' => 'test-flow-id-123']);
-
-        $this->gateway->mercadopago->orderMetadata
-            ->expects()
-            ->setSupertokenMetadata($this->order, $response, $paymentMetadata);
-
-        $expected = $this->handleResponseStatusMock($response, $isOrderPayPage);
-
-        $this->gateway->mercadopago->helpers->url
-            ->expects()
-            ->validateGetVar('pay_for_order')
-            ->andReturn($isOrderPayPage);
-
-        if ($isOrderPayPage) {
-            WP_Mock::userFunction('wp_json_encode')
-                ->once()
-                ->andReturnUsing('json_encode');
-            $this->expectOutputString(json_encode($expected));
-            $this->gateway->process_payment(1);
-            return;
-        }
-
-        $this->assertEquals($expected, $this->gateway->process_payment(1));
+        $checkout = ['checkout_type' => 'super_token', 'authorized_pseudotoken' => 'synthetic-token',
+            'amount' => 100, 'payment_method_id' => 'visa', 'payment_type_id' => 'credit_card', 'installments' => 1];
+        $this->processPaymentMock($checkout, $isBlocks);
+        $this->order->shouldReceive('get_id')->andReturn(1)->byDefault();
+        $expected = ['result' => 'success', 'redirect' => 'https://store.example.test/received'];
+        $this->gateway->mercadopago->superTokenPaymentProcessor->expects()->process($this->gateway, $this->order, $checkout)->andReturn($expected);
+        $this->assertSame($expected, $this->gateway->process_payment(1));
     }
 
     /**
@@ -407,103 +355,7 @@ class CustomGatewayTest extends TestCase
         $this->assertEquals($expected, $this->gateway->process_payment(1));
     }
 
-    public function processPaymentSuperTokenProvider(): array
-    {
-        return [
-            [
-                true,
-                true,
-                [
-                    'payment_type_id' => 'credit_card',
-                    'installments' => 1
-                ],
-                [
-                    'status' => 'approved'
-                ]
-            ],
-            [
-                false,
-                false,
-                [
-                    'payment_type_id' => 'debit_card'
-                ],
-                [
-                    'status' => 'approved'
-                ]
-            ],
-            [
-                true,
-                true,
-                [
-                    'payment_type_id' => 'credit_card',
-                    'installments' => 1
-                ],
-                [
-                    'status' => 'pending',
-                    'id' => random()->uuid(),
-                    'status_detail' => 'pending_challenge',
-                    'three_ds_info' => [
-                        'external_resource_url' => random()->url(),
-                        'creq' => random()->lexify('??????')
-                    ],
-                    'card' => [
-                        'last_four_digits' => random()->numerify('####')
-                    ]
-                ]
-            ],
-            [
-                true,
-                true,
-                [
-                    'payment_type_id' => 'credit_card',
-                    'installments' => 1
-                ],
-                [
-                    'status' => 'pending',
-                    'id' => random()->uuid(),
-                    'status_detail' => 'pending_challenge',
-                    'three_ds_info' => [
-                        'external_resource_url' => random()->url(),
-                        'creq' => random()->lexify('??????')
-                    ]
-                ]
-            ],
-            [
-                false,
-                false,
-                [
-                    'payment_type_id' => 'debit_card'
-                ],
-                [
-                    'status' => 'in_process',
-                    'status_detail' => random()->lexify('?????')
-                ]
-            ],
-            [
-                true,
-                true,
-                [
-                    'payment_type_id' => 'credit_card',
-                    'installments' => 1
-                ],
-                [
-                    'status' => 'rejected',
-                    'status_detail' => 'error'
-                ]
-            ],
-            [
-                false,
-                false,
-                [
-                    'payment_type_id' => 'debit_card'
-                ],
-                [
-                    'status' => 'rejected',
-                    'status_detail' => 'error'
-                ]
-            ],
-        ];
-    }
+
 
     public function processPaymentDefaultProvider(): array
     {
@@ -1184,9 +1036,10 @@ class CustomGatewayTest extends TestCase
     /**
      * Test getPaymentFieldsParams method
      *
-     * @return void
+     * @testWith [false]
+     *           [true]
      */
-    public function testGetPaymentFieldsParams()
+    public function testGetPaymentFieldsParams(bool $convertedOrderPay): void
     {
         // Mock dependencies
         $this->gateway->mercadopago->storeConfig
@@ -1241,7 +1094,11 @@ class CustomGatewayTest extends TestCase
         // Mock getAmountAndCurrency method using shouldAllowMockingProtectedMethods
         $this->gateway->shouldAllowMockingProtectedMethods();
         $this->gateway->shouldReceive('getAmountAndCurrency')
-            ->andReturn(['amount' => 100, 'currencyRatio' => 1.0]);
+            ->andReturn(['amount' => 100, 'currencyRatio' => $convertedOrderPay ? 0.5 : 1.0]);
+        if ($convertedOrderPay) {
+            $this->gateway->mercadopago->helpers->url->expects()->validateGetVar('pay_for_order')->andReturn(true);
+            $this->gateway->mercadopago->helpers->currency->expects()->getCurrencyCode($this->gateway)->andReturn('BRL');
+        }
 
         // Mock getWalletButtonEnabled method
         $this->gateway->shouldReceive('getWalletButtonEnabled')
@@ -1265,6 +1122,8 @@ class CustomGatewayTest extends TestCase
         $this->assertArrayHasKey('site_id', $params);
         $this->assertArrayHasKey('amount', $params);
         $this->assertArrayHasKey('currency_ratio', $params);
+        $this->assertSame(100, $params['amount']);
+        $this->assertSame($convertedOrderPay ? '50.00' : '', $params['fast_payments_order_pay_amount']);
     }
 
     /**
@@ -1472,6 +1331,9 @@ class CustomGatewayTest extends TestCase
             'mercado_pago_credit_card_name' => 'Mercado Pago Credit Card',
             'mercadopago_privacy_policy' => 'Privacy policy {link}',
             'consumer_credits_due_date' => 'The first installment is due on',
+            'cae_mlc_text' => 'CAE',
+            'interest_rate_mlc_text' => 'Monthly interest rate',
+            'total_cost_mlc_text' => 'Total cost of credit',
             'months_abbreviated' => 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
             'mlb_installment_debit_auto_text' => 'MLB Installment Debit Auto',
             'interest_rate_mlb_text' => 'Interest Rate MLB',
@@ -1640,6 +1502,9 @@ class CustomGatewayTest extends TestCase
             'mercado_pago_credit_card_name' => 'Mercado Pago Credit Card',
             'mercadopago_privacy_policy' => 'Privacy policy {link}',
             'consumer_credits_due_date' => 'The first installment is due on',
+            'cae_mlc_text' => 'CAE',
+            'interest_rate_mlc_text' => 'Monthly interest rate',
+            'total_cost_mlc_text' => 'Total cost of credit',
             'months_abbreviated' => 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
             'mlb_installment_debit_auto_text' => 'MLB Installment Debit Auto',
             'interest_rate_mlb_text' => 'Interest Rate MLB',
@@ -1855,6 +1720,9 @@ class CustomGatewayTest extends TestCase
             'mercado_pago_credit_card_name' => 'Mercado Pago Credit Card',
             'mercadopago_privacy_policy' => 'Privacy policy {link}',
             'consumer_credits_due_date' => 'The first installment is due on',
+            'cae_mlc_text' => 'CAE',
+            'interest_rate_mlc_text' => 'Monthly interest rate',
+            'total_cost_mlc_text' => 'Total cost of credit',
             'months_abbreviated' => 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
             'mlb_installment_debit_auto_text' => 'MLB Installment Debit Auto',
             'interest_rate_mlb_text' => 'Interest Rate MLB',
@@ -2189,6 +2057,116 @@ class CustomGatewayTest extends TestCase
 
         $this->assertEquals('fail', $result['result']);
         $this->assertEquals($translatedMessage, $result['message']);
+    }
+
+    public function testProcessReturnFailKeepsTheProcessingNoticeOfAnUnrecordedOrderOnOrderPayPage(): void
+    {
+        $this->setNotAccessibleProperty($this->gateway, 'paymentMethodName', CustomGateway::ID);
+
+        $messageKey = 'cho_payment_processing_check_status';
+        $processingMessage = 'Your payment is still being processed. Check your order status again later.';
+
+        $logsFileMock = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Logs\Transports\File::class);
+        $logsFileMock
+            ->shouldReceive('error')
+            ->once()
+            ->with(Mockery::type('string'), CustomGateway::LOG_SOURCE, Mockery::type('array'))
+            ->andReturnNull();
+        $this->gateway->mercadopago->logs->file = $logsFileMock;
+
+        // The real translator: an unmapped key falls back to the generic refusal.
+        $translations = Mockery::mock(\MercadoPago\Woocommerce\Translations\StoreTranslations::class);
+        foreach (['buyerRefusedMessages', 'commonMessages', 'checkoutErrorMessages', 'checkoutErrorMessagesV2'] as $catalog) {
+            $translations->{$catalog} = new \MercadoPago\Woocommerce\Tests\Mocks\ArrayMock(static function () {
+                return 'Your payment was declined';
+            });
+        }
+        $translations->superTokenApiErrors = [];
+        $translations->superTokenOriginalMessageErrors = [];
+        $translations->commonMessages[$messageKey] = $processingMessage;
+        $this->gateway->mercadopago->helpers->errorMessages = new \MercadoPago\Woocommerce\Helpers\ErrorMessages($translations);
+
+        $this->gateway->datadog
+            ->shouldReceive('sendEvent')
+            ->once()
+            ->with('woo_checkout_error', $processingMessage, Mockery::type('string'), CustomGateway::ID, ['cust_id' => 'test-cust-id', 'device' => 'unknown']);
+
+        $this->gateway->mercadopago->helpers->notices
+            ->shouldReceive('storeNotice')
+            ->once()
+            ->with($processingMessage, 'error');
+
+        $this->gateway->mercadopago->helpers->url
+            ->expects()
+            ->validateGetVar('pay_for_order')
+            ->andReturn(true);
+
+        // The generic refusal is available but must not replace the processing notice.
+        $this->gateway->mercadopago->storeTranslations->buyerRefusedMessages = [
+            'buyer_default' => 'Your payment was declined',
+        ];
+
+        WP_Mock::userFunction('wp_json_encode')
+            ->once()
+            ->andReturnUsing('json_encode');
+
+        $this->expectOutputString(json_encode([
+            'result' => 'fail',
+            'redirect' => false,
+            'messages' => $processingMessage,
+        ]));
+
+        $result = $this->gateway->processReturnFail(
+            new \MercadoPago\Woocommerce\SuperToken\TransactionException('reconciliation_unavailable'),
+            $messageKey,
+            CustomGateway::LOG_SOURCE,
+            ['reason' => 'reconciliation_unavailable'],
+            true
+        );
+
+        $this->assertSame($processingMessage, $result['message']);
+    }
+
+    /**
+     * Another unresolved Fast Payments failure on Order Pay keeps the generic refusal.
+     */
+    public function testProcessReturnFailKeepsTheRefusalForOtherTransactionFailuresOnOrderPayPage(): void
+    {
+        $this->setNotAccessibleProperty($this->gateway, 'paymentMethodName', CustomGateway::ID);
+
+        $logsFileMock = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Logs\Transports\File::class);
+        $logsFileMock->shouldReceive('error')->once()->andReturnNull();
+        $this->gateway->mercadopago->logs->file = $logsFileMock;
+
+        $this->gateway->mercadopago->helpers->errorMessages
+            ->shouldReceive('findErrorMessage')
+            ->once()
+            ->with('buyer_default')
+            ->andReturn('Translated default');
+        $this->gateway->datadog->shouldReceive('sendEvent')->once();
+        $this->gateway->mercadopago->helpers->notices->shouldReceive('storeNotice')->once();
+        $this->gateway->mercadopago->helpers->url
+            ->expects()
+            ->validateGetVar('pay_for_order')
+            ->andReturn(true);
+        $this->gateway->mercadopago->storeTranslations->buyerRefusedMessages = [
+            'buyer_default' => 'Your payment was declined',
+        ];
+        WP_Mock::userFunction('wp_json_encode')->once()->andReturnUsing('json_encode');
+
+        $this->expectOutputString(json_encode([
+            'result' => 'fail',
+            'redirect' => false,
+            'messages' => 'Your payment was declined',
+        ]));
+
+        $this->gateway->processReturnFail(
+            new \MercadoPago\Woocommerce\SuperToken\TransactionException('persistence'),
+            'buyer_default',
+            CustomGateway::LOG_SOURCE,
+            ['reason' => 'persistence'],
+            true
+        );
     }
 
     /**
@@ -2803,255 +2781,11 @@ class CustomGatewayTest extends TestCase
         $this->assertEquals('MLA', $params['site_id']);
     }
 
-    /**
-     * Test that super_token_validation_failed metric is sent when validation fails
-     *
-     * Context: The super token validation happens on the frontend before payment submission.
-     * When validation is incomplete or fails (super_token_validation === 'false'), we send
-     * a metric to track these failures for monitoring and debugging purposes.
-     *
-     * The metric includes:
-     * - site_id: Identifies the Mercado Pago site (MLB, MLA, etc.)
-     * - environment: 'homol' for test mode, 'prod' for production
-     * - cust_id: Customer ID from access token
-     * - sdk_instance_id: Flow ID from checkout session (or 'Unknown' if missing)
-     *
-     * @dataProvider processPaymentSuperTokenValidationFailedProvider
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
-    public function testProcessPaymentSuperTokenSendsMetricWhenValidationFailed(bool $isBlocks, string $superTokenValidation, bool $shouldSendMetric): void
-    {
-        $token = random()->uuid();
-        $token = random()->uuid();
-        $checkout = [
-            'checkout_type' => 'super_token',
-            'token' => $token,
-            'authorized_pseudotoken' => $token,
-            'token' => $token,
-            'authorized_pseudotoken' => $token,
-            'amount' => 100,
-            'payment_method_id' => 'visa',
-            'payment_type_id' => 'credit_card',
-            'installments' => 1,
-            'super_token_validation' => $superTokenValidation,
-        ];
 
-        $this->processPaymentMock($checkout, $isBlocks);
 
-        // Mock get_id() specifically for this test
-        $this->order->shouldReceive('get_id')
-            ->andReturn(1)
-            ->byDefault();
 
-        $checkoutSessionData = ['_mp_flow_id' => 'test-flow-id-123'];
 
-        $superTokenTransactionMock = Mockery::mock('overload:' . SupertokenTransaction::class);
-        $superTokenTransactionMock
-            ->expects()
-            ->createPayment()
-            ->once()
-            ->andReturn(['status' => 'approved'])
-            ->getMock()
-            ->expects()
-            ->getInternalMetadata()
-            ->andReturn($paymentMetadata = Mockery::mock(PaymentMetadata::class));
 
-        $superTokenTransactionMock
-            ->shouldReceive('getCheckoutSessionData')
-            ->andReturn($checkoutSessionData);
-
-        $this->gateway->mercadopago->orderMetadata
-            ->expects()
-            ->setSupertokenMetadata($this->order, ['status' => 'approved'], $paymentMetadata);
-
-        // Mock sellerConfig for metric details
-        $this->gateway->mercadopago->sellerConfig
-            ->shouldReceive('getSiteId')
-            ->andReturn('MLB');
-
-        $this->gateway->mercadopago->sellerConfig
-            ->shouldReceive('getCustIdFromAT')
-            ->andReturn('test-cust-id');
-
-        $this->gateway->mercadopago->storeConfig
-            ->shouldReceive('isTestMode')
-            ->andReturn(true);
-
-        if ($shouldSendMetric) {
-            $this->gateway->datadog
-                ->shouldReceive('sendEvent')
-                ->once()
-                ->with(
-                    'super_token_validation_failed',
-                    'true',
-                    'INCOMPLETE_SUPER_TOKEN_VALIDATION',
-                    'super_token',
-                    [
-                        'site_id' => 'MLB',
-                        'environment' => 'homol',
-                        'cust_id' => 'test-cust-id',
-                        'sdk_instance_id' => 'test-flow-id-123',
-                    ]
-                );
-        } else {
-            $this->gateway->datadog
-                ->shouldNotReceive('sendEvent')
-                ->with(
-                    'super_token_validation_failed',
-                    Mockery::any(),
-                    Mockery::any(),
-                    Mockery::any(),
-                    Mockery::any()
-                );
-        }
-
-        $this->handleResponseStatusMock(['status' => 'approved'], false);
-
-        $this->gateway->mercadopago->helpers->url
-            ->expects()
-            ->validateGetVar('pay_for_order')
-            ->andReturn(false);
-
-        $result = $this->gateway->process_payment(1);
-
-        $this->assertEquals('success', $result['result']);
-    }
-
-    /**
-     * Test that metrics use 'Unknown' as fallback when flow ID is missing
-     *
-     * Context: The sdk_instance_id (flow ID) is used to track the user's journey through
-     * the checkout process. It's stored in the checkout session data as '_mp_flow_id'.
-     *
-     * In cases where the session data is corrupted, missing, or not properly initialized,
-     * we use 'Unknown' as a fallback value to ensure metrics are still sent and we can
-     * track how often this edge case occurs.
-     *
-     * This test validates that the fallback mechanism works correctly by returning an
-     * empty checkout session data array (no _mp_flow_id key).
-     *
-     * @dataProvider processPaymentSuperTokenValidationFailedProvider
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
-    public function testProcessPaymentSuperTokenSendsMetricWithUnknownFlowId(bool $isBlocks): void
-    {
-        $token = random()->uuid();
-        $token = random()->uuid();
-        $checkout = [
-            'checkout_type' => 'super_token',
-            'token' => $token,
-            'authorized_pseudotoken' => $token,
-            'token' => $token,
-            'authorized_pseudotoken' => $token,
-            'amount' => 100,
-            'payment_method_id' => 'visa',
-            'payment_type_id' => 'credit_card',
-            'installments' => 1,
-            'super_token_validation' => 'false',
-        ];
-
-        $this->processPaymentMock($checkout, $isBlocks);
-
-        $this->order->shouldReceive('get_id')
-            ->andReturn(1)
-            ->byDefault();
-
-        // Return empty checkout session data (no _mp_flow_id)
-        $checkoutSessionData = [];
-
-        $superTokenTransactionMock = Mockery::mock('overload:' . SupertokenTransaction::class);
-        $superTokenTransactionMock
-            ->expects()
-            ->createPayment()
-            ->once()
-            ->andReturn(['status' => 'approved'])
-            ->getMock()
-            ->expects()
-            ->getInternalMetadata()
-            ->andReturn($paymentMetadata = Mockery::mock(PaymentMetadata::class));
-
-        $superTokenTransactionMock
-            ->shouldReceive('getCheckoutSessionData')
-            ->andReturn($checkoutSessionData);
-
-        $this->gateway->mercadopago->orderMetadata
-            ->expects()
-            ->setSupertokenMetadata($this->order, ['status' => 'approved'], $paymentMetadata);
-
-        $this->gateway->mercadopago->sellerConfig
-            ->shouldReceive('getSiteId')
-            ->andReturn('MLA');
-
-        $this->gateway->mercadopago->sellerConfig
-            ->shouldReceive('getCustIdFromAT')
-            ->andReturn('test-cust-id');
-
-        $this->gateway->mercadopago->storeConfig
-            ->shouldReceive('isTestMode')
-            ->andReturn(false);
-
-        // Should send metric with 'Unknown' as sdk_instance_id
-        $this->gateway->datadog
-            ->shouldReceive('sendEvent')
-            ->once()
-            ->with(
-                'super_token_validation_failed',
-                'true',
-                'INCOMPLETE_SUPER_TOKEN_VALIDATION',
-                'super_token',
-                [
-                    'site_id' => 'MLA',
-                    'environment' => 'prod',
-                    'cust_id' => 'test-cust-id',
-                    'sdk_instance_id' => 'Unknown',
-                ]
-            );
-
-        $this->handleResponseStatusMock(['status' => 'approved'], false);
-
-        $this->gateway->mercadopago->helpers->url
-            ->expects()
-            ->validateGetVar('pay_for_order')
-            ->andReturn(false);
-
-        $result = $this->gateway->process_payment(1);
-
-        $this->assertEquals('success', $result['result']);
-    }
-
-    /**
-     * Data provider for super token validation failure tests
-     *
-     * Tests both checkout types (blocks and classic) with different validation states.
-     * The metric should only be sent when super_token_validation === 'false'.
-     */
-    public function processPaymentSuperTokenValidationFailedProvider(): array
-    {
-        return [
-            'blocks checkout - validation failed' => [
-                true,   // isBlocks
-                'false', // super_token_validation (string 'false' triggers metric)
-                true,   // shouldSendMetric
-            ],
-            'classic checkout - validation failed' => [
-                false,  // isBlocks
-                'false', // super_token_validation (string 'false' triggers metric)
-                true,   // shouldSendMetric
-            ],
-            'blocks checkout - validation passed' => [
-                true,   // isBlocks
-                'true', // super_token_validation (string 'true' - no metric)
-                false,  // shouldSendMetric
-            ],
-            'classic checkout - validation passed' => [
-                false,  // isBlocks
-                'true', // super_token_validation (string 'true' - no metric)
-                false,  // shouldSendMetric
-            ],
-        ];
-    }
 
     /**
      * Test that super token payment fails when authorized_pseudotoken is missing
@@ -3305,6 +3039,9 @@ class CustomGatewayTest extends TestCase
             'mercado_pago_credit_card_name' => 'Mercado Pago Credit Card',
             'mercadopago_privacy_policy' => 'Privacy policy {link}',
             'consumer_credits_due_date' => 'The first installment is due on',
+            'cae_mlc_text' => 'CAE',
+            'interest_rate_mlc_text' => 'Monthly interest rate',
+            'total_cost_mlc_text' => 'Total cost of credit',
             'months_abbreviated' => 'Jan,Feb,Mar,Apr,May,Jun,Jul,Aug,Sep,Oct,Nov,Dec',
             'mlb_installment_debit_auto_text' => 'MLB Installment Debit Auto',
             'interest_rate_mlb_text' => 'Interest Rate MLB',
@@ -3620,68 +3357,18 @@ class CustomGatewayTest extends TestCase
         $this->assertEquals('fail', $result['result']);
     }
 
-    /**
-     * Test that when checkout_type is super_token and ApiException has an error code,
-     * findErrorMessage receives the CPP_AT code (not the EN message string).
-     * The try-catch in proccessPaymentInternal ST case intercepts the exception.
-     *
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
-    public function testProccessPaymentInternalSuperTokenApiExceptionPassesErrorCode(): void
-    {
-        $errorCode    = 'CPP_AT_0103004';
-        $apiException = new ApiException('It wasn\'t possible to validate the payment.', $errorCode);
 
-        $this->processPaymentMock([
-            'checkout_type'          => 'super_token',
-            'authorized_pseudotoken' => 'test-token',
-            'token'                  => 'test-token',
-            'amount'                 => 100,
-            'payment_method_id'      => 'visa',
-            'payment_type_id'        => 'credit_card',
-            'installments'           => 1,
-            'super_token_validation' => 'true',
-        ], false);
-
-        $this->order->shouldReceive('get_id')->andReturn(1)->byDefault();
-
-        $superTokenTransactionMock = Mockery::mock('overload:' . SupertokenTransaction::class);
-        $superTokenTransactionMock->expects()->createPayment()->once()->andThrow($apiException);
-        $superTokenTransactionMock->expects()->getCheckoutSessionData()->andReturn(['_mp_flow_id' => 'test-flow-id']);
-
-        // findCodeInOriginalMessage is checked first — returns null (no originalMessage on this exception)
-        $this->gateway->mercadopago->helpers->errorMessages
-            ->shouldReceive('findCodeInOriginalMessage')
-            ->once()
-            ->with(null)
-            ->andReturn(null);
-
-        // Falls through to getErrorCode() — findErrorMessage receives the CPP_AT code
-        $this->gateway->mercadopago->helpers->errorMessages
-            ->shouldReceive('findErrorMessage')
-            ->once()
-            ->with($errorCode)
-            ->andReturn($errorCode);
-
-        $this->gateway->mercadopago->helpers->url
-            ->shouldReceive('validateGetVar')
-            ->andReturn(false)
-            ->byDefault();
-
-        $result = $this->gateway->process_payment(1);
-
-        $this->assertEquals('fail', $result['result']);
-    }
 
     /**
      * Test that when checkout_type is NOT super_token (custom card), ApiException propagates
      * to AbstractGateway::process_payment catch which uses getMessage() (no CPP_AT handling).
      *
+     * @testWith [false]
+     *            [true]
      * @runInSeparateProcess
      * @preserveGlobalState disabled
      */
-    public function testProccessPaymentDefaultApiExceptionUsesGetMessage(): void
+    public function testProccessPaymentDefaultApiExceptionUsesGetMessage(bool $isBlocks): void
     {
         $errorMessage = 'Some payment error message';
         $apiException = new ApiException($errorMessage, 'CPP_AT_0103004');
@@ -3689,13 +3376,16 @@ class CustomGatewayTest extends TestCase
         $this->processPaymentMock([
             'checkout_type'     => 'custom',
             'token'             => 'test-token',
+            'authorized_pseudotoken' => 'stale-fast-payments-selection',
             'amount'            => 100,
             'payment_method_id' => 'visa',
             'payment_type_id'   => 'credit_card',
             'installments'      => 1,
-        ], false);
+        ], $isBlocks);
 
         $this->order->shouldReceive('get_id')->andReturn(1)->byDefault();
+
+        $this->gateway->mercadopago->superTokenPaymentProcessor->shouldNotReceive('process');
 
         $customTransactionMock = Mockery::mock('overload:' . CustomTransaction::class);
         $customTransactionMock->expects()->createPayment()->once()->andThrow($apiException);
@@ -3717,113 +3407,9 @@ class CustomGatewayTest extends TestCase
         $this->assertEquals('fail', $result['result']);
     }
 
-    /**
-     * Test that when checkout_type is super_token and ApiException has NO error code (null),
-     * findCodeInOriginalMessage is called and, if it also returns null, falls back to getMessage().
-     *
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
-    public function testProccessPaymentInternalSuperTokenApiExceptionFallsBackToMessageWhenNoErrorCode(): void
-    {
-        $errorMessage = 'It was not possible to complete the payment.';
-        // ApiException with null errorCode and no originalMessage
-        $apiException = new ApiException($errorMessage);
 
-        $this->processPaymentMock([
-            'checkout_type'          => 'super_token',
-            'authorized_pseudotoken' => 'test-token',
-            'token'                  => 'test-token',
-            'amount'                 => 100,
-            'payment_method_id'      => 'visa',
-            'payment_type_id'        => 'credit_card',
-            'installments'           => 1,
-            'super_token_validation' => 'true',
-        ], false);
 
-        $this->order->shouldReceive('get_id')->andReturn(1)->byDefault();
 
-        $superTokenTransactionMock = Mockery::mock('overload:' . SupertokenTransaction::class);
-        $superTokenTransactionMock->expects()->createPayment()->once()->andThrow($apiException);
-        $superTokenTransactionMock->expects()->getCheckoutSessionData()->andReturn(['_mp_flow_id' => 'test-flow-id']);
-
-        // findCodeInOriginalMessage receives null (no originalMessage on exception) and returns null
-        $this->gateway->mercadopago->helpers->errorMessages
-            ->shouldReceive('findCodeInOriginalMessage')
-            ->once()
-            ->with(null)
-            ->andReturn(null);
-
-        // Falls through to getMessage()
-        $this->gateway->mercadopago->helpers->errorMessages
-            ->shouldReceive('findErrorMessage')
-            ->once()
-            ->with($errorMessage)
-            ->andReturn($errorMessage);
-
-        $this->gateway->mercadopago->helpers->url
-            ->shouldReceive('validateGetVar')
-            ->andReturn(false)
-            ->byDefault();
-
-        $result = $this->gateway->process_payment(1);
-
-        $this->assertEquals('fail', $result['result']);
-    }
-
-    /**
-     * Test that when checkout_type is super_token, ApiException has no errorCode but
-     * originalMessage contains 'pseudotoken_payment_method_gone', the specific code
-     * is resolved via findCodeInOriginalMessage and passed to findErrorMessage.
-     *
-     * @runInSeparateProcess
-     * @preserveGlobalState disabled
-     */
-    public function testProccessPaymentInternalSuperTokenApiExceptionResolvesCodeFromOriginalMessage(): void
-    {
-        $originalMessage = 'ErrorOrderClientCreateRequest | errors: [code: pseudotoken_payment_method_gone, message: Payment method unavailable]';
-        $apiException    = new ApiException('invalid_payment_method_id', null, 410, $originalMessage);
-
-        $this->processPaymentMock([
-            'checkout_type'          => 'super_token',
-            'authorized_pseudotoken' => 'test-token',
-            'token'                  => 'test-token',
-            'amount'                 => 100,
-            'payment_method_id'      => 'visa',
-            'payment_type_id'        => 'credit_card',
-            'installments'           => 1,
-            'super_token_validation' => 'true',
-        ], false);
-
-        $this->order->shouldReceive('get_id')->andReturn(1)->byDefault();
-
-        $superTokenTransactionMock = Mockery::mock('overload:' . SupertokenTransaction::class);
-        $superTokenTransactionMock->expects()->createPayment()->once()->andThrow($apiException);
-        $superTokenTransactionMock->expects()->getCheckoutSessionData()->andReturn(['_mp_flow_id' => 'test-flow-id']);
-
-        // findCodeInOriginalMessage finds the code in the error chain
-        $this->gateway->mercadopago->helpers->errorMessages
-            ->shouldReceive('findCodeInOriginalMessage')
-            ->once()
-            ->with($originalMessage)
-            ->andReturn('pseudotoken_payment_method_gone');
-
-        // findErrorMessage receives the resolved code, not the generic getMessage()
-        $this->gateway->mercadopago->helpers->errorMessages
-            ->shouldReceive('findErrorMessage')
-            ->once()
-            ->with('pseudotoken_payment_method_gone')
-            ->andReturn('<strong>Your payment session has expired</strong><br>Please try again to complete your purchase.');
-
-        $this->gateway->mercadopago->helpers->url
-            ->shouldReceive('validateGetVar')
-            ->andReturn(false)
-            ->byDefault();
-
-        $result = $this->gateway->process_payment(1);
-
-        $this->assertEquals('fail', $result['result']);
-    }
 
     /**
      * Test that on the order-pay page, when super_token throws ApiException with errorCode !== null,
@@ -4653,6 +4239,22 @@ class CustomGatewayTest extends TestCase
             'messages' => '<script>window.mpCustomCheckoutHandler.threeDSHandler.load3DSFlow(' . $expectedDigits . ')</script>',
         ], $gateway->handleResponseStatus($order, $response));
     }
+
+
+    /** @testWith [false]
+     *            [true]
+     */
+    public function testDomainCheckoutResultUsesTheExistingClassicOrOrderPayTransport(bool $orderPay): void
+    {
+        $gateway = (new \ReflectionClass(CustomGateway::class))->newInstanceWithoutConstructor();
+        $gateway->mercadopago = $this->gateway->mercadopago;
+        $gateway->mercadopago->helpers->url->expects()->validateGetVar('pay_for_order')->andReturn($orderPay);
+        WP_Mock::userFunction('wp_json_encode', ['return' => static fn($data) => json_encode($data)]);
+        $result = ['result' => 'success', 'redirect' => 'https://store.example.test/received'];
+        $this->expectOutputString($orderPay ? json_encode($result) : '');
+        $this->assertSame($result, $gateway->returnTransactionCheckoutResult($result));
+    }
+
 
     /**
      * isSuperTokenAvailable() mirrors the subscription payment context that dequeues Super Token

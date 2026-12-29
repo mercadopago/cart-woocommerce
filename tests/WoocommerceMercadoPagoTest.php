@@ -88,8 +88,14 @@ class WoocommerceMercadoPagoTest extends TestCase
         }
 
         $plugin = $this->newPluginWithoutConstructor();
+        WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
         WP_Mock::userFunction('is_admin')->twice()->andReturn(false);
         $fixture->pixStatusRetry->shouldReceive('register')->once();
+        $fixture->hooks->order->shouldReceive('setFastPaymentsPostPayment')->once()
+            ->with(Mockery::type(\MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor::class));
+        WP_Mock::expectActionAdded('woocommerce_create_refund', [WP_Mock\Functions::type(\MercadoPago\Woocommerce\SuperToken\TransactionRefundContext::class), 'capture'], 10, 2);
+        WP_Mock::expectActionAdded(\MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor::RECONCILIATION_HOOK,
+            [WP_Mock\Functions::type(\MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor::class), 'reconcile'], 10, 3);
         $fixture->helpers->links->shouldReceive('getLinks')->once()->andReturn([
             'admin_settings_page' => '/settings',
             'admin_gateways_list' => '/gateways',

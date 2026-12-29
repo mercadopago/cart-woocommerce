@@ -1849,6 +1849,9 @@ msgid "15 minutes"
 msgstr "15 minutos"
 
 #: ../../src/Translations/AdminTranslations.php:1012
+msgid "30 minutes"
+msgstr "30 minutos"
+
 msgid "30 minutes (recommended)"
 msgstr "30 minutos (recomendado)"
 
@@ -2443,6 +2446,10 @@ msgstr "Consultar motivos de recusa"
 #: ../../src/Translations/AdminTranslations.php:1344
 msgid "Order update successfully. This page will be reloaded..."
 msgstr "Pedido atualizado com sucesso. Esta página será recarregada…"
+
+#: ../../src/Translations/AdminTranslations.php:1346
+msgid "Order synchronization is pending. Another attempt has been scheduled."
+msgstr "A sincronização do pedido está pendente. Uma nova tentativa foi agendada."
 
 #: ../../src/Translations/AdminTranslations.php:1345
 msgid "Unable to update order:"
@@ -4334,8 +4341,8 @@ msgstr ""
 
 #: ../../src/Translations/StoreTranslations.php:720
 msgctxt "card checkout"
-msgid "<strong>Choose the number of installments to complete the payment</strong>"
-msgstr "<strong>Escolha o número de parcelas para finalizar o pagamento</strong>"
+msgid "Choose the number of installments to complete the payment"
+msgstr "Escolha o número de parcelas para finalizar o pagamento"
 
 #: ../../src/Translations/StoreTranslations.php:721
 msgctxt "card checkout"
@@ -4998,3 +5005,18 @@ msgstr "Ver carrinho"
 #: src/Translations/StoreTranslations.php
 msgid "Pay for order"
 msgstr "Pagar pedido"
+
+#: src/Translations/StoreTranslations.php
+msgctxt "super token"
+msgid "CAE"
+msgstr "CAE"
+
+#: src/Translations/StoreTranslations.php
+msgctxt "super token"
+msgid "Monthly interest rate"
+msgstr "Taxa de juros mensal"
+
+#: src/Translations/StoreTranslations.php
+msgctxt "super token"
+msgid "Total cost of credit"
+msgstr "Custo total do crédito"

@@ -48,6 +48,7 @@ class CheckoutValidator extends \WC_Checkout
                 // Verbatim copy of WC_Checkout::validate_checkout's string; kept under the
                 // 'woocommerce' text domain on purpose so it reuses WooCommerce core's own
                 // translations instead of relying on the plugin catalog being complete.
+                // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- WooCommerce owns this checkout validation message and its translations.
                 __('Please read and accept the terms and conditions to proceed with your order.', 'woocommerce')
             );
         }
