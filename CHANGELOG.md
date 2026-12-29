@@ -9,49 +9,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [8.12.0] 2026-12-28
 ### Added
-- Create Fast Payments transactions through the Mercado Pago Orders API, including payments made in store test mode.
-- Synchronize Fast Payments payment and refund updates using the new Orders flow.
-- Show the applicable annual rate, monthly interest rate, and total credit cost for eligible Mercado Crédito offers in Chile.
+
+- Eligible Mercado Crédito offers in Chile now show the applicable annual rate, monthly interest rate and total financing cost.
 
 ### Fixed
-- Prevent repeated payment updates from completing the same order or reducing stock twice.
-- Prevent repeated refund confirmations from registering duplicate refunds.
-- Close fully refunded orders when currency rounding leaves a small difference.
-- Keep partial refunds partial when a free item remains in the order.
-- Use the original payment currency and exchange rate when reconciling delayed refunds or changes to the order total.
-- Let merchants refund a verified remaining balance from the order screen.
-- Let merchants retry a Fast Payments refund after Mercado Pago definitively rejects the previous request.
-- Translate the payment processing notice into Spanish.
-- Keep accepted Fast Payments transactions recoverable when the checkout cannot save them or schedule a status check.
-- Tell buyers that an accepted payment is still processing while WooCommerce recovers its status.
-- Show the correct checkout result when a status update confirms the payment before checkout returns.
-- Keep already paid orders paid when a delayed update reports a different payment attempt as rejected, pending, disputed, or charged back.
-- Reconcile an approved payment when a previously cancelled WooCommerce order is reopened.
-- Preserve the paid order's receipt details when a different payment attempt is reported later.
-- Preserve manual order status changes when the original Fast Payments approval is reported again.
-- Retry restoring an order's paid status after a mediation when WooCommerce could not save it.
-- Let a dispute return to mediation after an earlier resolution.
-- Continue checking disputes and chargebacks that arrive before the original approval is recorded.
-- Retry incomplete payment status updates so WooCommerce can apply them when the payment status is available.
-- Ask Mercado Pago to retry a payment notification when another update for the same order is in progress.
-- Show merchants when a manual status check is pending or could not be completed.
-- Include accepted payments awaiting confirmation in manual sync and refund checks, and prevent premature order cancellation.
-- Preserve earlier payment attempts when syncing an order, including when high-performance order storage compatibility is enabled.
-- Use the amount calculated for the order in both Blocks payment options and keep the converted amount on the Pay for Order page.
-- Show the store's translated checkout message when Mercado Pago returns a known payment error.
-- Keep Pix status checks on the correct payment type.
-- Show the Pix QR code expiration period in the store language on the order page and in emails.
-- Reduce delays after activating the plugin.
-- Improve payment method compatibility with the WordPress Blocks checkout.
-- Open the full WordPress.org reviews page from the plugin's rating link.
-- Keep saved-card security code feedback working across checkout layouts.
-- Keep the security code field usable when buyers switch saved cards during loading or after a loading error.
-- Restore the security code field when buyers retry a saved-card payment after a checkout error.
-- Keep saved payment methods visible when buyers select the active Checkout Pro option again.
-- Offer saved payment methods in Checkout Pro when the card payment method is turned off.
-- Send the installments selected by the buyer while the Mercado Crédito contract loads or fails.
-- Keep the due date from the current Mercado Crédito offer when a previous offer finishes loading.
-- Preserve the formatting of the total financing cost in installment details.
+
+- Buyers can switch saved cards or retry a payment after an error and enter the security code again.
+- Saved payment methods stay visible when buyers reselect Checkout Pro. Eligible buyers can also use them when the store turns off its separate card payment option.
+- Fast Payments shows the order amount in Blocks and preserves the converted amount when buyers pay for an existing order.
+- For Mercado Crédito, buyers’ selected installments are kept if offer details are delayed or unavailable, and the due date stays tied to the current offer.
+- Pix QR codes show how long they are valid in the store’s language, on the order page and in emails.
+- Buyers see when an accepted Fast Payments transaction is still processing, with a notice available in Spanish. If confirmation arrives before checkout finishes, the checkout shows the confirmed result.
+- Repeated Fast Payments updates no longer reduce stock twice or register duplicate refunds.
+- Merchants can refund the verified remaining balance from the order screen and retry a Fast Payments refund after a confirmed rejection.
+- Refunds use the original payment currency and exchange rate. Fully refunded orders close even when rounding leaves a small difference, and partial refunds stay partial when a free item remains.
+- WooCommerce keeps paid orders and their receipts intact when updates arrive late or refer to another payment attempt, and preserves manual status changes when the original approval is reported again.
+- Merchants can see when a manual payment check is pending or has failed. WooCommerce protects accepted payments from premature cancellation and can recover the approved payment when a cancelled order is reopened or a dispute is resolved.
+- Improve payment method compatibility with the WooCommerce Blocks checkout and reduce delays after plugin activation.
+
+### Changed
+
+- The plugin’s rating link now opens the full WordPress.org reviews page.
 
 ## [8.11.2] 2026-12-14
 ### Fixed
