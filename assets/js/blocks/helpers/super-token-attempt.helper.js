@@ -21,8 +21,12 @@ let authorizationInProgress = null;
 
 const readField = (scope, field) => {
   const inputs = scope?.querySelectorAll?.(`input[name="mercadopago_custom[${field}]"]`) ?? [];
-  return inputs.length === 1 && typeof inputs[0].value === 'string' ? inputs[0].value.trim() : '';
+  if (inputs.length !== 1) return '';
+  const input = inputs[0];
+  const value = field === 'amount' ? input.dataset?.mpFastPaymentsBlocksAmount ?? input.value : input.value;
+  return typeof value === 'string' ? value.trim() : '';
 };
+const readSuperTokenAmount = (scope) => readField(scope, 'amount');
 
 /**
  * Starts a new attempt and makes any earlier one obsolete.
@@ -134,4 +138,4 @@ const beginSuperTokenAttempt = ({ ref, inputs, paymentMethods }) => {
   return attempt;
 };
 
-export { beginSuperTokenAttempt };
+export { beginSuperTokenAttempt, readSuperTokenAmount };

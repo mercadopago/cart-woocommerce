@@ -14,7 +14,7 @@ if (!defined('ABSPATH')) {
 
 <div class="mp-preview">
     <p class="description">
-        <?= esc_html($settings['description']); ?>
+        <?php echo esc_html($settings['description']); ?>
     </p>
-    <img class="mp-preview-image" src="<?= esc_url($settings['url']); ?>" alt="Preview image">
+    <img class="mp-preview-image" src="<?php echo esc_url($settings['url']); ?>" alt="Preview image">
 </div>

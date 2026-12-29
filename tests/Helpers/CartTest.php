@@ -385,4 +385,22 @@ class CartTest extends TestCase
 
         $this->expectNotToPerformAssertions();
     }
+
+    public function testEmptyCartDelegatesOnceWithoutRecalculatingTotals(): void
+    {
+        $this->wcCart->shouldReceive('empty_cart')->once()->withNoArgs();
+        $this->wcCart->shouldNotReceive('calculate_totals');
+        $this->wcCart->shouldNotReceive('add_fee');
+
+        $this->assertNull($this->cart->emptyCart());
+    }
+
+    public function testCalculateTotalDelegatesOnceWithoutEmptyingCart(): void
+    {
+        $this->wcCart->shouldReceive('calculate_totals')->once()->withNoArgs();
+        $this->wcCart->shouldNotReceive('empty_cart');
+        $this->wcCart->shouldNotReceive('add_fee');
+
+        $this->assertNull($this->cart->calculateTotal());
+    }
 }

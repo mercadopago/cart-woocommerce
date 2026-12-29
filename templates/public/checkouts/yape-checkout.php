@@ -37,42 +37,42 @@ if (! defined('ABSPATH')) {
                 <?php if ($test_mode) : ?>
                     <div class="mp-checkout-yape-test-mode">
                         <test-mode
-                            title="<?= esc_html($test_mode_title) ?>"
-                            description="<?= esc_html($test_mode_description) ?>"
-                            link-text="<?= esc_html($terms_and_conditions_link_text) ?>"
-                            link-src="<?= esc_html($terms_and_conditions_link_src) ?>">
+                            title="<?php echo esc_html($test_mode_title) ?>"
+                            description="<?php echo esc_html($test_mode_description) ?>"
+                            link-text="<?php echo esc_html($terms_and_conditions_link_text) ?>"
+                            link-src="<?php echo esc_html($terms_and_conditions_link_src) ?>">
                         </test-mode>
                     </div>
                 <?php endif; ?>
 
             <div class="mp-checkout-yape-title-container">
-                <h1 class="mp-checkout-yape-title"><?= esc_html($yape_title) ?></h1>
-                <p class="mp-checkout-yape-subtitle"><?= esc_html($yape_subtitle) ?></p>
+                <h1 class="mp-checkout-yape-title"><?php echo esc_html($yape_title) ?></h1>
+                <p class="mp-checkout-yape-subtitle"><?php echo esc_html($yape_subtitle) ?></p>
             </div>
             <div class="mp-checkout-yape-inputs">
-                <input-field label-message="<?= esc_html($input_field_label) ?>"
-                             empty-error-message="<?= esc_html($yape_phone_number_error_message1) ?>"
-                             invalid-error-message="<?= esc_html($yape_phone_number_error_message2) ?>"></input-field>
-                <input-code label="<?= esc_html($input_code_label) ?>"
-                            src="<?= esc_html($input_code_icon) ?>"
-                            empty-error-message="<?= esc_html($yape_input_code_error_message1) ?>"
-                            invalid-error-message="<?= esc_html($yape_input_code_error_message2) ?>"
-                            tooltip-text="<?= esc_html($yape_tooltip_text) ?>"
+                <input-field label-message="<?php echo esc_html($input_field_label) ?>"
+                             empty-error-message="<?php echo esc_html($yape_phone_number_error_message1) ?>"
+                             invalid-error-message="<?php echo esc_html($yape_phone_number_error_message2) ?>"></input-field>
+                <input-code label="<?php echo esc_html($input_code_label) ?>"
+                            src="<?php echo esc_html($input_code_icon) ?>"
+                            empty-error-message="<?php echo esc_html($yape_input_code_error_message1) ?>"
+                            invalid-error-message="<?php echo esc_html($yape_input_code_error_message2) ?>"
+                            tooltip-text="<?php echo esc_html($yape_tooltip_text) ?>"
                 ></input-code>
             </div>
             <checkout-notice
-                message="<?= esc_html($checkout_notice_message) ?>"
-                src="<?= esc_html($checkout_notice_icon_one) ?>"
-                icon="<?= esc_html($checkout_notice_icon_two) ?>"
-                footer-text="<?= esc_html($footer_text) ?>"
+                message="<?php echo esc_html($checkout_notice_message) ?>"
+                src="<?php echo esc_html($checkout_notice_icon_one) ?>"
+                icon="<?php echo esc_html($checkout_notice_icon_two) ?>"
+                footer-text="<?php echo esc_html($footer_text) ?>"
             ></checkout-notice>
         </div>
 
         <div class="mp-checkout-yape-terms-and-conditions">
             <terms-and-conditions
-                description="<?= esc_html($terms_and_conditions_description) ?>"
-                link-text="<?= esc_html($terms_and_conditions_link_text) ?>"
-                link-src="<?= esc_html($terms_and_conditions_link_src) ?>">
+                description="<?php echo esc_html($terms_and_conditions_description) ?>"
+                link-text="<?php echo esc_html($terms_and_conditions_link_text) ?>"
+                link-src="<?php echo esc_html($terms_and_conditions_link_src) ?>">
             </terms-and-conditions>
         </div>
     </div>

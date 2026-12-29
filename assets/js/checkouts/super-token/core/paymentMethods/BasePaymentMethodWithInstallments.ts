@@ -113,7 +113,7 @@ export abstract class BasePaymentMethodWithInstallments extends BasePaymentMetho
     return `${installmentNumber}x ${installmentAmount} ${this.config.copy.installmentsInterestFreeOptionText}`;
   }
 
-  private formatAmount(value: number): string {
+  private formatAmount(value: number | string): string {
     return formatCurrency(value, {
       intl: this.config.intl,
       currency: this.config.currency,

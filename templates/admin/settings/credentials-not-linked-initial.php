@@ -14,31 +14,31 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-$i18n = I18n::get('admin.credentialsLinkComponents');
+$mercadopago_i18n = I18n::get('admin.credentialsLinkComponents');
 
-$nextPanelId = 'mp-settings-credentials-start-panel';
+$mercadopago_next_panel_id = 'mp-settings-credentials-start-panel';
 
 ?>
 
-<?php Template::render('admin/settings/credentials-select-country', ['next' => $nextPanelId]); ?>
+<?php Template::render('admin/settings/credentials-select-country', ['next' => $mercadopago_next_panel_id]); ?>
 
-<div id="<?= esc_attr($nextPanelId) ?>" class="mp-hidden">
+<div id="<?php echo esc_attr($mercadopago_next_panel_id) ?>" class="mp-hidden">
     <div class="mp-settings-auto-credentials auto-credentials-create-link mp-block">
         <div class="mp-settings-initial-img mp-settings-auto-img-size">
         </div>
         <div class="mp-settings-auto-credentials-create">
             <h1 class="mp-settings-auto-title">
-                <?= wp_kses_post($i18n['initial_title']) ?>
+                <?php echo wp_kses_post($mercadopago_i18n['initial_title']) ?>
             </h1>
             <span class="mp-settings-auto-description mp-settings-subtitle-font-size">
-                <?= wp_kses_post($i18n['initial_description']) ?>
+                <?php echo wp_kses_post($mercadopago_i18n['initial_description']) ?>
             </span>
             <div>
                 <button class="mp-button mp-button-large mp-button-light-blue" id="mp-credentials-change-country">
-                    <?= wp_kses_post($i18n['change_country']) ?>
+                    <?php echo wp_kses_post($mercadopago_i18n['change_country']) ?>
                 </button>
                 <button class="mp-button mp-button-large" id="mp-integration-auth-login">
-                    <?= wp_kses_post($i18n['initial_button']) ?>
+                    <?php echo wp_kses_post($mercadopago_i18n['initial_button']) ?>
                 </button>
             </div>
         </div>

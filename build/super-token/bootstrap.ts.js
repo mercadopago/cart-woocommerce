@@ -219,7 +219,7 @@ function sendToCoreMonitor(metricName, payload, transport = 'fetch') {
 }
 ;// ./assets/js/checkouts/super-token/adapters/platform/constants.ts
 /** Canonical Super Token experience and telemetry stamp (PSW-4853). */
-const SUPER_TOKEN_JS_VERSION = '1.2.16';
+const SUPER_TOKEN_JS_VERSION = '1.2.20';
 const V21_VARIANT = 'v2.1';
 
 /** No confirmed assignment for this operation; legacy cookies are not current participation. */
@@ -829,6 +829,11 @@ class CoreMonitorMetricsAdapter {
   registerClickOnPlaceOrderButton() {
     this.successBoolean('super_token_click_on_place_order_button');
   }
+
+  /** CDN mitigation: the hosted Checkout Pro list was shown again on an older plugin. */
+  choProHostRestored() {
+    this.sendMetric('super_token_cho_pro_host_restored', 'true', '');
+  }
   errorToExcludeRecaptchaFromPreValidation(context, error) {
     this.sendMetric('error_to_exclude_recaptcha_from_pre_validation', context, this.normalizeErrorMessage(error));
   }
@@ -872,6 +877,11 @@ class CoreMonitorMetricsAdapter {
   /** Value: the store language; message: the credential site it diverges from (site_id is in the details too). */
   storeLanguageDivergesFromSite(storeLanguage, siteId) {
     this.sendMetric('super_token_store_language_divergence', storeLanguage, siteId.toUpperCase());
+  }
+
+  /** Value: the sorted reasons joined by `/` (for example `missing_cae/missing_tim`); message: the site. */
+  consumerCreditsDiscarded(reasons, siteId) {
+    this.sendMetric('super_token_consumer_credits_discarded', reasons, siteId.toUpperCase());
   }
   installmentsFilled(paymentMethodType) {
     this.sendMetric('super_token_installments_filled', true, paymentMethodType);
@@ -1181,6 +1191,7 @@ class ResetFlow {
     session.hideAllPaymentMethodDetails();
     session.unmountActiveSecurityCodeInstance();
     session.clearActivePaymentMethod();
+    session.observeCvvRecovery(lastMethodToPreserve);
     session.resetCustomCheckout(true);
     if (lastMethodToPreserve) {
       session.storeSelectedPreloadedPaymentMethod(lastMethodToPreserve);
@@ -2455,6 +2466,9 @@ class LegacyResetSession {
   }
   clearActivePaymentMethod() {
     this.controller.clearActivePaymentMethod();
+  }
+  observeCvvRecovery(method) {
+    this.controller.observeCvvRecovery(method);
   }
   resetCustomCheckout(shouldClearCache) {
     this.triggerHandler.resetCustomCheckout(shouldClearCache);
@@ -4368,8 +4382,8 @@ function buildDueDateCopy(copy) {
 // Fills the due-date slot via DOM APIs (the date comes from the SDK, so it must never reach an
 // HTML sink); throws when the slot is absent (mirrors the legacy method, whose throw is caught
 // by the change handler to record the due-date failure metric).
-function renderDueDate(paymentMethod, deps) {
-  const element = document.getElementById(DUE_DATE_ID);
+function renderDueDate(row, paymentMethod, deps) {
+  const element = row.querySelector(`#${DUE_DATE_ID}`);
   if (!element) {
     throw new Error('Consumer credits due date element not found');
   }
@@ -4386,9 +4400,10 @@ function renderDueDate(paymentMethod, deps) {
       text: formatDateToDayAndMonth(nextDueDate, deps)
     }), document.createTextNode('.')]
   }));
+  element.style.display = 'block';
 }
-function renderMlbLegalText(deps) {
-  const element = document.getElementById(DEBIT_AUTO_ID);
+function renderMlbLegalText(row, deps) {
+  const element = row.querySelector(`#${DEBIT_AUTO_ID}`);
   if (!element) {
     return;
   }
@@ -4396,6 +4411,7 @@ function renderMlbLegalText(deps) {
   element.appendChild(el('span', {
     text: deps.copy.consumerCreditsDebitAutoText
   }));
+  element.style.display = 'block';
 }
 function wireConsumerCredits(row, paymentMethod, deps, session, hint) {
   const select = findInstallmentsSelect(row, paymentMethod);
@@ -4405,6 +4421,21 @@ function wireConsumerCredits(row, paymentMethod, deps, session, hint) {
   select.addEventListener('blur', () => {
     setInstallmentsErrorState(paymentMethod, !installmentsWasSelected(paymentMethod));
   });
+  const isMlc = deps.siteId === CHILE_ACCRONYM;
+  const findInstallment = count => paymentMethod.installments?.find(installment => installment.installments === count);
+  select.addEventListener('change', () => {
+    if (!select.isConnected || !row.classList.contains(SHARED_STYLES.PAYMENT_METHOD_SELECTED)) {
+      return;
+    }
+    const installments = parseInt(select.value, 10);
+    if (installments > 0) {
+      syncCardInstallments(String(installments), 'change');
+      const selectedInstallment = isMlc ? findInstallment(installments) : undefined;
+      if (selectedInstallment) {
+        renderInstallmentHint(row, session, hint, selectedInstallment);
+      }
+    }
+  });
   session.reportInstallmentDispatcherMissing(consumerCreditsRow_DISPATCHER_MISSING_CONTEXT);
   const parameters = {
     fastPaymentToken: session.getFastPaymentToken(),
@@ -4413,68 +4444,75 @@ function wireConsumerCredits(row, paymentMethod, deps, session, hint) {
     customization: CONTRACT_CUSTOMIZATION
   };
   session.renderCreditsContract(LEGAL_TEXT_ID, parameters).then(contractController => {
+    // A checkout reset removes this select even when the SDK contract is still pending.
+    if (!select.isConnected) {
+      return;
+    }
     session.recordCreditsContractRendered(true);
-    document.getElementById(LEGAL_TEXT_ID)?.addEventListener('click', event => {
+    row.querySelector(`#${LEGAL_TEXT_ID}`)?.addEventListener('click', event => {
       const target = event.target;
       if (target.tagName === 'A') {
         var _target$textContent$t;
         session.recordOpenCreditsInfoModal((_target$textContent$t = target.textContent?.trim()) !== null && _target$textContent$t !== void 0 ? _target$textContent$t : '');
       }
     });
-    select.addEventListener('change', event => {
-      var _paymentMethod$instal;
-      const selectedValue = event.target.value;
-      if (!selectedValue) {
+    const updateSelectedContract = () => {
+      const selectedValue = select.value;
+      if (!select.isConnected || !selectedValue) {
         return;
       }
       session.dispatchInstallmentsFilledField();
       if (deps.siteId === BRAZIL_ACCRONYM) {
-        renderMlbLegalText(deps);
-        const debitAuto = document.getElementById(DEBIT_AUTO_ID);
-        if (debitAuto) {
-          debitAuto.style.display = 'block';
-        }
+        renderMlbLegalText(row, deps);
       }
-      syncCardInstallments(`${parseInt(selectedValue, 10)}`, 'change');
-      const selectedInstallment = ((_paymentMethod$instal = paymentMethod.installments) !== null && _paymentMethod$instal !== void 0 ? _paymentMethod$instal : []).find(installment => installment.installments === parseInt(selectedValue, 10));
+      const selectedInstallment = findInstallment(parseInt(selectedValue, 10));
       if (selectedInstallment) {
-        applySelectedInstallmentDetails(paymentMethod, deps, session, hint, selectedInstallment);
+        if (!isMlc) {
+          renderInstallmentHint(row, session, hint, selectedInstallment);
+        }
+        applySelectedInstallmentDetails(row, paymentMethod, deps, session);
       }
       session.updateCreditsContract(contractController, selectedValue);
-    });
-
-    // Restore the selection (e.g. after a payment error) once the change listener is live.
-    if (select.value) {
-      select.dispatchEvent(new Event('change'));
-    }
+    };
+    select.addEventListener('change', updateSelectedContract);
+    // Apply any selection made or restored while the contract was loading.
+    updateSelectedContract();
   }).catch(error => {
-    session.recordCreditsContractRendered(false, error);
+    if (select.isConnected) {
+      session.recordCreditsContractRendered(false, error);
+    }
   });
 }
-function applySelectedInstallmentDetails(paymentMethod, deps, session, hint, selectedInstallment) {
-  const hintElement = document.getElementById(HINT_ID);
-  if (hintElement) {
-    try {
-      const hintContent = hint(selectedInstallment);
-      hintElement.innerHTML = hintContent;
-      hintElement.style.display = hintContent ? 'block' : 'none';
-      session.recordConsumerCreditsHint(!!hintContent, hintContent ? undefined : NO_HINT_CONTENT);
-    } catch (error) {
-      hintElement.style.display = 'none';
-      session.recordConsumerCreditsHint(false, error);
-    }
+function renderInstallmentHint(row, session, hint, selectedInstallment) {
+  const hintElement = row.querySelector(`#${HINT_ID}`);
+  if (!hintElement) {
+    return;
   }
   try {
-    renderDueDate(paymentMethod, deps);
-    session.recordConsumerCreditsDueDate(true);
-    const dueDate = document.getElementById(DUE_DATE_ID);
-    if (dueDate) {
-      dueDate.style.display = 'block';
+    const hintContent = hint(selectedInstallment);
+    if (typeof hintContent === 'string') {
+      hintElement.textContent = hintContent;
+    } else {
+      hintElement.replaceChildren(el('strong', {
+        text: hintContent.emphasis
+      }), hintContent.suffix);
     }
+    hintElement.style.display = hintContent ? 'block' : 'none';
+    session.recordConsumerCreditsHint(!!hintContent, hintContent ? undefined : NO_HINT_CONTENT);
+  } catch (error) {
+    hintElement.textContent = '';
+    hintElement.style.display = 'none';
+    session.recordConsumerCreditsHint(false, error);
+  }
+}
+function applySelectedInstallmentDetails(row, paymentMethod, deps, session) {
+  try {
+    renderDueDate(row, paymentMethod, deps);
+    session.recordConsumerCreditsDueDate(true);
   } catch (error) {
     session.recordConsumerCreditsDueDate(false, error);
   }
-  const legal = document.getElementById(LEGAL_TEXT_ID);
+  const legal = row.querySelector(`#${LEGAL_TEXT_ID}`);
   if (legal) {
     legal.style.display = 'block';
   }
@@ -5126,6 +5164,8 @@ function renderPrivacyPolicyCopy(span, copy, siteId) {
 
 /** The subset of the metrics adapter the 6a subset emits through. */
 
+const CVV_RECOVERY_TIMEOUT_MS = 15000;
+
 /** Localized `wc_mercadopago_supertoken_bundle_params` the controller reads at construction. */
 
 /** jQuery's static shape the captcha pre-validation spy patches — narrowed from `window.jQuery`. */
@@ -5211,6 +5251,9 @@ class SuperTokenPaymentMethods {
   MAX_ATTEMPTS_BY_ERROR_CODE = 3;
   GET_PAYMENT_METHOD_TIMEOUT_MS = 5000;
 
+  // The CDN Checkout Pro experiment checks this capability before assigning Blocks.
+  supportsCvvRecovery = true;
+
   // Attributes
   paymentMethods = [];
   superToken = null;
@@ -5225,6 +5268,9 @@ class SuperTokenPaymentMethods {
   escSelectionGeneration = 0;
   // Explicit unmounts end the field without a new selection; pending CVV attempts compare it.
   securityCodeUnmounts = 0;
+  securityCodeMountRevision = 0;
+  // The SDK owns the mounted field before ready, but checkout can only use it once ready.
+  pendingSecurityCodeInstance = null;
   securityFieldDispatcherMissingReported = false;
   installmentsDispatcherMissingReported = false;
   creditsInstallmentsDispatcherMissingReported = false;
@@ -5338,6 +5384,8 @@ class SuperTokenPaymentMethods {
   // Shipping/coupon totals define a new payment context. Unlike an error reset, an amount reset
   // must not allow any remembered selection to be restored by a later asynchronous render tail.
   clearRememberedSelections() {
+    this.cvvSubmission = undefined;
+    this.cancelCvvRecovery();
     this.selectedPreloadedPaymentMethod = null;
     this.lastPaymentMethodChoosen = null;
   }
@@ -5664,10 +5712,14 @@ class SuperTokenPaymentMethods {
     return this.activePaymentMethod;
   }
   storeActivePaymentMethod(paymentMethod) {
+    if (paymentMethod && this.cvvRecovery && (this.paymentMethodIdentifier(paymentMethod) !== this.cvvRecovery.methodId || !this.requiresCvvRecovery(paymentMethod))) {
+      this.cancelCvvRecovery();
+    }
     this.activePaymentMethod = paymentMethod;
     this.lastPaymentMethodChoosen = paymentMethod || this.lastPaymentMethodChoosen;
   }
   clearActivePaymentMethod() {
+    this.cancelCvvRecovery();
     this.activePaymentMethod = null;
   }
   getLastPaymentMethodChoosen() {
@@ -5894,6 +5946,9 @@ class SuperTokenPaymentMethods {
     const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     // Every selection supersedes an ESC lookup still pending for an earlier one.
     const currentGeneration = ++this.escSelectionGeneration;
+    if (this.pendingSecurityCodeInstance) {
+      this.releaseActiveSecurityCodeInstance();
+    }
     try {
       if (this.shouldFetchPaymentMethodAgain(paymentMethod, paymentMethodElement)) {
         this.showDetailsSkeleton(paymentMethodElement);
@@ -5940,9 +5995,18 @@ class SuperTokenPaymentMethods {
     window.mpCustomCheckoutHandler?.cardForm?.initCardForm(this.getAmount());
   }
   unmountCardForm() {
-    if (window.mpCustomCheckoutHandler?.cardForm?.formMounted) {
-      window.mpCustomCheckoutHandler?.cardForm?.form?.unmount();
+    const cardForm = window.mpCustomCheckoutHandler?.cardForm;
+    if (!cardForm?.formMounted) return;
+    try {
+      cardForm.form?.unmount();
+      return;
+    } catch (error) {
+      const message = error && typeof error === 'object' && 'message' in error ? error?.message : error;
+      if (message !== 'MercadoPago.js - CardForm is not mounted') throw error;
     }
+
+    // WooCommerce can remove the form before the SDK clears the mounted flag.
+    cardForm.formMounted = false;
   }
   unmountActiveSecurityCodeInstance() {
     this.securityCodeUnmounts++;
@@ -5952,10 +6016,13 @@ class SuperTokenPaymentMethods {
 
   // A remount in the same checkout keeps the snapshot, so a replaced field stays observable.
   releaseActiveSecurityCodeInstance() {
-    if (this.securityFieldsActiveInstance) {
-      this.securityFieldsActiveInstance.unmount();
-      this.securityFieldsActiveInstance = null;
-    }
+    var _this$securityFieldsA;
+    this.securityCodeMountRevision++;
+    this.mountedSecurityCode = undefined;
+    const field = (_this$securityFieldsA = this.securityFieldsActiveInstance) !== null && _this$securityFieldsA !== void 0 ? _this$securityFieldsA : this.pendingSecurityCodeInstance;
+    this.securityFieldsActiveInstance = null;
+    this.pendingSecurityCodeInstance = null;
+    field?.unmount();
   }
   storeActiveSecurityCodeInstance(securityCodeInstance) {
     this.securityFieldsActiveInstance = securityCodeInstance;
@@ -6010,6 +6077,7 @@ class SuperTokenPaymentMethods {
   async updateSecurityCode(submittedFrom) {
     const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     const paymentMethod = this.activePaymentMethod;
+    this.cvvSubmission = undefined;
     if (!paymentMethod || !this.securityCodeIsRequired('security_code_settings' in paymentMethod ? paymentMethod.security_code_settings : undefined)) {
       return;
     }
@@ -6027,6 +6095,10 @@ class SuperTokenPaymentMethods {
       cardId: 'not_checked',
       reason: 'none',
       observation: observeAttempt()
+    };
+    this.cvvSubmission = {
+      methodId: this.paymentMethodIdentifier(paymentMethod),
+      layout: attempt.layout
     };
     try {
       const {
@@ -6069,23 +6141,25 @@ class SuperTokenPaymentMethods {
     const securityCodeInputElement = securityCodeContainerElement.querySelector('.mp-super-token-security-code-input');
 
     // Clean up
-    securityCodeLabelElement.classList.remove('error');
+    securityCodeLabelElement?.classList.remove('error');
     securityCodeContainerElement.classList.remove('error');
-    securityCodeInputElement.classList.remove('error');
-    helperErrorElement.style.display = 'none';
-    securityCodeErrorMessageElement.textContent = '';
+    securityCodeInputElement?.classList.remove('error');
+    if (helperErrorElement) helperErrorElement.style.display = 'none';
+    if (securityCodeErrorMessageElement) securityCodeErrorMessageElement.textContent = '';
     if (!errorMessage) {
       return;
     }
 
     // Set error
-    securityCodeLabelElement.classList.add('error');
+    securityCodeLabelElement?.classList.add('error');
     securityCodeContainerElement.classList.add('error');
-    securityCodeInputElement.classList.add('error');
+    securityCodeInputElement?.classList.add('error');
     const displayMessage = (_this$SECURITY_CODE_E = this.SECURITY_CODE_ERROR_MESSAGES[errorMessage]) !== null && _this$SECURITY_CODE_E !== void 0 ? _this$SECURITY_CODE_E : errorMessage;
-    securityCodeErrorMessageElement.textContent = displayMessage;
-    helperErrorElement.setAttribute('aria-label', displayMessage);
-    helperErrorElement.style.display = 'flex';
+    if (securityCodeErrorMessageElement) securityCodeErrorMessageElement.textContent = displayMessage;
+    if (helperErrorElement) {
+      helperErrorElement.setAttribute('aria-label', displayMessage);
+      helperErrorElement.style.display = 'flex';
+    }
   }
   verifyIsSecurityCodeReferenceTrue(paymentMethod) {
     return this.securityCodeReferences[this.paymentMethodIdentifier(paymentMethod)] === true;
@@ -6096,19 +6170,68 @@ class SuperTokenPaymentMethods {
   setSecurityCodeReferenceTrue(paymentMethod) {
     this.securityCodeReferences[this.paymentMethodIdentifier(paymentMethod)] = true;
   }
+  cancelCvvRecovery() {
+    if (this.cvvRecovery) clearTimeout(this.cvvRecovery.timer);
+    this.cvvRecovery = undefined;
+  }
+  requiresCvvRecovery(method) {
+    return 'security_code_settings' in method && this.securityCodeIsRequired(method.security_code_settings);
+  }
+  observeCvvRecovery(method) {
+    this.cancelCvvRecovery();
+    const submission = this.cvvSubmission;
+    this.cvvSubmission = undefined;
+    if (!method || !this.requiresCvvRecovery(method)) return;
+    const context = getCheckoutTelemetryContext();
+    const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics, context);
+    const methodId = this.paymentMethodIdentifier(method);
+    const layout = submission?.methodId === methodId ? submission.layout : securityCodeCheckoutLayout();
+    const recovery = {
+      methodId,
+      report: outcome => {
+        if (this.cvvRecovery !== recovery) return;
+        this.cancelCvvRecovery();
+        if (getCheckoutTelemetryContext().checkout_row !== context.checkout_row) return;
+        try {
+          metrics.sendMetric('super_token_cvv_recovery', '1', layout, outcome);
+        } catch {
+          // A telemetry failure must not interrupt the SDK callback.
+        }
+      },
+      timer: setTimeout(() => {
+        const host = document.getElementById(`mp-super-token-security-code-input-${this.activePaymentMethod?.token}`);
+        recovery.report(host?.querySelector('iframe') ? 'mount_error' : 'field_missing');
+      }, CVV_RECOVERY_TIMEOUT_MS)
+    };
+    this.cvvRecovery = recovery;
+  }
   mountSecurityCodeField(paymentMethod) {
     const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     if (!this.securityCodeIsRequired('security_code_settings' in paymentMethod ? paymentMethod.security_code_settings : undefined)) {
       return;
     }
-    this.unmountCardForm();
-    this.releaseActiveSecurityCodeInstance();
+    const recovery = this.cvvRecovery;
+    try {
+      this.unmountCardForm();
+      this.releaseActiveSecurityCodeInstance();
+    } catch (error) {
+      recovery?.report('mount_error');
+      throw error;
+    }
     this.setSecurityCodeReferenceFalse(paymentMethod);
     const generation = this.escSelectionGeneration;
+    const mountRevision = this.securityCodeMountRevision;
+    const hostId = `mp-super-token-security-code-input-${paymentMethod.token}`;
+    const isCurrentMount = () => generation === this.escSelectionGeneration && mountRevision === this.securityCodeMountRevision;
     const waitSecurityCodeFieldMountInterval = setInterval(() => {
-      const securityCodeSource = document.getElementById(`mp-super-token-security-code-input-${paymentMethod.token}`);
+      if (!isCurrentMount()) {
+        clearInterval(waitSecurityCodeFieldMountInterval);
+        return;
+      }
+      const securityCodeSource = document.getElementById(hostId);
       if (securityCodeSource) {
         clearInterval(waitSecurityCodeFieldMountInterval);
+        const isCurrentHost = () => isCurrentMount() && document.getElementById(hostId) === securityCodeSource;
         const fieldTelemetryAtMount = {
           ...getCheckoutTelemetryContext(),
           checkout_row: checkoutRowFromElement(securityCodeSource)
@@ -6118,34 +6241,65 @@ class SuperTokenPaymentMethods {
           window.sendMetric('MP_CHECKOUT_FIELDS_DISPATCHER_MISSING', 'super_token_cvv_mount', 'mp_super_token_init_error');
           this.securityFieldDispatcherMissingReported = true;
         }
-        const securityCodeField = this.mpSdkInstance.fields.create('securityCode', {
-          placeholder: securityCodePlaceholderText,
-          ariaRequired: true,
-          style: {
-            'font-size': '16px',
-            height: '48px',
-            padding: '12px',
-            fontFamily: 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif'
-          }
-        }).mount(`mp-super-token-security-code-input-${paymentMethod.token}`).on('error', e => metrics.errorToMountCVVField(e, paymentMethod)).on('ready', () => {
+        const iframesBeforeMount = securityCodeSource.getElementsByTagName('iframe').length;
+        let securityCodeField;
+        try {
+          securityCodeField = this.mpSdkInstance.fields.create('securityCode', {
+            placeholder: securityCodePlaceholderText,
+            ariaRequired: true,
+            style: {
+              'font-size': '16px',
+              height: '48px',
+              padding: '12px',
+              fontFamily: 'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif'
+            }
+          }).mount(hostId);
+        } catch (error) {
+          recovery?.report('mount_error');
+          throw error;
+        }
+        // The SDK returns the field even when mounting fails, and unmounting that field throws.
+        if (securityCodeSource.getElementsByTagName('iframe').length > iframesBeforeMount) {
+          this.pendingSecurityCodeInstance = securityCodeField;
+        }
+        securityCodeField.on('error', e => {
+          recovery?.report('mount_error');
+          metrics.errorToMountCVVField(e, paymentMethod);
+        }).on('ready', () => {
+          if (!isCurrentHost() || this.pendingSecurityCodeInstance !== securityCodeField) return;
+          this.pendingSecurityCodeInstance = null;
+          this.mountedSecurityCode = {
+            generation,
+            instance: securityCodeField,
+            host: securityCodeSource,
+            iframe: securityCodeSource.querySelector('iframe')
+          };
+          this.storeActiveSecurityCodeInstance(securityCodeField);
           securityCodeField.update({
             settings: 'security_code_settings' in paymentMethod ? paymentMethod.security_code_settings : undefined
           });
           metrics.sendMetric('super_token_cvv_field_ready', 'true', '');
-          this.storeActiveSecurityCodeInstance(securityCodeField);
+          if (securityCodeSource.isConnected && securityCodeSource.querySelectorAll('iframe').length === 1) {
+            recovery?.report('ready');
+          }
           if (this.securityCodeIsRequired('security_code_settings' in paymentMethod ? paymentMethod.security_code_settings : undefined)) {
             const securityCodeTooltip = document.querySelector(`#mp-super-token-security-code-container-${paymentMethod.token} .mp-super-token-security-code-tooltip`);
-            const securityCodeInput = document.querySelector(`#mp-super-token-security-code-input-${paymentMethod.token}`);
-            if (!securityCodeTooltip || !securityCodeInput) return;
+            if (!securityCodeTooltip || !isCurrentHost()) return;
             const securityCodeTooltipClone = securityCodeTooltip.cloneNode(true);
             securityCodeTooltipClone.style.display = 'flex';
-            securityCodeInput.appendChild(securityCodeTooltipClone);
+            securityCodeSource.appendChild(securityCodeTooltipClone);
           }
         }).on('validityChange', e => {
-          var _e$errorMessages$0$ca;
-          this.setSecurityCodeReferenceTrue(paymentMethod);
-          const tracksCurrentField = generation === this.escSelectionGeneration && this.activePaymentMethod?.token === paymentMethod.token && securityCodeSource.isConnected;
-          if (e.errorMessages.length === 0) {
+          const isValid = e.errorMessages.length === 0;
+          if (isCurrentMount() && this.securityFieldsActiveInstance === securityCodeField && this.hasCurrentSecurityCodeField(paymentMethod)) {
+            var _e$errorMessages$0$ca;
+            if (isValid) this.setSecurityCodeReferenceTrue(paymentMethod);else this.setSecurityCodeReferenceFalse(paymentMethod);
+            this.toggleSecurityCodeErrorMessage((_e$errorMessages$0$ca = e.errorMessages[0]?.cause) !== null && _e$errorMessages$0$ca !== void 0 ? _e$errorMessages$0$ca : '', paymentMethod);
+          }
+
+          // Keep the diagnostic snapshot and row attribution independent of submission validity.
+          const tracksCurrentField = isCurrentHost() && this.activePaymentMethod?.token === paymentMethod.token;
+          if (isValid) {
             if (tracksCurrentField && this.validatedSecurityCode?.generation !== generation) {
               const field = rememberValidatedSecurityCode(securityCodeSource);
               if (field) this.validatedSecurityCode = {
@@ -6167,15 +6321,9 @@ class SuperTokenPaymentMethods {
               });
             }
             captureTelemetryMetrics(this.mpSuperTokenMetrics, interactionContext).sendMetric('super_token_cvv_filled', 'true', '');
-            this.toggleSecurityCodeErrorMessage('', paymentMethod);
-          } else {
-            this.setSecurityCodeReferenceFalse(paymentMethod);
-            if (tracksCurrentField && this.validatedSecurityCode?.generation === generation) {
-              this.validatedSecurityCode = undefined;
-            }
+          } else if (tracksCurrentField && this.validatedSecurityCode?.generation === generation) {
+            this.validatedSecurityCode = undefined;
           }
-          const errorMessage = (_e$errorMessages$0$ca = e.errorMessages[0]?.cause) !== null && _e$errorMessages$0$ca !== void 0 ? _e$errorMessages$0$ca : '';
-          this.toggleSecurityCodeErrorMessage(errorMessage, paymentMethod);
         });
       }
     }, 200);
@@ -6274,6 +6422,10 @@ class SuperTokenPaymentMethods {
       behavior: 'smooth'
     });
   }
+  hasCurrentSecurityCodeField(paymentMethod) {
+    const mount = this.mountedSecurityCode;
+    return !!mount?.iframe && mount.instance === this.securityFieldsActiveInstance && mount.generation === this.escSelectionGeneration && this.activePaymentMethod?.token === paymentMethod.token && document.getElementById(`mp-super-token-security-code-input-${paymentMethod.token}`) === mount.host && mount.host.querySelector('iframe') === mount.iframe;
+  }
   isSelectedPaymentMethodValid() {
     try {
       const paymentMethod = this.activePaymentMethod;
@@ -6293,7 +6445,7 @@ class SuperTokenPaymentMethods {
       if (!this.securityCodeIsRequired('security_code_settings' in paymentMethod ? paymentMethod.security_code_settings : undefined)) {
         return true;
       }
-      if (!this.securityFieldsActiveInstance) {
+      if (!this.hasCurrentSecurityCodeField(paymentMethod)) {
         return false;
       }
       const securityCodeContainer = document.getElementById(`mp-super-token-security-code-container-${paymentMethod.token}`);
@@ -7065,71 +7217,6 @@ class SuperTokenDebounce {
     };
   }
 }
-;// ./assets/js/checkouts/super-token/adapters/platform/createDomainConfig.ts
-/**
- * Composition-root mapper: turns the localized store params
- * (`wc_mercadopago_supertoken_bundle_params`) into the domain's `SuperTokenDomainConfig`
- * value object, so the core (PaymentMethodCatalog + PaymentMethodRegistry) never reads
- * `window.*`. The field mapping mirrors the legacy controller's SCREAMING_CASE reads
- * (`super-token-payment-methods.js` constructor) 1:1.
- */
-
-/**
- * The subset of `wc_mercadopago_supertoken_bundle_params` the domain config is built from.
- * Grounded in `getSuperTokenLocalizeData()` (CustomGateway.php) and the legacy controller reads.
- */
-
-function createDomainConfig(params) {
-  var _params$mercado_pago_, _ref, _params$interest_free, _params$interest_rate, _params$effective_tot, _params$iof_mlb_text, _params$borrowed_amou, _params$per_month, _params$per_year, _params$cat_mlm_text, _params$no_iva_text, _params$tna_mlm_text, _params$system_amorti, _params$cftea_mla_tex, _params$tna_mla_text, _params$tea_mla_text, _params$fixed_rate_te, _params$mp_logo_blue_, _params$mp_logo_dark_;
-  return {
-    siteId: params.site_id.toUpperCase(),
-    intl: params.intl,
-    currency: params.currency,
-    paymentMethodsOrder: params.payment_methods_order,
-    // This mapper is the domain's boundary against the localized store params. Older plugin
-    // versions still served the CDN bundle (< 8.8.0 for saved-methods/logo keys) may omit some
-    // keys, so coalesce here to keep a literal "undefined" out of the rendered UI. The core
-    // consumers stay clean of retro-compat concerns.
-    copy: {
-      accountMoneyText: params.account_money_text,
-      accountMoneyWalletWithInvestmentText: params.account_money_wallet_with_investment_text,
-      accountMoneyWalletText: params.account_money_wallet_text,
-      accountMoneyInvestmentText: params.account_money_investment_text,
-      accountMoneyAvailableText: params.account_money_available_text,
-      mercadoPagoCardName: params.mercado_pago_card_name,
-      mercadoPagoCreditCardName: (_params$mercado_pago_ = params.mercado_pago_credit_card_name) !== null && _params$mercado_pago_ !== void 0 ? _params$mercado_pago_ : '',
-      lastDigitsText: params.last_digits_text,
-      interestFreePartOneText: params.interest_free_part_one_text,
-      interestFreePartTwoText: params.interest_free_part_two_text,
-      // Legacy contract exposes this only nested under input_helper_message.installments.
-      installmentsInterestFreeOptionText: (_ref = (_params$interest_free = params.interest_free_option_text) !== null && _params$interest_free !== void 0 ? _params$interest_free : params.input_helper_message?.installments?.interest_free_option_text) !== null && _ref !== void 0 ? _ref : '',
-      consumerCreditsHint: {
-        interestRateMlb: (_params$interest_rate = params.interest_rate_mlb_text) !== null && _params$interest_rate !== void 0 ? _params$interest_rate : '',
-        effectiveTotalCostMlb: (_params$effective_tot = params.effective_total_cost_mlb_text) !== null && _params$effective_tot !== void 0 ? _params$effective_tot : '',
-        iofMlb: (_params$iof_mlb_text = params.iof_mlb_text) !== null && _params$iof_mlb_text !== void 0 ? _params$iof_mlb_text : '',
-        borrowedAmountMlb: (_params$borrowed_amou = params.borrowed_amount_mlb_text) !== null && _params$borrowed_amou !== void 0 ? _params$borrowed_amou : '',
-        perMonth: (_params$per_month = params.per_month) !== null && _params$per_month !== void 0 ? _params$per_month : '',
-        perYear: (_params$per_year = params.per_year) !== null && _params$per_year !== void 0 ? _params$per_year : '',
-        catMlm: (_params$cat_mlm_text = params.cat_mlm_text) !== null && _params$cat_mlm_text !== void 0 ? _params$cat_mlm_text : '',
-        noIvaMlm: (_params$no_iva_text = params.no_iva_text) !== null && _params$no_iva_text !== void 0 ? _params$no_iva_text : '',
-        tnaMlm: (_params$tna_mlm_text = params.tna_mlm_text) !== null && _params$tna_mlm_text !== void 0 ? _params$tna_mlm_text : '',
-        systemAmortizationMlm: (_params$system_amorti = params.system_amortization_mlm_text) !== null && _params$system_amorti !== void 0 ? _params$system_amorti : '',
-        cfteaMla: (_params$cftea_mla_tex = params.cftea_mla_text) !== null && _params$cftea_mla_tex !== void 0 ? _params$cftea_mla_tex : '',
-        tnaMla: (_params$tna_mla_text = params.tna_mla_text) !== null && _params$tna_mla_text !== void 0 ? _params$tna_mla_text : '',
-        teaMla: (_params$tea_mla_text = params.tea_mla_text) !== null && _params$tea_mla_text !== void 0 ? _params$tea_mla_text : '',
-        fixedRate: (_params$fixed_rate_te = params.fixed_rate_text) !== null && _params$fixed_rate_te !== void 0 ? _params$fixed_rate_te : ''
-      }
-    },
-    thumbnails: {
-      paymentMethodsThumbnails: params.payment_methods_thumbnails,
-      whiteCardPath: params.white_card_path,
-      yellowWalletPath: params.yellow_wallet_path,
-      yellowMoneyPath: params.yellow_money_path,
-      mpLogoBluePath: (_params$mp_logo_blue_ = params.mp_logo_blue_path) !== null && _params$mp_logo_blue_ !== void 0 ? _params$mp_logo_blue_ : '',
-      mpLogoDarkPath: (_params$mp_logo_dark_ = params.mp_logo_dark_path) !== null && _params$mp_logo_dark_ !== void 0 ? _params$mp_logo_dark_ : ''
-    }
-  };
-}
 ;// ./assets/js/checkouts/super-token/adapters/platform/localizedFlag.ts
 /**
  * Boolean flags the plugin sends through `wp_localize_script()`. WordPress stringifies scalar
@@ -7191,6 +7278,16 @@ const MLC_COPY = {
     invalid_length: 'Ingresa el código completo.'
   }
 };
+/**
+ * Chilean labels for the MLC Credits rate disclosure. Plugins released before these labels send
+ * none, independently of `store_language_copy`, while the shared CDN bundle can still receive the
+ * rate values; the bundle then uses this copy instead of hiding the disclosure.
+ */
+const MLC_CONSUMER_CREDITS_HINT_COPY = {
+  cae_mlc_text: 'CAE',
+  interest_rate_mlc_text: 'Tasa de interés mensual',
+  total_cost_mlc_text: 'Costo total del crédito'
+};
 
 /** Values observed after WordPress serializes `store_language_copy` for JavaScript. */
 
@@ -7231,6 +7328,76 @@ function resolveMlcCopy(params) {
         ...helper.securityCode,
         ...MLC_COPY.securityCode
       }
+    }
+  };
+}
+;// ./assets/js/checkouts/super-token/adapters/platform/createDomainConfig.ts
+/**
+ * Composition-root mapper: turns the localized store params
+ * (`wc_mercadopago_supertoken_bundle_params`) into the domain's `SuperTokenDomainConfig`
+ * value object, so the core (PaymentMethodCatalog + PaymentMethodRegistry) never reads
+ * `window.*`. The field mapping mirrors the legacy controller's SCREAMING_CASE reads
+ * (`super-token-payment-methods.js` constructor) 1:1.
+ */
+
+
+
+/**
+ * The subset of `wc_mercadopago_supertoken_bundle_params` the domain config is built from.
+ * Grounded in `getSuperTokenLocalizeData()` (CustomGateway.php) and the legacy controller reads.
+ */
+
+function createDomainConfig(params) {
+  var _params$mercado_pago_, _ref, _params$interest_free, _params$interest_rate, _params$effective_tot, _params$iof_mlb_text, _params$borrowed_amou, _params$per_month, _params$per_year, _params$cat_mlm_text, _params$no_iva_text, _params$tna_mlm_text, _params$system_amorti, _params$cftea_mla_tex, _params$tna_mla_text, _params$tea_mla_text, _params$fixed_rate_te, _params$mp_logo_blue_, _params$mp_logo_dark_;
+  return {
+    siteId: params.site_id.toUpperCase(),
+    intl: params.intl,
+    currency: params.currency,
+    paymentMethodsOrder: params.payment_methods_order,
+    // This mapper is the domain's boundary against the localized store params. Older plugin
+    // versions still served the CDN bundle (< 8.8.0 for saved-methods/logo keys) may omit some
+    // keys, so coalesce here to keep a literal "undefined" out of the rendered UI. The core
+    // consumers stay clean of retro-compat concerns.
+    copy: {
+      accountMoneyText: params.account_money_text,
+      accountMoneyWalletWithInvestmentText: params.account_money_wallet_with_investment_text,
+      accountMoneyWalletText: params.account_money_wallet_text,
+      accountMoneyInvestmentText: params.account_money_investment_text,
+      accountMoneyAvailableText: params.account_money_available_text,
+      mercadoPagoCardName: params.mercado_pago_card_name,
+      mercadoPagoCreditCardName: (_params$mercado_pago_ = params.mercado_pago_credit_card_name) !== null && _params$mercado_pago_ !== void 0 ? _params$mercado_pago_ : '',
+      lastDigitsText: params.last_digits_text,
+      interestFreePartOneText: params.interest_free_part_one_text,
+      interestFreePartTwoText: params.interest_free_part_two_text,
+      // Legacy contract exposes this only nested under input_helper_message.installments.
+      installmentsInterestFreeOptionText: (_ref = (_params$interest_free = params.interest_free_option_text) !== null && _params$interest_free !== void 0 ? _params$interest_free : params.input_helper_message?.installments?.interest_free_option_text) !== null && _ref !== void 0 ? _ref : '',
+      consumerCreditsHint: {
+        interestRateMlb: (_params$interest_rate = params.interest_rate_mlb_text) !== null && _params$interest_rate !== void 0 ? _params$interest_rate : '',
+        effectiveTotalCostMlb: (_params$effective_tot = params.effective_total_cost_mlb_text) !== null && _params$effective_tot !== void 0 ? _params$effective_tot : '',
+        iofMlb: (_params$iof_mlb_text = params.iof_mlb_text) !== null && _params$iof_mlb_text !== void 0 ? _params$iof_mlb_text : '',
+        borrowedAmountMlb: (_params$borrowed_amou = params.borrowed_amount_mlb_text) !== null && _params$borrowed_amou !== void 0 ? _params$borrowed_amou : '',
+        perMonth: (_params$per_month = params.per_month) !== null && _params$per_month !== void 0 ? _params$per_month : '',
+        perYear: (_params$per_year = params.per_year) !== null && _params$per_year !== void 0 ? _params$per_year : '',
+        catMlm: (_params$cat_mlm_text = params.cat_mlm_text) !== null && _params$cat_mlm_text !== void 0 ? _params$cat_mlm_text : '',
+        noIvaMlm: (_params$no_iva_text = params.no_iva_text) !== null && _params$no_iva_text !== void 0 ? _params$no_iva_text : '',
+        tnaMlm: (_params$tna_mlm_text = params.tna_mlm_text) !== null && _params$tna_mlm_text !== void 0 ? _params$tna_mlm_text : '',
+        systemAmortizationMlm: (_params$system_amorti = params.system_amortization_mlm_text) !== null && _params$system_amorti !== void 0 ? _params$system_amorti : '',
+        caeMlc: params.cae_mlc_text || MLC_CONSUMER_CREDITS_HINT_COPY.cae_mlc_text,
+        interestRateMlc: params.interest_rate_mlc_text || MLC_CONSUMER_CREDITS_HINT_COPY.interest_rate_mlc_text,
+        totalCostMlc: params.total_cost_mlc_text || MLC_CONSUMER_CREDITS_HINT_COPY.total_cost_mlc_text,
+        cfteaMla: (_params$cftea_mla_tex = params.cftea_mla_text) !== null && _params$cftea_mla_tex !== void 0 ? _params$cftea_mla_tex : '',
+        tnaMla: (_params$tna_mla_text = params.tna_mla_text) !== null && _params$tna_mla_text !== void 0 ? _params$tna_mla_text : '',
+        teaMla: (_params$tea_mla_text = params.tea_mla_text) !== null && _params$tea_mla_text !== void 0 ? _params$tea_mla_text : '',
+        fixedRate: (_params$fixed_rate_te = params.fixed_rate_text) !== null && _params$fixed_rate_te !== void 0 ? _params$fixed_rate_te : ''
+      }
+    },
+    thumbnails: {
+      paymentMethodsThumbnails: params.payment_methods_thumbnails,
+      whiteCardPath: params.white_card_path,
+      yellowWalletPath: params.yellow_wallet_path,
+      yellowMoneyPath: params.yellow_money_path,
+      mpLogoBluePath: (_params$mp_logo_blue_ = params.mp_logo_blue_path) !== null && _params$mp_logo_blue_ !== void 0 ? _params$mp_logo_blue_ : '',
+      mpLogoDarkPath: (_params$mp_logo_dark_ = params.mp_logo_dark_path) !== null && _params$mp_logo_dark_ !== void 0 ? _params$mp_logo_dark_ : ''
     }
   };
 }
@@ -7774,6 +7941,92 @@ function divergentStoreLanguage(siteId, htmlLang) {
   }
   return storeLanguage || UNKNOWN_STORE_LANGUAGE;
 }
+;// ./assets/js/checkouts/super-token/core/shared/consumerCreditsConditions.ts
+/**
+ * Shared reader for the Consumer Credits installment labels and the MLC rate requirement.
+ * Pure: used by the catalog (eligibility) and by ConsumerCreditsMethod (hint rendering), so
+ * both read the same values the same way.
+ */
+
+const MLC_PERCENTAGE = /^\d+(?:[,.]\d+)?\s*%$/;
+const DECIMAL_AMOUNT = /^\d+(?:\.\d+)?$/;
+
+/**
+ * The first pipe-separated label entry, lowercased; empty when the installment has none. The SDK
+ * payload is external, so non-list labels and non-text entries count as missing labels.
+ */
+function findRawLabels(installment) {
+  var _rawLabels$toLowerCas;
+  const labels = installment?.labels;
+  if (!Array.isArray(labels)) {
+    return '';
+  }
+  const rawLabels = labels.find(label => typeof label === 'string' && label.includes('|'));
+  return (_rawLabels$toLowerCas = rawLabels?.toLowerCase()) !== null && _rawLabels$toLowerCas !== void 0 ? _rawLabels$toLowerCas : '';
+}
+
+/**
+ * Splits the first pipe-separated label entry into `key → value` (for example `cae → 10,80%`).
+ * The dictionary has no prototype, so label keys never reach inherited properties.
+ */
+function parseConsumerCreditsLabels(installment) {
+  return findRawLabels(installment).split('|').reduce((accumulator, label) => {
+    const [key, value] = label.split('_');
+    accumulator[key] = value;
+    return accumulator;
+  }, Object.create(null));
+}
+function parseMlcCreditsRate(value) {
+  const rate = value?.trim();
+  return rate && MLC_PERCENTAGE.test(rate) ? rate : null;
+}
+function parsePositiveAmount(value) {
+  if (typeof value === 'string' && DECIMAL_AMOUNT.test(value.trim())) {
+    value = Number(value);
+  }
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+/** Positive, finite authoritative total; the SDK can send it as a number or a decimal string. */
+function parseInstallmentTotal(installment) {
+  return parsePositiveAmount(installment?.total_amount);
+}
+
+/**
+ * MLC requires each installment to have valid rates, a total, a count and the conditions
+ * needed by the hint renderer. Split payments also show the amount per installment.
+ */
+function findMlcCreditsRatesIssues(installments) {
+  if (!Array.isArray(installments) || installments.length === 0) {
+    return ['no_installments'];
+  }
+  const issues = new Set();
+  installments.forEach(installment => {
+    if (!findRawLabels(installment)) {
+      issues.add('missing_labels');
+    } else {
+      const conditions = parseConsumerCreditsLabels(installment);
+      if (parseMlcCreditsRate(conditions.cae) === null) issues.add('missing_cae');
+      if (parseMlcCreditsRate(conditions.tim) === null) issues.add('missing_tim');
+    }
+    if (parseInstallmentTotal(installment) === null) {
+      issues.add('invalid_total');
+    }
+    if (!installment || typeof installment !== 'object') {
+      return;
+    }
+    if (!installment.consumer_credits?.conditions) {
+      issues.add('missing_conditions');
+    }
+    const count = installment.installments;
+    if (!Number.isSafeInteger(count) || count < 1) {
+      issues.add('invalid_installment_count');
+    } else if (count > 1 && parsePositiveAmount(installment.installment_amount) === null) {
+      issues.add('invalid_installment_amount');
+    }
+  });
+  return [...issues].sort();
+}
 ;// ./assets/js/checkouts/super-token/core/checkoutSession/PaymentMethodCatalog.ts
 /**
  * Ordering and capping of the fetched account payment methods (RN-1). Caps saved
@@ -7785,24 +8038,41 @@ function divergentStoreLanguage(siteId, htmlLang) {
 
 
 
+
+
+/** Receives the sorted reasons when MLC Consumer Credits is removed for incomplete installments. */
+
 class PaymentMethodCatalog {
-  constructor(paymentMethodsOrder, siteId) {
+  constructor(paymentMethodsOrder, siteId, onConsumerCreditsDiscarded) {
     this.order = paymentMethodsOrder || PAYMENT_METHODS_ORDER_TYPE_CARDS_FIRST;
-    this.siteId = siteId;
+    this.siteId = (siteId !== null && siteId !== void 0 ? siteId : '').toUpperCase();
+    this.onConsumerCreditsDiscarded = onConsumerCreditsDiscarded;
   }
   reorderAccountPaymentMethods(accountPaymentMethods) {
     const limitedCards = this.limitCardOptions(accountPaymentMethods);
     const accountMoneyOption = accountPaymentMethods.find(pm => isAccountMoney(pm));
-    // Chile has no approved per-installment legal hint/rate content yet (the hint builder
-    // returns '' for that site) — keep Consumer Credits out of the list rather than show
-    // it without the required disclosure.
-    const consumerCreditsOption = this.siteId?.toUpperCase() === CHILE_ACCRONYM ? undefined : accountPaymentMethods.find(pm => isConsumerCredits(pm));
+    const consumerCreditsOption = this.eligibleConsumerCredits(accountPaymentMethods.find(pm => isConsumerCredits(pm)));
     const isAccountMoneyFirst = this.order === PAYMENT_METHODS_ORDER_TYPE_ACCOUNT_MONEY_FIRST && !!accountMoneyOption;
     const moneySpecializedOptions = [];
     if (accountMoneyOption) moneySpecializedOptions.push(accountMoneyOption);
     if (consumerCreditsOption) moneySpecializedOptions.push(consumerCreditsOption);
     const result = isAccountMoneyFirst ? [moneySpecializedOptions, ...limitedCards] : [...limitedCards, moneySpecializedOptions];
     return result.flat();
+  }
+
+  /**
+   * MLC requires complete installments for the rate disclosure; other sites keep the SDK offer as is.
+   */
+  eligibleConsumerCredits(consumerCreditsOption) {
+    if (!consumerCreditsOption || this.siteId !== CHILE_ACCRONYM) {
+      return consumerCreditsOption;
+    }
+    const issues = findMlcCreditsRatesIssues(consumerCreditsOption.installments);
+    if (issues.length === 0) {
+      return consumerCreditsOption;
+    }
+    this.onConsumerCreditsDiscarded?.(issues);
+    return undefined;
   }
 
   /** Caps card-type methods (credit, debit, prepaid) at MAX_CREDIT_CARDS (RN-1). */
@@ -7831,7 +8101,7 @@ const formatCurrency = (value, options) => {
     currencyDisplay: 'narrowSymbol',
     ...fractionDigits
   });
-  const formattedValue = formatter.format(value);
+  const formattedValue = formatter.format(Number(value));
   if (options.siteId === MEXICO_ACCRONYM) {
     return formattedValue.replace(/^(\D+)/, '$1 ');
   }
@@ -8085,18 +8355,6 @@ class AccountMoneyMethod extends BasePaymentMethod {
     return copy.accountMoneyAvailableText;
   }
 }
-;// ./assets/js/checkouts/super-token/core/shared/escapeHtml.ts
-/**
- * Escapes a string for safe interpolation into an HTML string sink. Ported verbatim from the
- * legacy `escapeHtml` (payment-methods.js:174-178): it relies on the DOM to escape `<`, `>` and
- * `&`, then additionally escapes quotes. Used by the consumer-credits hint, which is assigned via
- * `innerHTML` and must keep escaping the SDK-provided condition values.
- */
-function escapeHtml(value) {
-  const div = document.createElement('div');
-  div.textContent = String(value);
-  return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
 ;// ./assets/js/checkouts/super-token/core/paymentMethods/ConsumerCreditsMethod.ts
 /**
  * Consumer credits ("digital_currency") — has installments (RN-8). Decorated with the
@@ -8105,6 +8363,7 @@ function escapeHtml(value) {
  * Preserved from MPSuperTokenPaymentMethods (v2.1): buildConsumerCreditsName 1018-1027,
  * normalize consumer-credits branch 2264-2267.
  */
+
 
 
 
@@ -8127,18 +8386,11 @@ class ConsumerCreditsMethod extends BasePaymentMethodWithInstallments {
   }
 
   /**
-   * The site-specific legal hint (an HTML string, assigned via innerHTML downstream) for the
-   * selected consumer-credits installment. Ported from the legacy `buildConsumerCreditsHint`
-   * (payment-methods.js:1472-1550); throws when the installment carries no conditions.
+   * The site-specific legal hint as plain text, with a separate emphasized prefix when needed.
+   * Throws when the installment carries no conditions.
    */
   buildConsumerCreditsHint(installment) {
-    var _installment$labels$f;
-    const rawLabels = (_installment$labels$f = installment?.labels?.find(label => label.toLowerCase().includes('|'))?.toLowerCase()) !== null && _installment$labels$f !== void 0 ? _installment$labels$f : '';
-    const conditions = rawLabels.split('|').reduce((accumulator, label) => {
-      const [key, value] = label.split('_');
-      accumulator[key] = value;
-      return accumulator;
-    }, {});
+    const conditions = parseConsumerCreditsLabels(installment);
     if (!installment?.consumer_credits?.conditions) {
       throw new Error('no_installment_conditions');
     }
@@ -8148,19 +8400,19 @@ class ConsumerCreditsMethod extends BasePaymentMethodWithInstallments {
         {
           const parts = [];
           if (conditions.tem && conditions.tea) {
-            parts.push(`${copy.interestRateMlb}: ${escapeHtml(conditions.tem)} ${copy.perMonth} ${escapeHtml(conditions.tea)} ${copy.perYear}`);
+            parts.push(`${copy.interestRateMlb}: ${conditions.tem} ${copy.perMonth} ${conditions.tea} ${copy.perYear}`);
           }
           if (conditions.cetm && conditions.ceta) {
-            parts.push(`${copy.effectiveTotalCostMlb}: ${escapeHtml(conditions.cetm)} ${copy.perMonth} ${escapeHtml(conditions.ceta)} ${copy.perYear}`);
+            parts.push(`${copy.effectiveTotalCostMlb}: ${conditions.cetm} ${copy.perMonth} ${conditions.ceta} ${copy.perYear}`);
           }
           if (conditions.iof) {
             const iofAmount = installment.installment_iof_amount || 0;
             if (iofAmount > 0) {
               const iofAmountFormatted = iofAmount.toFixed(TWO_DECIMALS).replace('.', ',');
-              parts.push(`${copy.iofMlb}: R$ ${iofAmountFormatted} (${escapeHtml(conditions.iof)})`);
+              parts.push(`${copy.iofMlb}: R$ ${iofAmountFormatted} (${conditions.iof})`);
             }
           }
-          const borrowedAmount = installment.total_amount - (installment.installment_iof_amount || 0);
+          const borrowedAmount = Number(installment.total_amount) - (installment.installment_iof_amount || 0);
           parts.push(`${copy.borrowedAmountMlb}: R$ ${borrowedAmount.toFixed(TWO_DECIMALS).replace('.', ',')}`);
           return `${parts.join('. ')}.`;
         }
@@ -8168,10 +8420,10 @@ class ConsumerCreditsMethod extends BasePaymentMethodWithInstallments {
         {
           const mexParts = [];
           if (conditions.cat) {
-            mexParts.push(`${copy.catMlm}: ${escapeHtml(conditions.cat)} ${copy.noIvaMlm}`);
+            mexParts.push(`${copy.catMlm}: ${conditions.cat} ${copy.noIvaMlm}`);
           }
           if (conditions.tna) {
-            mexParts.push(`${copy.tnaMlm}: ${escapeHtml(conditions.tna)}`);
+            mexParts.push(`${copy.tnaMlm}: ${conditions.tna}`);
           }
           if (mexParts.length > 0) {
             mexParts.push(`${copy.systemAmortizationMlm}`);
@@ -8180,25 +8432,34 @@ class ConsumerCreditsMethod extends BasePaymentMethodWithInstallments {
           return '';
         }
       case CHILE_ACCRONYM:
-        // Do not fall through to the Argentina branch below — implement Chile's real rates/legal
-        // line here once the real condition keys are known from the API.
-        return '';
+        {
+          const cae = parseMlcCreditsRate(conditions.cae);
+          const tim = parseMlcCreditsRate(conditions.tim);
+          const totalAmount = parseInstallmentTotal(installment);
+          if (cae === null || tim === null || totalAmount === null || !copy.caeMlc || !copy.interestRateMlc || !copy.totalCostMlc) {
+            return '';
+          }
+          const totalCost = formatCurrency(totalAmount, this.config);
+          return `${copy.caeMlc} ${cae}. ${copy.interestRateMlc} ${tim}. ${copy.totalCostMlc} ${totalCost}.`;
+        }
       default:
         {
           const argParts = [];
-          if (conditions.cftea) {
-            argParts.push(`<strong>${copy.cfteaMla}: ${escapeHtml(conditions.cftea)}</strong>`);
-          }
           if (conditions.tna) {
-            argParts.push(`${copy.tnaMla}: ${escapeHtml(conditions.tna)}`);
+            argParts.push(`${copy.tnaMla}: ${conditions.tna}`);
           }
           if (conditions.tea) {
-            argParts.push(`${copy.teaMla}: ${escapeHtml(conditions.tea)}`);
+            argParts.push(`${copy.teaMla}: ${conditions.tea}`);
           }
-          if (argParts.length > 0) {
-            return `${argParts.join(' - ')}. ${copy.fixedRate}`;
+          const remainingRates = argParts.join(' - ');
+          const fixedRate = `. ${copy.fixedRate}`;
+          if (conditions.cftea) {
+            return {
+              emphasis: `${copy.cfteaMla}: ${conditions.cftea}`,
+              suffix: remainingRates ? ` - ${remainingRates}${fixedRate}` : fixedRate
+            };
           }
-          return '';
+          return remainingRates ? `${remainingRates}${fixedRate}` : '';
         }
     }
   }
@@ -8557,7 +8818,21 @@ function composeRuntime(domainParams, recompose, metrics) {
   const viewParams = localizedParams;
   const compose = () => {
     const domainConfig = createDomainConfig(localizedParams);
-    const catalog = new PaymentMethodCatalog(domainConfig.paymentMethodsOrder, domainConfig.siteId);
+    // One event per distinct reason set per page: re-renders repeat the same SDK offer.
+    const reportedCreditsDiscards = new Set();
+    const reportConsumerCreditsDiscard = issues => {
+      const reasons = issues.join('/');
+      if (reportedCreditsDiscards.has(reasons)) {
+        return;
+      }
+      reportedCreditsDiscards.add(reasons);
+      try {
+        metrics.consumerCreditsDiscarded(reasons, domainConfig.siteId);
+      } catch {
+        // Telemetry must never prevent rendering the remaining payment methods.
+      }
+    };
+    const catalog = new PaymentMethodCatalog(domainConfig.paymentMethodsOrder, domainConfig.siteId, reportConsumerCreditsDiscard);
     const registry = new PaymentMethodRegistry(domainConfig);
     const orderAndDecorate = paymentMethods => registry.decorateAccountPaymentMethods(catalog.reorderAccountPaymentMethods(paymentMethods));
     publishOrderAndDecorate({
@@ -9045,6 +9320,112 @@ function ensureSuperTokenCss(metrics) {
     // Unexpected browser restrictions also leave checkout free to initialize.
   });
 }
+;// ./assets/js/checkouts/super-token/adapters/checkout/ChoProHostGuard.ts
+/**
+ * CDN mitigation for plugins 8.11.0 and 8.11.1 (Classic and Order Pay checkouts).
+ *
+ * In the Checkout Pro Fast Payments treatment, those plugins move the card row's payment box (the
+ * Super Token list) into the Mercado Pago row, mark it `mp-fp-cho-pro-host`, show it with inline
+ * `display: flex !important` and hide the Checkout Pro box. A click on the Mercado Pago radio that
+ * is already checked makes WooCommerce checkout.js (`payment_method_selected`) slide the visible
+ * boxes up (the list) and the checked row's box down (the Checkout Pro content). The method did not
+ * change, so the plugin is never told; its "Place order" then refuses the submit with a message
+ * written into the hidden list. This guard shows the list again right after that handler.
+ *
+ * Inert when the plugin restores the list by itself: the plugin fix publishes
+ * `wc_mercadopago_checkout_pro_fast_payments_params.host_guard`. The Blocks checkout has no payment
+ * boxes, so nothing there matches. Only inline styles are compared: they are what the plugin writes,
+ * so a restoration always ends consistent and its own mutations never restore again.
+ */
+
+/** The two jQuery effects calls the guard needs on WooCommerce's jQuery. */
+
+const CHO_PRO_HOST_SELECTORS = {
+  basicRadio: '#payment_method_woo-mercado-pago-basic',
+  basicBox: 'div.payment_box.payment_method_woo-mercado-pago-basic',
+  host: 'div.payment_box.payment_method_woo-mercado-pago-custom.mp-fp-cho-pro-host'
+};
+class ChoProHostGuard {
+  observer = null;
+
+  // One report per page: without jQuery a running slide is restored on each of its frames.
+  reported = false;
+  constructor(deps) {
+    this.deps = deps;
+  }
+
+  /** Watches the page's inline styles; false when nothing needs or allows watching. */
+  start() {
+    if (this.observer || this.deps.pluginGuardsHost()) return false;
+    const Observer = this.deps.MutationObserver;
+    // The document element exists even when the runtime loads before <body>; the payment section
+    // is replaced on every updated_checkout, so no element of it can be observed directly.
+    const root = this.deps.document.documentElement;
+    if (!Observer || !root) return false;
+    this.observer = new Observer(records => this.onMutations(records));
+    this.observer.observe(root, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: ['style']
+    });
+    return true;
+  }
+  stop() {
+    this.observer?.disconnect();
+    this.observer = null;
+  }
+
+  /** Shows the hosted list again when the Mercado Pago row is still checked; true if it did. */
+  restore() {
+    const {
+      basicRadio,
+      basicBox,
+      host
+    } = CHO_PRO_HOST_SELECTORS;
+    const doc = this.deps.document;
+    const radio = doc.querySelector(basicRadio);
+    const box = doc.querySelector(basicBox);
+    const list = doc.querySelector(host);
+    if (!radio?.checked || !box || !list) return false;
+    // Hosted means inside the Mercado Pago row; elsewhere the plugin is giving it back.
+    const row = box.closest('li');
+    if (!row || list.closest('li') !== row) return false;
+    if (this.isShown(list, box)) return false;
+
+    // End any running slide first: jumping to its end applies its own display, overwritten below.
+    const $ = this.deps.jQuery();
+    $?.(box).stop(true, true);
+    $?.(list).stop(true, true);
+    box.style.display = 'none';
+    list.style.setProperty('display', 'flex', 'important');
+    if (!this.reported) {
+      this.reported = true;
+      this.deps.reportRestored();
+    }
+    return true;
+  }
+  onMutations(records) {
+    try {
+      if (this.deps.pluginGuardsHost()) {
+        this.stop();
+        return;
+      }
+      if (!records.some(record => this.isPaymentBox(record.target))) return;
+      this.restore();
+    } catch (error) {
+      // The mitigation never breaks the checkout; the plugin's own flow stays as it was.
+    }
+  }
+  isPaymentBox(node) {
+    const element = node;
+    return typeof element.matches === 'function' && (element.matches(CHO_PRO_HOST_SELECTORS.basicBox) || element.matches(CHO_PRO_HOST_SELECTORS.host));
+  }
+  isShown(list, box) {
+    const $ = this.deps.jQuery();
+    if ($ && ($(list).is(':animated') || $(box).is(':animated'))) return false;
+    return box.style.display === 'none' && list.style.getPropertyValue('display') === 'flex' && list.style.getPropertyPriority('display') === 'important';
+  }
+}
 ;// ./assets/js/checkouts/super-token/bootstrap.ts
 var _window$wc_mercadopag;
 /**
@@ -9101,6 +9482,21 @@ const metrics = new CoreMonitorMetricsAdapter(() => window.mpSdkInstance, SUPER_
 
 // Check cached CDN CSS independently; rendering and SDK readiness never await this repair.
 ensureSuperTokenCss(metrics);
+
+// CDN mitigation for plugins 8.11.0/8.11.1: keep the hosted Checkout Pro list on screen
+// when WooCommerce swaps the payment boxes on a click on the selected row. Independent of the SDK
+// and of the composition; inert where the plugin publishes `host_guard`. Never blocks the runtime.
+try {
+  new ChoProHostGuard({
+    document,
+    MutationObserver: window.MutationObserver,
+    jQuery: () => window.jQuery,
+    pluginGuardsHost: () => !!window.wc_mercadopago_checkout_pro_fast_payments_params?.host_guard,
+    reportRestored: () => metrics.choProHostRestored?.()
+  }).start();
+} catch (error) {
+  // The checkout keeps working without the mitigation.
+}
 if (domainParams) {
   // The SDK watcher must observe the real composition callback. Starting it before this Promise
   // settles can mark an empty callback as initialized when the SDK was already present.

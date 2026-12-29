@@ -159,7 +159,7 @@ class Links
     private function getWordpressLinks(): array
     {
         return [
-            'wordpress_review_link' => 'https://wordpress.org/support/plugin/woocommerce-mercadopago/reviews/?filter=5#new-post',
+            'wordpress_review_link' => 'https://wordpress.org/support/plugin/woocommerce-mercadopago/reviews/#new-post',
         ];
     }
 

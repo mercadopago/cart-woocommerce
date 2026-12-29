@@ -15,45 +15,45 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-$i18n = I18n::get('admin.credentialsLinkComponents.select_country');
+$mercadopago_i18n = I18n::get('admin.credentialsLinkComponents.select_country');
 
-$switch_account ??= false;
-$current_site_id ??= null;
+$mercadopago_switch_account = $switch_account ?? false;
+$mercadopago_current_site_id = $current_site_id ?? null;
 
 ?>
 
-<div id="mp-settings-credentials-country" class="<?= $switch_account ? 'mp-hidden' : '' ?>">
+<div id="mp-settings-credentials-country" class="<?php echo $mercadopago_switch_account ? 'mp-hidden' : '' ?>">
     <div class="mp-settings-auto-credentials auto-credentials-create-link mp-block">
         <div class="mp-settings-country-img mp-settings-auto-img-size">
         </div>
         <div class="mp-settings-auto-credentials-create">
             <h1 class="mp-settings-auto-title">
-                <?= wp_kses_post($i18n['title']) ?>
+                <?php echo wp_kses_post($mercadopago_i18n['title']) ?>
             </h1>
             <span class="mp-settings-auto-description mp-settings-subtitle-font-size">
-                <?= wp_kses_post($i18n['description']) ?>
+                <?php echo wp_kses_post($mercadopago_i18n['description']) ?>
             </span>
             <div class="mp-input-group">
                 <div id="mp-credentials-country-select" class="mp-select" aria-expanded="false">
-                    <input type="hidden" id="mp-credentials-country" value="<?= esc_attr($current_site_id) ?>">
-                    <button role="button" aria-label="<?= esc_attr($i18n['placeholder']) ?>">
-                        <?= wp_kses_post(I18n::get('admin.countries')[$current_site_id] ?? $i18n['placeholder']) ?>
+                    <input type="hidden" id="mp-credentials-country" value="<?php echo esc_attr($mercadopago_current_site_id) ?>">
+                    <button role="button" aria-label="<?php echo esc_attr($mercadopago_i18n['placeholder']) ?>">
+                        <?php echo wp_kses_post(I18n::get('admin.countries')[$mercadopago_current_site_id] ?? $mercadopago_i18n['placeholder']) ?>
                     </button>
                     <ul role="list" class="mp-hidden" tabindex="-1">
-                        <?php foreach (I18n::get('admin.countries') as $siteId => $country) : ?>
-                            <li role="option" data-value="<?= esc_attr($siteId) ?>" aria-selected="<?= esc_attr($siteId === $current_site_id ? 'true' : 'false') ?>">
+                        <?php foreach (I18n::get('admin.countries') as $mercadopago_site_id => $mercadopago_country) : ?>
+                            <li role="option" data-value="<?php echo esc_attr($mercadopago_site_id) ?>" aria-selected="<?php echo esc_attr($mercadopago_site_id === $mercadopago_current_site_id ? 'true' : 'false') ?>">
                                 <div class="mp-select-pipe"></div>
-                                <?= wp_kses_post($country) ?>
+                                <?php echo wp_kses_post($mercadopago_country) ?>
                             </li>
                         <?php endforeach; ?>
                     </ul>
                 </div>
-                <div class="mp-error-msg" tabindex="-1" aria-label="<?= esc_attr($i18n['empty_error']) ?>">
-                    <img src="<?= esc_url(Helpers::get('url')->getImageAsset('settings/error.svg')) ?>" alt="">
-                    <?= wp_kses_post($i18n['empty_error']) ?>
+                <div class="mp-error-msg" tabindex="-1" aria-label="<?php echo esc_attr($mercadopago_i18n['empty_error']) ?>">
+                    <img src="<?php echo esc_url(Helpers::get('url')->getImageAsset('settings/error.svg')) ?>" alt="">
+                    <?php echo wp_kses_post($mercadopago_i18n['empty_error']) ?>
                 </div>
-                <button type="button" id="mp-button-country" class="mp-button mp-button-large" <?= $switch_account ? 'data-switch-account="true"' : 'data-next="' . esc_attr('#' . $next) . '" data-success="' . esc_attr($i18n['success']) . '"' ?>>
-                    <?= wp_kses_post($i18n['continue']) ?>
+                <button type="button" id="mp-button-country" class="mp-button mp-button-large" <?php echo $mercadopago_switch_account ? 'data-switch-account="true"' : 'data-next="' . esc_attr('#' . $next) . '" data-success="' . esc_attr($mercadopago_i18n['success']) . '"' ?>>
+                    <?php echo wp_kses_post($mercadopago_i18n['continue']) ?>
                 </button>
 
             </div>

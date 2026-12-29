@@ -37,6 +37,9 @@ const baseConfig = () => ({
       tnaMla: 'TNA',
       teaMla: 'TEA',
       fixedRate: 'Tasa fija',
+      caeMlc: 'CAE',
+      interestRateMlc: 'Tasa de interés mensual',
+      totalCostMlc: 'Costo total del crédito',
     },
   },
   thumbnails: {
@@ -124,6 +127,26 @@ const consumerCredits = (overrides = {}) => ({
   ...overrides,
 });
 
+/** Real MLC installment sample: CAE/TIM labels and string totals, as returned by the SDK. */
+const mlcCreditsInstallments = () => [
+  {
+    installments: 1,
+    installment_rate: 0.928,
+    installment_amount: '100928',
+    total_amount: '100928',
+    labels: ['TNA_10,00%|CAE_10,80%|TIM_0,83%|ITE_0,066%|MLC_FRENCH'],
+    consumer_credits: { conditions: {} },
+  },
+  {
+    installments: 12,
+    installment_rate: 6.428,
+    installment_amount: '8869',
+    total_amount: '106428',
+    labels: ['TNA_10,00%|CAE_11,51%|TIM_0,83%|ITE_0,066%|MLC_FRENCH'],
+    consumer_credits: { conditions: {} },
+  },
+];
+
 const newCard = (overrides = {}) => ({
   id: 'new',
   type: 'new_card',
@@ -138,5 +161,6 @@ module.exports = {
   prepaidCard,
   accountMoney,
   consumerCredits,
+  mlcCreditsInstallments,
   newCard,
 };

@@ -7,6 +7,7 @@ use MercadoPago\Woocommerce\Entities\Files\Log as LogFile;
 use MercadoPago\Woocommerce\Libraries\Logs\Logs;
 use MercadoPago\Woocommerce\Helpers\Form;
 use MercadoPago\Woocommerce\Helpers\CurrentUser;
+use WC_Download_Handler;
 use ZipArchive;
 
 if (!defined('ABSPATH')) {
@@ -102,7 +103,7 @@ class Downloader
         $filename = reset($selectedFile);
 
         if (!$this->validatesDownloadSecurity($filename)) {
-            throw new Exception('attempt to download the file ' . $filename . 'on ' .  __METHOD__);
+            throw new Exception('Selected log file is not available for download.');
         }
 
         $file_path = WP_CONTENT_DIR . '/uploads/wc-logs/' . $filename;
@@ -111,7 +112,7 @@ class Downloader
             header('Content-Disposition: attachment; filename="' . $filename . '"');
             header('Content-Type: application/octet-stream');
             header('Content-Length: ' . filesize($file_path));
-            readfile($file_path);
+            WC_Download_Handler::readfile_chunked($file_path);
             exit;
         } else {
             throw new Exception('error to download log file ' . __METHOD__);
@@ -148,8 +149,11 @@ class Downloader
             header('Content-Disposition: attachment; filename="mercado-pago-logs.zip"');
             header('Content-Type: application/zip');
             header('Content-Length: ' . filesize($temp_file));
-            readfile($temp_file);
-            unlink($temp_file);
+            try {
+                WC_Download_Handler::readfile_chunked($temp_file);
+            } finally {
+                wp_delete_file($temp_file);
+            }
             exit;
         } else {
             throw new Exception('error to download log files ' . __METHOD__);

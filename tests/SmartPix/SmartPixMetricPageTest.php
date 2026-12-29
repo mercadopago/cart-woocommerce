@@ -6,10 +6,22 @@ namespace MercadoPago\Woocommerce\Tests\SmartPix;
 
 use MercadoPago\Woocommerce\SmartPix\Adapters\Telemetry\SmartPixMetricPage;
 use PHPUnit\Framework\TestCase;
+use WP_Mock;
 
 class SmartPixMetricPageTest extends TestCase
 {
     private const STORE = 'https://store.example.test/wordpress';
+
+    protected function setUp(): void
+    {
+        WP_Mock::setUp();
+        WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
+    }
+
+    protected function tearDown(): void
+    {
+        WP_Mock::tearDown();
+    }
 
     /** @dataProvider pages */
     public function testPageContextRemovesPrivateDataAndRequiresTheStoreOrigin($page, ?string $expected): void

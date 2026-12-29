@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace MercadoPago\Woocommerce\SmartPix\Adapters\Http;
 
 use JsonException;
+use MercadoPago\Woocommerce\Api\Core\OrdersClient;
 use RuntimeException;
 use MercadoPago\Woocommerce\Api\Http\HttpClientInterface;
 use MercadoPago\Woocommerce\Api\Http\HttpResponse;
@@ -40,10 +41,6 @@ if (!defined('ABSPATH')) {
 
 final class RealSmartPixOrderClient implements SmartPixCreationDispatchClient, SmartPixMutationDispatchClient, SmartPixCreationTiming, SmartPixCreationRequestId, SmartPixCreationReferences, SmartPixRequestObservation
 {
-    private const BETA_BASE_PATH = '/homol/plugins-platforms';
-
-    private const PRODUCTION_BASE_PATH = '/plugins-platforms';
-
     /**
      * P&P GET statuses documented as transient read failures: 418 communication error,
      * 422 failed order data update and 424 database dependency failure.
@@ -125,24 +122,22 @@ final class RealSmartPixOrderClient implements SmartPixCreationDispatchClient, S
             return $this->observedFailure('validation', false, 'error', 'create', $request, null, 'required create integration headers are missing');
         }
 
-        try {
-            $body = json_encode($this->buildCreateBody($request, $payment), JSON_THROW_ON_ERROR);
-        } catch (JsonException $exception) {
-            return $this->observedFailure('validation', false, 'error', 'create', $request, null, SmartPixDiagnostic::exception($exception));
-        }
-
-        $path = $this->getBasePath() . '/v1/orders';
-        if ($onDispatch !== null) {
-            $onDispatch();
-        }
-        $startedAt = $this->telemetry->startTimer();
+        $body = $this->buildCreateBody($request, $payment);
+        $startedAt = null;
         try {
             try {
-                $response = $this->httpClient->request('POST', $path, $headers, $body);
+                $response = $this->orders()->create($body, $headers, function () use ($onDispatch, &$startedAt): void {
+                    if ($onDispatch !== null) {
+                        $onDispatch();
+                    }
+                    $startedAt = $this->telemetry->startTimer();
+                });
             } finally {
-                // Capture the transport alone, before normalization or telemetry delivery.
+                // Capture the transport alone, after serialization and admission.
                 $this->creationDuration = $this->telemetry->elapsed($startedAt);
             }
+        } catch (JsonException $exception) {
+            return $this->observedFailure('validation', false, 'error', 'create', $request, null, SmartPixDiagnostic::exception($exception));
         } catch (TransportException $exception) {
             return $this->observedFailure(
                 $this->isTimeout($exception) ? 'timeout' : 'unavailable',
@@ -237,18 +232,7 @@ final class RealSmartPixOrderClient implements SmartPixCreationDispatchClient, S
 
     private function readCreationRequestId(HttpResponse $response): ?string
     {
-        foreach ($response->getHeaders() as $name => $value) {
-            if (!is_string($name) || strcasecmp($name, 'x-request-id') !== 0 || !is_string($value)) {
-                continue;
-            }
-
-            $requestId = trim($value);
-            // The response header is external input: never forward free text or control characters to telemetry.
-            return preg_match('/\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z/D', $requestId) === 1
-                ? $requestId : null;
-        }
-
-        return null;
+        return OrdersClient::requestId($response);
     }
 
     public function query(array $request): array
@@ -287,11 +271,7 @@ final class RealSmartPixOrderClient implements SmartPixCreationDispatchClient, S
         }
 
         try {
-            $response = $this->httpClient->request(
-                'GET',
-                $this->getBasePath() . '/v1/orders/' . rawurlencode($orderReference),
-                $headers
-            );
+            $response = $this->orders()->find($orderReference, $headers);
         } catch (TransportException $exception) {
             return $this->observedFailure(
                 $this->isTimeout($exception) ? 'timeout' : 'unavailable',
@@ -342,17 +322,13 @@ final class RealSmartPixOrderClient implements SmartPixCreationDispatchClient, S
         if ($before['payments'][0]['state'] !== 'processing' || $before['order_context']['refunded_amount'] !== '0.00') {
             return $this->failure('conflict', false, 'error', $reference);
         }
-        $path = $this->getBasePath() . '/v1/orders/' . rawurlencode($reference) . '/cancel';
         $route = 'POST ' . $this->getBasePath() . '/v1/orders/{id}/cancel';
         $this->diagnosticStage = 'cancel_request';
         $this->diagnosticMessage = '';
         $this->observeRequest(null, $route);
         try {
             // From this boundary onward the POST may have reached the provider, even on timeout.
-            if ($onDispatch !== null) {
-                $onDispatch();
-            }
-            $response = $this->httpClient->request('POST', $path, $headers, null);
+            $response = $this->orders()->cancel($reference, $headers, $onDispatch);
             $this->observeRequest($this->readCreationRequestId($response), $route);
         } catch (TransportException $exception) {
             return $this->observedFailure($this->isTimeout($exception) ? 'timeout' : 'unavailable', false, 'processing', 'cancel', $request, $reference, SmartPixDiagnostic::exception($exception, [$this->seller->getCredentialsAccessToken()]));
@@ -413,20 +389,16 @@ final class RealSmartPixOrderClient implements SmartPixCreationDispatchClient, S
         if ($remaining === null || SmartPixMoney::compare($amount, $remaining) > 0) {
             return $this->failure('validation', false, 'error', $reference);
         }
-        $body = $amount === $remaining ? null : json_encode([
+        $body = $amount === $remaining ? null : [
             'payments' => [['id' => $before['payments'][0]['reference'], 'amount' => $amount]],
-        ], JSON_THROW_ON_ERROR);
-        $path = $this->getBasePath() . '/v1/orders/' . rawurlencode($reference) . '/refund';
+        ];
         $route = 'POST ' . $this->getBasePath() . '/v1/orders/{id}/refund';
         $this->diagnosticStage = 'refund_request';
         $this->diagnosticMessage = '';
         $this->observeRequest(null, $route);
         try {
             // Read/validation failures never signal dispatch; transport failures remain uncertain.
-            if ($onDispatch !== null) {
-                $onDispatch();
-            }
-            $response = $this->httpClient->request('POST', $path, $headers, $body);
+            $response = $this->orders()->refund($reference, $body, $headers, $onDispatch);
             $this->observeRequest($this->readCreationRequestId($response), $route);
         } catch (TransportException $exception) {
             return $this->observedFailure($this->isTimeout($exception) ? 'timeout' : 'unavailable', false, 'processing', 'refund', $request, $reference, SmartPixDiagnostic::exception($exception, [$this->seller->getCredentialsAccessToken()]));
@@ -445,7 +417,7 @@ final class RealSmartPixOrderClient implements SmartPixCreationDispatchClient, S
             $this->diagnosticMessage = '';
             $readRoute = 'GET ' . $this->getBasePath() . '/v1/orders/{id}';
             $this->observeRequest(null, $readRoute);
-            $confirmation = $this->httpClient->request('GET', $this->getBasePath() . '/v1/orders/' . rawurlencode($reference), $this->buildReadHeaders());
+            $confirmation = $this->orders()->find($reference, $this->buildReadHeaders());
             $this->observeRequest($this->readCreationRequestId($confirmation), $readRoute);
             $after = $this->mapQueryResponse($confirmation, $reference, $read, true);
         } catch (TransportException $exception) {
@@ -889,8 +861,12 @@ final class RealSmartPixOrderClient implements SmartPixCreationDispatchClient, S
 
     private function getBasePath(): string
     {
-        return SmartPixEnvironment::resolve($this->store) === SmartPixEnvironment::HOMOLOGATION
-            ? self::BETA_BASE_PATH : self::PRODUCTION_BASE_PATH;
+        return $this->orders()->basePath();
+    }
+
+    private function orders(): OrdersClient
+    {
+        return new OrdersClient($this->httpClient, SmartPixEnvironment::resolve($this->store));
     }
 
     private function getPlatformId(): string

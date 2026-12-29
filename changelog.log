@@ -2,6 +2,30 @@ CHANGELOG:
 
 == Changelog
 
+= v8.12.0 (28/12/2026) =
+* Added
+
+- Eligible Mercado Crédito offers in Chile now show the applicable annual rate, monthly interest rate and total financing cost.
+
+* Fixed
+
+- Buyers can switch saved cards or retry a payment after an error and enter the security code again.
+- Saved payment methods stay visible when buyers reselect Checkout Pro. Eligible buyers can also use them when the store turns off its separate card payment option.
+- Fast Payments shows the order amount in Blocks and preserves the converted amount when buyers pay for an existing order.
+- For Mercado Crédito, buyers’ selected installments are kept if offer details are delayed or unavailable, and the due date stays tied to the current offer.
+- Pix QR codes show how long they are valid in the store’s language, on the order page and in emails.
+- Buyers see when an accepted Fast Payments transaction is still processing, with a notice available in Spanish. If confirmation arrives before checkout finishes, the checkout shows the confirmed result.
+- Repeated Fast Payments updates no longer reduce stock twice or register duplicate refunds.
+- Merchants can refund the verified remaining balance from the order screen and retry a Fast Payments refund after a confirmed rejection.
+- Refunds use the original payment currency and exchange rate. Fully refunded orders close even when rounding leaves a small difference, and partial refunds stay partial when a free item remains.
+- WooCommerce keeps paid orders and their receipts intact when updates arrive late or refer to another payment attempt, and preserves manual status changes when the original approval is reported again.
+- Merchants can see when a manual payment check is pending or has failed. WooCommerce protects accepted payments from premature cancellation and can recover the approved payment when a cancelled order is reopened or a dispute is resolved.
+- Improve payment method compatibility with the WooCommerce Blocks checkout and reduce delays after plugin activation.
+
+* Changed
+
+- The plugin’s rating link now opens the full WordPress.org reviews page.
+
 = v8.11.2 (14/12/2026) =
 * Fixed
 - Verify that Mercado Pago payments belong to the WooCommerce order and cover the amount due before marking the order as paid.

@@ -208,6 +208,7 @@ class AdminTranslations
     private function setNoticesTranslations(): void
     {
         $missWoocommerce = sprintf(
+            /* translators: %s: Link to the WooCommerce plugin. */
             __('The Mercado Pago module needs an active version of %s in order to work!', 'woocommerce-mercadopago'),
             '<a target="_blank" href="https://wordpress.org/extend/plugins/woocommerce/">WooCommerce</a>'
         );
@@ -221,6 +222,7 @@ class AdminTranslations
             'see_woocommerce'           => __('See WooCommerce', 'woocommerce-mercadopago'),
             'miss_pix_text'             => __('Please note that to receive payments via Pix at our checkout, you must have a Pix key registered in your Mercado Pago account.', 'woocommerce-mercadopago'),
             'miss_pix_link'             => __('Register your Pix key at Mercado Pago.', 'woocommerce-mercadopago'),
+            /* translators: %s: Current user’s display name. */
             'dismissed_review_title'    => sprintf(__('%s, help us improve the experience we offer', 'woocommerce-mercadopago'), wp_get_current_user()->display_name),
             'dismissed_review_subtitle' => __('Share your opinion with us so that we improve our product and offer the best payment solution.', 'woocommerce-mercadopago'),
             'dismissed_review_button'   => __('Rate the plugin', 'woocommerce-mercadopago'),
@@ -1343,7 +1345,9 @@ class AdminTranslations
             'link_description_failure'                         => __('Consult the reasons for refusal', 'woocommerce-mercadopago'),
             'sync_button_failure'                              => __('Sync order status', 'woocommerce-mercadopago'),
             'response_success'                                 => __('Order update successfully. This page will be reloaded...', 'woocommerce-mercadopago'),
+            'response_pending'                                 => __('Order synchronization is pending. Another attempt has been scheduled.', 'woocommerce-mercadopago'),
             'response_error'                                   => __('Unable to update order:', 'woocommerce-mercadopago'),
+            'response_retry'                                   => __('Please try again in a few minutes.', 'woocommerce-mercadopago'),
             'alert_title_accredited'                           => __('Payment made', 'woocommerce-mercadopago'),
             'description_accredited'                           => __('Payment made by the buyer and already credited in the account.', 'woocommerce-mercadopago'),
             'alert_title_settled'                              => __('Call resolved', 'woocommerce-mercadopago'),

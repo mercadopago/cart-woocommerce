@@ -38,24 +38,24 @@ if (!defined('ABSPATH')) {
             <?php if ($test_mode) : ?>
                 <div class="mp-checkout-pix-test-mode">
                     <test-mode
-                        title="<?= esc_html($test_mode_title) ?>"
-                        description="<?= esc_html($test_mode_description) ?>">
+                        title="<?php echo esc_html($test_mode_title) ?>"
+                        description="<?php echo esc_html($test_mode_description) ?>">
                     </test-mode>
                 </div>
             <?php endif; ?>
 
             <pix-template
-                title="<?= esc_html($pix_template_title) ?>"
-                subtitle="<?= esc_html($pix_template_subtitle) ?>"
-                alt="<?= esc_html($pix_template_alt) ?>"
-                src="<?= esc_html($pix_template_src) ?>">
+                title="<?php echo esc_html($pix_template_title) ?>"
+                subtitle="<?php echo esc_html($pix_template_subtitle) ?>"
+                alt="<?php echo esc_html($pix_template_alt) ?>"
+                src="<?php echo esc_html($pix_template_src) ?>">
             </pix-template>
 
             <div class="mp-checkout-pix-terms-and-conditions">
                 <terms-and-conditions
-                    description="<?= esc_html($terms_and_conditions_description) ?>"
-                    link-text="<?= esc_html($terms_and_conditions_link_text) ?>"
-                    link-src="<?= esc_html($terms_and_conditions_link_src) ?>">
+                    description="<?php echo esc_html($terms_and_conditions_description) ?>"
+                    link-text="<?php echo esc_html($terms_and_conditions_link_text) ?>"
+                    link-src="<?php echo esc_html($terms_and_conditions_link_src) ?>">
                 </terms-and-conditions>
             </div>
 
@@ -63,12 +63,12 @@ if (!defined('ABSPATH')) {
                 id="mp-smart-pix-root"
                 class="mp-smart-pix"
                 data-smart-pix-state="unavailable"
-                data-smart-pix-amount="<?= esc_attr($smart_pix_amount ?? '') ?>"
-                data-smart-pix-mp-icon-src="<?= esc_url($smart_pix_mp_icon_src) ?>"
-                data-smart-pix-pix-icon-src="<?= esc_url($smart_pix_pix_icon_src) ?>"
-                data-smart-pix-banco-do-brasil-icon-src="<?= esc_url($smart_pix_bb_icon_src) ?>"
-                data-smart-pix-nubank-icon-src="<?= esc_url($smart_pix_nubank_icon_src) ?>"
-                data-smart-pix-selected-account-copy="<?= esc_attr($smart_pix_selected_account_text) ?>"
+                data-smart-pix-amount="<?php echo esc_attr($smart_pix_amount ?? '') ?>"
+                data-smart-pix-mp-icon-src="<?php echo esc_url($smart_pix_mp_icon_src) ?>"
+                data-smart-pix-pix-icon-src="<?php echo esc_url($smart_pix_pix_icon_src) ?>"
+                data-smart-pix-banco-do-brasil-icon-src="<?php echo esc_url($smart_pix_bb_icon_src) ?>"
+                data-smart-pix-nubank-icon-src="<?php echo esc_url($smart_pix_nubank_icon_src) ?>"
+                data-smart-pix-selected-account-copy="<?php echo esc_attr($smart_pix_selected_account_text) ?>"
                 aria-busy="false"
                 hidden>
             </div>

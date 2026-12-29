@@ -1850,6 +1850,9 @@ msgid "15 minutes"
 msgstr "15 minutos"
 
 #: ../../src/Translations/AdminTranslations.php:1012
+msgid "30 minutes"
+msgstr "30 minutos"
+
 msgid "30 minutes (recommended)"
 msgstr "30 minutos (recomendado)"
 
@@ -2443,6 +2446,10 @@ msgstr "Consultar motivos de rechazo"
 #: ../../src/Translations/AdminTranslations.php:1344
 msgid "Order update successfully. This page will be reloaded..."
 msgstr "Actualización del pedido con éxito. Esta página será recargada…"
+
+#: ../../src/Translations/AdminTranslations.php:1346
+msgid "Order synchronization is pending. Another attempt has been scheduled."
+msgstr "La sincronización del pedido está pendiente. Se programó un nuevo intento."
 
 #: ../../src/Translations/AdminTranslations.php:1345
 msgid "Unable to update order:"
@@ -4135,6 +4142,13 @@ msgstr "Haga clic para intentarlo de nuevo"
 msgid "That's it, payment accepted!"
 msgstr "Listo, ¡aceptamos tu pago!"
 
+#: ../../src/Translations/StoreTranslations.php:519
+#: ../../src/Translations/StoreTranslations.php:695
+msgid "Your payment is still being processed. Check your order status again later."
+msgstr ""
+"Tu pago sigue en proceso. "
+"Vuelve a consultar el estado de tu pedido más tarde."
+
 #: ../../src/Translations/StoreTranslations.php:617
 msgid ""
 "We are processing your payment. In less than an hour we will send you the "
@@ -4328,8 +4342,8 @@ msgstr ""
 
 #: ../../src/Translations/StoreTranslations.php:720
 msgctxt "card checkout"
-msgid "<strong>Choose the number of installments to complete the payment</strong>"
-msgstr "<strong>Elige la cantidad de cuotas para finalizar el pago</strong>"
+msgid "Choose the number of installments to complete the payment"
+msgstr "Elige la cantidad de cuotas para finalizar el pago"
 
 #: ../../src/Translations/StoreTranslations.php:721
 msgctxt "card checkout"
@@ -4901,3 +4915,18 @@ msgstr "Ver carrito"
 #: src/Translations/StoreTranslations.php
 msgid "Pay for order"
 msgstr "Pagar pedido"
+
+#: src/Translations/StoreTranslations.php
+msgctxt "super token"
+msgid "CAE"
+msgstr "CAE"
+
+#: src/Translations/StoreTranslations.php
+msgctxt "super token"
+msgid "Monthly interest rate"
+msgstr "Tasa de interés mensual"
+
+#: src/Translations/StoreTranslations.php
+msgctxt "super token"
+msgid "Total cost of credit"
+msgstr "Costo total del crédito"

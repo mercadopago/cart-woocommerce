@@ -11,5 +11,5 @@ if (!defined('ABSPATH')) {
 ?>
 
 <p class="alert-message">
-    <?= esc_html($message) ?>
+    <?php echo esc_html($message) ?>
 </p>

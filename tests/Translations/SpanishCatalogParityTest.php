@@ -25,6 +25,16 @@ class SpanishCatalogParityTest extends TestCase
 
     private const LOCALES = ['es', 'es_AR', 'es_CL', 'es_CO', 'es_MX', 'es_UY', 'es_PE', 'pt'];
 
+    public function testPaymentStillProcessingNoticeIsTranslatedInEveryShippedCatalog(): void
+    {
+        $message = 'Your payment is still being processed. Check your order status again later.';
+        foreach (self::LOCALES as $locale) {
+            $catalog = $this->readMo($locale);
+            $this->assertNotEmpty($catalog[$message] ?? null, "$locale is missing the payment processing notice");
+            $this->assertNotSame($message, $catalog[$message]);
+        }
+    }
+
     public function testGiftCardRecoveryIsTranslatedInEveryShippedCatalog(): void
     {
         $messages = [
@@ -236,8 +246,8 @@ class SpanishCatalogParityTest extends TestCase
     {
         $catalog = $this->readMo('es_PE');
         $this->assertSame(
-            '<strong>Elige la cantidad de cuotas para finalizar el pago</strong>',
-            $catalog['card checkout' . self::CONTEXT_SEPARATOR . '<strong>Choose the number of installments to complete the payment</strong>']
+            'Elige la cantidad de cuotas para finalizar el pago',
+            $catalog['card checkout' . self::CONTEXT_SEPARATOR . 'Choose the number of installments to complete the payment']
         );
         $this->assertSame('Ingresa los datos de la nueva tarjeta para continuar.', $catalog['Please enter the new card data to continue.']);
         $this->assertSame(

@@ -275,9 +275,9 @@ class StoreTranslations
         );
 
         return [
-            'checkout_step_one'   => __($checkoutStepOne, 'woocommerce-mercadopago'),
-            'checkout_step_two'   => __($checkoutStepTwo, 'woocommerce-mercadopago'),
-            'checkout_step_three' => __($checkoutStepThree, 'woocommerce-mercadopago'),
+            'checkout_step_one'   => $checkoutStepOne,
+            'checkout_step_two'   => $checkoutStepTwo,
+            'checkout_step_three' => $checkoutStepThree,
         ];
     }
 
@@ -463,6 +463,9 @@ class StoreTranslations
             'input_helper_message_security_code_invalid_type'   => _x('Fill out this field.', 'super token', 'woocommerce-mercadopago'),
             'input_helper_message_security_code_invalid_length' => _x('Type in the complete code.', 'super token', 'woocommerce-mercadopago'),
             'consumer_credits_due_date'                         => _x('The first installment <b>is due on</b>', 'super token', 'woocommerce-mercadopago'),
+            'cae_mlc_text'                                      => _x('CAE', 'super token', 'woocommerce-mercadopago'),
+            'interest_rate_mlc_text'                            => _x('Monthly interest rate', 'super token', 'woocommerce-mercadopago'),
+            'total_cost_mlc_text'                               => _x('Total cost of credit', 'super token', 'woocommerce-mercadopago'),
             'mercadopago_privacy_policy'                        => _x('Learn more about&nbsp;<a href="{link}" target="_blank" rel="noopener noreferrer">how we protect your privacy</a>.', 'super token', 'woocommerce-mercadopago'),
             'update_security_code_with_retry_error_text'        => _x('The payment could not be completed. Please try again or pay with another method.', 'super token', 'woocommerce-mercadopago'),
             'update_security_code_no_retry_error_text'          => _x('The payment could not be completed. Please pay with another method.', 'super token', 'woocommerce-mercadopago'),
@@ -689,6 +692,7 @@ class StoreTranslations
             'cho_payment_declined'                     => __('Your payment was declined. You can try again.', 'woocommerce-mercadopago'),
             'cho_button_try_again'                     => __('Click to try again', 'woocommerce-mercadopago'),
             'cho_accredited'                           => __('That\'s it, payment accepted!', 'woocommerce-mercadopago'),
+            'cho_payment_processing_check_status'     => __('Your payment is still being processed. Check your order status again later.', 'woocommerce-mercadopago'),
             'cho_pending_contingency'                  => __('We are processing your payment. In less than an hour we will send you the result by email.', 'woocommerce-mercadopago'),
             'cho_pending_review_manual'                => __('We are processing your payment. In less than 2 days we will send you by email if the payment has been approved or if additional information is needed.', 'woocommerce-mercadopago'),
             'cho_cc_rejected_bad_filled_card_number'   => __('Check the card number.', 'woocommerce-mercadopago'),
@@ -757,7 +761,7 @@ class StoreTranslations
     private function setCheckoutErrorMessagesTranslations(): void
     {
         $this->checkoutErrorMessages = [
-            'installments_required'                    => _x('<strong>Choose the number of installments to complete the payment</strong>', 'card checkout', 'woocommerce-mercadopago'),
+            'installments_required'                    => '<strong>' . _x('Choose the number of installments to complete the payment', 'card checkout', 'woocommerce-mercadopago') . '</strong>',
             'user_identification_invalid'              => _x('<strong>One or more of the buyer details were entered incorrectly</strong><br>Please check the identification number and try again.', 'card checkout', 'woocommerce-mercadopago'),
             'card_details_incorrect'                   => _x('<strong>One or more card details were entered incorrectly</strong><br>Please enter them again exactly as they appear on the card to complete the payment.', 'card checkout', 'woocommerce-mercadopago'),
             'card_not_whitelisted'                     => _x('<strong>For safety reasons, the card issuing bank declined the payment</strong><br>We recommend paying with your usual payment method and device for online purchases.', 'card checkout', 'woocommerce-mercadopago'),

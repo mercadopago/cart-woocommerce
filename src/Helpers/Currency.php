@@ -240,6 +240,7 @@ class Currency
     {
         $response = $this->getCurrencyConversion();
         if ($response['status'] !== 200) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Gateway error handling consumes the currency service message as diagnostic text.
             throw new Exception($response['message'] ?? 'Currency conversion failed');
         }
         if (isset($response['data']['rate']) && $response['data']['rate'] > 0) {

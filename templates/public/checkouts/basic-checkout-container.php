@@ -10,6 +10,7 @@ use MercadoPago\Woocommerce\Helpers\Template;
  * @var ?float $amount
  * @var \MercadoPago\Woocommerce\Helpers\Url $url
  * @var bool $fast_payments
+ * @var ?array $fast_payments_host Super Token fields when the card row is not on the page
  *
  * @see \MercadoPago\Woocommerce\Gateways\BasicGateway
  */
@@ -32,8 +33,16 @@ if ($amount === null) {
         <svg class="spinner-card-form" viewBox="0 0 50 50" aria-hidden="true">
             <circle class="spinner-path" cx="25" cy="25" r="20" fill="none" stroke-width="3"></circle>
         </svg>
-        <span class="mp-fp-cho-pro-loader__text"><?= esc_html($i18n['fast_payments_loading_text'] ?? '') ?></span>
+        <span class="mp-fp-cho-pro-loader__text"><?php echo esc_html($i18n['fast_payments_loading_text'] ?? '') ?></span>
     </div>
+    <?php if (!empty($fast_payments_host)) : ?>
+        <?php // Without the card row's payment box, the saved methods render here. Not a `payment_box`: WooCommerce shows every one of those when the store has a single payment method. ?>
+        <div data-fp-cho-pro-host style="display:none;">
+            <div id="mp-checkout-super-token-root" style="display:none;">
+                <?php Template::render('public/checkouts/fast-payments-host', $fast_payments_host) ?>
+            </div>
+        </div>
+    <?php endif ?>
 <?php endif ?>
 
 <div class='mp-checkout-container'>
@@ -41,27 +50,27 @@ if ($amount === null) {
         <div class="mp-checkout-pro-content">
 
         <?php if ($test_mode) : ?>
-                <test-mode title="<?= esc_attr($i18n['test_mode_title']) ?>" description="<?= esc_attr($i18n['test_mode_description']) ?>"
-                    link-text="<?= esc_attr($i18n['test_mode_link_text']) ?>" link-src="<?= esc_url($links['docs_integration_test']) ?>">
+                <test-mode title="<?php echo esc_attr($i18n['test_mode_title']) ?>" description="<?php echo esc_attr($i18n['test_mode_description']) ?>"
+                    link-text="<?php echo esc_attr($i18n['test_mode_link_text']) ?>" link-src="<?php echo esc_url($links['docs_integration_test']) ?>">
                 </test-mode>
         <?php endif ?>
 
             <h4 class="mp-checkout-pro-benefits-title">
-                <?= wp_kses_post($i18n['benefits_title']) ?>
+                <?php echo wp_kses_post($i18n['benefits_title']) ?>
             </h4>
             <div class="mp-checkout-pro-benefits">
-                <?php foreach (['first' => ['MLB' => 'shield', 'ROLA' => 'wallet'], 'second' => ['MLB' => 'dollar-sign', 'ROLA' => 'shield']] as $benefit => $icons) : ?>
+                <?php foreach (['first' => ['MLB' => 'shield', 'ROLA' => 'wallet'], 'second' => ['MLB' => 'dollar-sign', 'ROLA' => 'shield']] as $mercadopago_benefit => $mercadopago_icons) : ?>
                     <div class="mp-checkout-pro-benefit">
-                        <img src="<?= esc_url($url->getImageAsset('checkouts/basic/' . ($icons[$site_id] ?? $icons['ROLA']) . '.svg')) ?>"
+                        <img src="<?php echo esc_url($url->getImageAsset('checkouts/basic/' . ($mercadopago_icons[$site_id] ?? $mercadopago_icons['ROLA']) . '.svg')) ?>"
                             class="mp-checkout-pro-benefit-icon">
                         <p class="mp-checkout-pro-benefit-description">
-                            <?= wp_kses_post($i18n["{$benefit}_benefit_description"]) ?>
+                            <?php echo wp_kses_post($i18n["{$mercadopago_benefit}_benefit_description"]) ?>
                         </p>
                     </div>
                 <?php endforeach ?>
             </div>
             <div class="mp-checkout-pro-payment-methods">
-                <?php $payment_method_labels = [
+                <?php $mercadopago_payment_method_labels = [
                     'amex' => 'American Express',
                     'clabe' => 'SPEI',
                     'master' => 'Mastercard',
@@ -69,21 +78,21 @@ if ($amount === null) {
                     'bancomer' => 'BBVA',
                     'account-money' => $i18n['account_money']
                 ]; ?>
-                <?php foreach ($payment_methods as $payment_method) : ?>
-                    <img src="<?= esc_url($url->getImageAsset("checkouts/basic/payment-methods/$payment_method.svg")) ?>"
-                        alt="<?= esc_attr($payment_method_labels[$payment_method] ?? ucfirst($payment_method)) ?>"
+                <?php foreach ($payment_methods as $mercadopago_payment_method) : ?>
+                    <img src="<?php echo esc_url($url->getImageAsset("checkouts/basic/payment-methods/$mercadopago_payment_method.svg")) ?>"
+                        alt="<?php echo esc_attr($mercadopago_payment_method_labels[$mercadopago_payment_method] ?? ucfirst($mercadopago_payment_method)) ?>"
                         class="mp-checkout-pro-payment-method-icon">
                 <?php endforeach ?>
             </div>
             <?php if ($method === 'redirect') : ?>
                 <div class="mp-checkout-pro-redirect">
                     <p class="mp-checkout-pro-redirect-title">
-                        <img src="<?= esc_url($url->getImageAsset("checkouts/basic/redirect-logo.svg")) ?>"
+                        <img src="<?php echo esc_url($url->getImageAsset("checkouts/basic/redirect-logo.svg")) ?>"
                             class="mp-checkout-pro-redirect-icon">
-                        <?= esc_html($i18n['redirect_title']) ?>
+                        <?php echo esc_html($i18n['redirect_title']) ?>
                     </p>
                     <p class="mp-checkout-pro-redirect-description">
-                        <?= esc_html($i18n['redirect_description']) ?>
+                        <?php echo esc_html($i18n['redirect_description']) ?>
                     </p>
                 </div>
             <?php endif ?>

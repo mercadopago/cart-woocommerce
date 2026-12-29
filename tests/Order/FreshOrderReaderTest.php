@@ -89,6 +89,27 @@ class FreshOrderReaderTest extends TestCase
 
         (new FreshOrderReader())->refresh($order);
     }
+
+    public function testWrappedStoreWithClearCachesReceivesTheExactOrderBeforeItsRead(): void
+    {
+        $concrete = new FakeClearCachesOrderStore();
+        $wrapper = new class ($concrete) {
+            private FakeClearCachesOrderStore $store;
+            public function __construct(FakeClearCachesOrderStore $store) { $this->store = $store; }
+            public function get_current_class_name() { return FakeClearCachesOrderStore::class; }
+            public function __call($name, $args) { return $this->store->$name(...$args); }
+        };
+        $order = $this->orderWith($wrapper);
+        $order->shouldReceive('apply_changes')->once();
+        $order->shouldReceive('set_object_read')->once()->with(false);
+        $order->shouldReceive('read_meta_data')->once()->with(true);
+
+        (new FreshOrderReader())->refresh($order);
+
+        self::assertSame([$order], $concrete->cleared);
+        self::assertSame(1, $concrete->reads);
+        self::assertSame($order, $concrete->lastRead);
+    }
 }
 
 class FakeLegacyOrderStore
@@ -111,5 +132,21 @@ class FakeHposOrderStore extends FakeLegacyOrderStore
     public function clear_cached_data(array $orderIds): void
     {
         $this->cleared[] = $orderIds;
+    }
+}
+
+class FakeClearCachesOrderStore extends FakeLegacyOrderStore
+{
+    public array $cleared = [];
+
+    public function clear_caches($order): void
+    {
+        $this->cleared[] = $order;
+    }
+
+    public function read($order): void
+    {
+        if ($this->cleared !== [$order]) throw new \RuntimeException('Read preceded cache invalidation.');
+        parent::read($order);
     }
 }

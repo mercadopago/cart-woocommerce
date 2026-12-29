@@ -33,6 +33,7 @@ use WC_Order_Refund;
 class OrderTest extends TestCase
 {
     use WoocommerceMock;
+    use \MercadoPago\Woocommerce\Tests\Traits\TransactionMetadataMock;
     use \MercadoPago\Woocommerce\Tests\Order\UsesPaymentEvidence;
 
     public function testPendingCronSelectsSmartTransferOrdersWithoutLegacyPaymentIdsAndRoutesToOrders(): void
@@ -254,6 +255,7 @@ class OrderTest extends TestCase
         }
         WP_Mock::expectActionAdded('woocommerce_before_order_object_save', [$this->orderMetadataMock, 'prepareSmartPixOrderIdCustomField']);
         WP_Mock::expectActionAdded('woocommerce_order_status_changed', [$this->orderStatusMock, 'clearPixMediationMarker'], 10, 4);
+        WP_Mock::expectActionAdded('woocommerce_order_status_changed', [$this->orderStatusMock, 'clearFastPaymentsMediationMarker'], 10, 4);
         WP_Mock::expectActionAdded('woocommerce_refund_created', [$hook, 'addConfirmedCardRefundNote'], 10, 2);
         WP_Mock::expectActionAdded('woocommerce_before_order_object_save', [$telemetry, 'beforeOrderSave'], PHP_INT_MAX);
         WP_Mock::expectActionAdded('woocommerce_update_order', Mockery::type('Closure'), PHP_INT_MIN, 2);
@@ -619,6 +621,23 @@ class OrderTest extends TestCase
         $this->assertFalse($result);
     }
 
+    public function testIsRefundMetadataUpToDateReturnsFalseWhenTheRefundValueIsEmpty(): void
+    {
+        $orderMock = Mockery::mock(WC_Order::class);
+        $paymentsData = [
+            ['id' => '123', 'transaction_amount_refunded' => 0],
+        ];
+
+        $this->orderMetadataMock->shouldReceive('hasMetadataField')
+            ->with($orderMock, 'Mercado Pago - Payment 123', '[Refund')
+            ->andReturn(true);
+        $this->orderMetadataMock->shouldReceive('getMetadataFieldValue')
+            ->with($orderMock, 'Mercado Pago - Payment 123', 'Refund')
+            ->andReturn('');
+
+        $this->assertFalse($this->invokePrivateMethod('isRefundMetadataUpToDate', [$orderMock, $paymentsData]));
+    }
+
     public function testIsRefundMetadataUpToDateReturnsFalseWhenAmountsDiffer(): void
     {
         $orderMock = Mockery::mock(WC_Order::class);
@@ -854,6 +873,7 @@ class OrderTest extends TestCase
     public function testNotificationMismatchFallsBackToVerifiedEvidenceAndRequiresAppliedStatus(bool $applied): void
     {
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('completed');
         $notice = ['id' => '111', 'status' => 'pending'];
         $payment = ['id' => '222', 'status' => 'approved', 'status_detail' => 'accredited'];
@@ -878,6 +898,7 @@ class OrderTest extends TestCase
     public function testVerifiedPartialRefundSyncRepairsOnlyMissingRefundMetadata(string $stored): void
     {
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('processing');
         $notice = ['status' => 'approved', 'status_detail' => 'partially_refunded', 'id' => '321'];
         $payments = [['id' => '321', 'transaction_amount_refunded' => 25.5]];
@@ -1143,6 +1164,7 @@ class OrderTest extends TestCase
     public function testSyncOrderStatusPropagatesPixContentionInsteadOfSwallowingIt(): void
     {
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $this->orderStatusMock->shouldReceive('getLastNotification')->with($order)->andReturn($this->syncNotification());
         $this->orderStatusMock->shouldReceive('processStatus')->andThrow(new \MercadoPago\Woocommerce\Exceptions\OrderStatusLockException('busy'));
 
@@ -1153,11 +1175,88 @@ class OrderTest extends TestCase
     public function testSyncOrderStatusPropagatesPixCompletionFailure(): void
     {
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $this->orderStatusMock->shouldReceive('getLastNotification')->with($order)->andReturn($this->syncNotification());
         $this->orderStatusMock->shouldReceive('processStatus')->andThrow(new \MercadoPago\Woocommerce\Exceptions\PixCompletionException('failed'));
 
         $this->expectException(\MercadoPago\Woocommerce\Exceptions\PixCompletionException::class);
         $this->order->syncOrderStatus($order);
+    }
+
+    public function testSyncOrderStatusReportsAFailureWhenTransactionEffectsAreBusy(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
+        $order->shouldReceive('get_id')->andReturn(84);
+        $this->orderStatusMock->shouldReceive('getLastNotification')->with($order)->andReturn($this->syncNotification());
+        $this->orderStatusMock->shouldReceive('processStatus')->once()
+            ->andThrow(new \MercadoPago\Woocommerce\Exceptions\TransactionLockBusyException());
+
+        $this->assertSame(
+            \MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor::SYNC_FAILED,
+            $this->order->syncOrderStatus($order)
+        );
+    }
+
+    public function testPaymentStatusSyncAsksToRetryWhenTransactionEffectsAreBusy(): void
+    {
+        global $mercadopago;
+        $previous = $mercadopago ?? null;
+        $retry = Mockery::mock(\MercadoPago\Woocommerce\Order\PixStatusRetry::class);
+        $retry->shouldNotReceive('enqueue');
+        $mercadopago = (object) ['pixStatusRetry' => $retry];
+
+        $nonce = Mockery::mock(\MercadoPago\Woocommerce\Helpers\Nonce::class);
+        $nonce->shouldReceive('validateNonce')->once();
+        $currentUser = Mockery::mock(\MercadoPago\Woocommerce\Helpers\CurrentUser::class);
+        $currentUser->shouldReceive('validateUserNeededPermissions')->once();
+        $this->setPrivateProperty('nonce', $nonce);
+        $this->setPrivateProperty('currentUser', $currentUser);
+
+        $this->adminTranslationsMock->statusSync['response_error'] = 'Sync error';
+        $this->adminTranslationsMock->statusSync['response_retry'] = 'Try again later.';
+        $_POST = ['nonce' => 'n', 'order_id' => '84'];
+        \WP_Mock::userFunction('sanitize_post')->andReturnUsing(static fn ($post) => $post);
+        \WP_Mock::userFunction('map_deep')->andReturnUsing(static fn ($data, $callback) => is_array($data) ? array_map($callback, $data) : $callback($data));
+        \WP_Mock::userFunction('sanitize_text_field')->andReturnUsing(static fn ($value) => (string) $value);
+
+        $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
+        $order->shouldReceive('get_id')->andReturn(84);
+        \WP_Mock::userFunction('wc_get_order')->with('84')->andReturn($order);
+        $this->orderStatusMock->shouldReceive('getLastNotification')->andReturn($this->syncNotification());
+        $this->orderStatusMock->shouldReceive('processStatus')
+            ->andThrow(new \MercadoPago\Woocommerce\Exceptions\TransactionLockBusyException());
+
+        // Nothing was applied: the admin must not see the success message.
+        \WP_Mock::userFunction('wp_send_json_success')->never();
+        \WP_Mock::userFunction('wp_send_json_error')->once()->with('Sync error Try again later.', 500);
+
+        try {
+            $this->order->paymentStatusSync();
+        } finally {
+            $mercadopago = $previous;
+            $_POST = [];
+        }
+    }
+
+    public function testCronDoesNotCountBusyTransactionEffectsAsASyncFailure(): void
+    {
+        $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
+        $order->shouldReceive('get_id')->andReturn(55);
+        $this->orderMetadataMock->shouldReceive('getSyncCronErrorCount')->with($order)->andReturn(0);
+        $this->orderMetadataMock->shouldReceive('incrementSyncCronErrorCount')->never();
+        $this->orderStatusMock->shouldReceive('getLastNotification')->with($order)->andReturn($this->syncNotification());
+        $this->orderStatusMock->shouldReceive('processStatus')->once()
+            ->andThrow(new \MercadoPago\Woocommerce\Exceptions\TransactionLockBusyException());
+        $metric = Mockery::mock(Datadog::class);
+        $metric->shouldReceive('sendEvent')->byDefault();
+        $this->setPrivateProperty('datadog', $metric);
+        WP_Mock::userFunction('wc_get_orders', ['times' => 1, 'return' => [$order]]);
+
+        $this->order->syncPendingStatusOrders();
+        $this->addToAssertionCount(1);
     }
 
     public function testPaymentStatusSyncRegistersARetryAndReportsARecoverableError(): void
@@ -1181,6 +1280,7 @@ class OrderTest extends TestCase
         \WP_Mock::userFunction('sanitize_text_field')->andReturnUsing(static fn ($value) => (string) $value);
 
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_id')->andReturn(84);
         \WP_Mock::userFunction('wc_get_order')->with('84')->andReturn($order);
         $this->orderStatusMock->shouldReceive('getLastNotification')->andReturn($this->syncNotification());
@@ -1291,6 +1391,7 @@ class OrderTest extends TestCase
     public function testStatusSyncCompletesMissingPaymentFieldsAndPreservesCompleteMetadata(bool $complete): void
     {
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('processing');
         $order->shouldReceive('get_meta')->with('Mercado Pago - Payment 123')->andReturn('existing entry');
         $payments = [['id' => '123']];

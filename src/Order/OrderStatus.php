@@ -7,6 +7,9 @@ use MercadoPago\Woocommerce\Api\Http\HttpGetInterface;
 use MercadoPago\Woocommerce\Configs\Seller;
 use MercadoPago\Woocommerce\Exceptions\OrderStatusLockException;
 use MercadoPago\Woocommerce\Exceptions\PixCompletionException;
+use MercadoPago\Woocommerce\Exceptions\TransactionLockBusyException;
+use MercadoPago\Woocommerce\Gateways\BasicGateway;
+use MercadoPago\Woocommerce\Gateways\CustomGateway;
 use MercadoPago\Woocommerce\Gateways\PixGateway;
 use MercadoPago\Woocommerce\Helpers\Requester;
 use MercadoPago\Woocommerce\Helpers\Numbers;
@@ -14,7 +17,10 @@ use MercadoPago\Woocommerce\Helpers\PaymentMetadata;
 use MercadoPago\Woocommerce\Translations\StoreTranslations;
 use MercadoPago\Woocommerce\Libraries\Logs\Logs;
 use MercadoPago\Woocommerce\Libraries\Metrics\Datadog;
+use MercadoPago\Woocommerce\SuperToken\TransactionException;
+use MercadoPago\Woocommerce\SuperToken\TransactionStateApplicator;
 use WC_Order;
+use WC_Order_Refund;
 
 if (!defined('ABSPATH')) {
     exit;
@@ -22,6 +28,85 @@ if (!defined('ABSPATH')) {
 
 class OrderStatus
 {
+    public const TRANSACTION_LOCK_CONTEXT = 'transaction_postpayment';
+
+    private ?RefundReconciliationLock $transactionLock = null;
+
+    public function setTransactionLock(RefundReconciliationLock $lock): void
+    {
+        $this->transactionLock = $lock;
+    }
+
+    public function canCompleteTransactionApproval(WC_Order $order): bool
+    {
+        return !$order->is_paid() && in_array($order->get_status(), ['pending', 'on-hold', 'failed'], true);
+    }
+
+    public function reconcileTransactionRefundStatus(WC_Order $order, WC_Order_Refund $refund): void
+    {
+        if ($order->has_status('refunded')) {
+            return;
+        }
+        $refundId = $refund->get_id();
+        // At this point the monetary balance is zero. Match WooCommerce's item-based partial rule, which reads
+        // the requested line items (recorded at creation) rather than the rows it saved.
+        $requestedLines = $refund->get_meta(\MercadoPago\Woocommerce\SuperToken\TransactionRefundContext::LINE_ITEMS_REQUESTED_META) === 'yes'
+            || $refund->get_items(['line_item', 'fee', 'shipping']) !== [];
+        $partiallyRefunded = $requestedLines
+            && $order->has_free_item()
+            && $order->get_remaining_refund_items() > 0;
+        if (apply_filters('woocommerce_order_is_partially_refunded', $partiallyRefunded, $order->get_id(), $refundId)) {
+            return;
+        }
+        $target = apply_filters('woocommerce_order_fully_refunded_status', 'refunded', $order->get_id(), $refundId);
+        if ($target && !$order->has_status($target)) {
+            $order->update_status($target);
+        }
+    }
+
+    /** Applies validated domain facts; parsing and effect ownership remain with the caller. */
+    public function applyTransactionState(WC_Order $order, string $state, bool $restoreApproval = false): void
+    {
+        if ($this->isOwnedBySmartPixOrders($order)) {
+            throw new Exception('Incompatible transaction product.');
+        }
+        if ($state === 'confirmed') {
+            if ($restoreApproval && !$order->is_paid()) {
+                $target = apply_filters(
+                    'woocommerce_payment_complete_order_status',
+                    $order->needs_processing() ? 'processing' : 'completed',
+                    $order->get_id(),
+                    $order
+                );
+                $order->update_status($target);
+                // WooCommerce can report success even when the status write did not persist.
+                $this->freshOrderReader->refresh($order);
+                if ($order->get_status() === 'on-hold') {
+                    throw new TransactionException('effect_unresolved');
+                }
+            } elseif ($this->canCompleteTransactionApproval($order)) {
+                $order->add_order_note('Mercado Pago: ' . $this->translations['payment_approved']);
+                $order->add_order_note('Mercado Pago: ' . $this->translations['payment_approved'], 1);
+                $order->payment_complete();
+            }
+            return;
+        }
+        $targets = ['declined' => ['rejected', 'rejected'], 'canceled' => ['cancelled', 'cancelled'],
+            'expired' => ['cancelled', 'cancelled'], 'under_review' => ['inprocess', 'in_process'],
+            'disputed' => ['inmediation', 'in_mediation'], 'charged_back' => ['chargedback', 'charged_back']];
+        if (!isset($targets[$state])) {
+            return;
+        }
+        if ($order->is_paid() && !in_array($state, ['disputed', 'charged_back'], true)) {
+            return;
+        }
+        [$status, $message] = $targets[$state];
+        $target = self::mapMpStatusToWoocommerceStatus($status);
+        if ($order->get_status() !== $target) {
+            $order->update_status($target, 'Mercado Pago: ' . $this->translations[$message]);
+        }
+    }
+
     private array $translations;
 
     private array $commonMessages;
@@ -162,6 +247,18 @@ class OrderStatus
         $this->approvedPayments->recordSmartPixApproval($order);
     }
 
+    /** Record authenticated Payments approvals for observability without applying native order effects. */
+    public function recordPaymentsApprovals(WC_Order $order, array $data): void
+    {
+        $this->approvedPayments->record($order, $data);
+    }
+
+    /** Authenticated Orders facts only; recording does not claim native financial effects. */
+    public function recordTransactionApproval(WC_Order $order, \MercadoPago\Woocommerce\SuperToken\TransactionResult $transaction): void
+    {
+        $this->approvedPayments->recordTransactionApproval($order, $transaction);
+    }
+
     /**
      * Process order status
      *
@@ -180,6 +277,60 @@ class OrderStatus
         string $usedGateway,
         ?string $notificationOrigin = null
     ): bool {
+        // A Fast Payments gateway can be paid through Orders after this order was loaded: every status that
+        // completes, unpays, holds or charges back the order re-reads it under the shared lock first.
+        if (
+            $this->transactionLock === null || (
+            !TransactionResolver::hasOrdersContext($order)
+            && !(in_array($processedStatus, ['approved', 'cancelled', 'rejected', 'in_process', 'pending', 'in_mediation', 'charged_back'], true)
+                && in_array($order->get_payment_method(), [CustomGateway::ID, BasicGateway::ID], true))
+            )
+        ) {
+            return $this->processLegacyStatus($processedStatus, $data, $order, $usedGateway, $notificationOrigin);
+        }
+        $lease = $this->transactionLock->acquire($order->get_id(), self::TRANSACTION_LOCK_CONTEXT);
+        if ($lease === null) {
+            throw new TransactionLockBusyException();
+        }
+        try {
+            $fresh = wc_get_order($order->get_id());
+            if (!$fresh instanceof WC_Order || $fresh === $order) {
+                throw new Exception('Transaction effects require a fresh order.');
+            }
+            $fresh->read_meta_data(true);
+            if ($fresh->get_meta(\MercadoPago\Woocommerce\SuperToken\TransactionStateApplicator::PAID_REFERENCE) !== '') {
+                $this->recordPaymentsApprovals($fresh, $data);
+                if ($notificationOrigin !== null) {
+                    $this->observeCancellationPayment($fresh, $data);
+                }
+                return false; // This legacy observation cannot apply effects to an Orders-owned payment.
+            }
+            $preserveActiveOrder = $processedStatus === 'cancelled' && TransactionReferences::recoveryOrderIds($fresh) !== [];
+            if ($processedStatus === 'cancelled') {
+                foreach ((new TransactionAttemptRepository())->all($fresh) as $attempt) {
+                    if (
+                        $attempt['order_reference'] !== null
+                        && in_array($attempt['state'], ['processing', 'under_review', 'requires_action', 'unknown', 'confirmed'], true)
+                    ) {
+                        $preserveActiveOrder = true;
+                        break;
+                    }
+                }
+            }
+            return $this->processLegacyStatus($processedStatus, $data, $fresh, $usedGateway, $notificationOrigin, $preserveActiveOrder);
+        } finally {
+            $this->transactionLock->release($lease);
+        }
+    }
+
+    private function processLegacyStatus(
+        string $processedStatus,
+        array $data,
+        WC_Order $order,
+        string $usedGateway,
+        ?string $notificationOrigin,
+        bool $preserveActiveOrder = false
+    ): bool {
         if ($this->isOwnedBySmartPixOrders($order)) {
             $this->logs->file->info('Legacy status flow skipped for a Smart Pix Orders contract', __CLASS__);
             return false;
@@ -190,9 +341,16 @@ class OrderStatus
             ? $telemetry->begin($order, $notificationOrigin)
             : null;
         try {
-            $applied = $this->isPixOrder($order)
-                ? $this->processPixStatus($processedStatus, $data, $order, $usedGateway)
-                : $this->processConventionalStatus($processedStatus, $data, $order, $usedGateway);
+            if ($preserveActiveOrder) {
+                if ($telemetry !== null) {
+                    $telemetry->markNotificationDecision($order, false);
+                }
+                $applied = false;
+            } else {
+                $applied = $this->isPixOrder($order)
+                    ? $this->processPixStatus($processedStatus, $data, $order, $usedGateway)
+                    : $this->processConventionalStatus($processedStatus, $data, $order, $usedGateway);
+            }
 
             // A merchant order below its total can remain pending with an approved payment.
             $this->approvedPayments->record($order, $data);
@@ -426,6 +584,7 @@ class OrderStatus
                 $this->chargedBackFlow($order);
                 break;
             default:
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The notification handler records the unexpected status as diagnostic text.
                 throw new Exception('Process Status - Invalid Status: ' . $processedStatus);
         }
 
@@ -451,8 +610,10 @@ class OrderStatus
     /** Creation-only buyer guidance; linked attempts cannot create another payment or note. */
     public function addSmartPixPendingNote(WC_Order $order): void
     {
-        if (!$this->isOwnedBySmartPixOrders($order) || $order->get_status('edit') !== 'pending'
-            || $order->get_meta('_mp_smart_pix_pending_note', true) !== '') {
+        if (
+            !$this->isOwnedBySmartPixOrders($order) || $order->get_status('edit') !== 'pending'
+            || $order->get_meta('_mp_smart_pix_pending_note', true) !== ''
+        ) {
             return;
         }
         $id = $order->add_order_note(
@@ -549,17 +710,32 @@ class OrderStatus
             return;
         }
 
+        $this->clearPersistedMediationMarker($order, self::PIX_MEDIATION_META, 'pix_mediation_marker_kept');
+    }
+
+    public function clearFastPaymentsMediationMarker($orderId, $from, $to, $order = null): void
+    {
+        if ($from !== 'on-hold' || $to === 'on-hold' || !$order instanceof WC_Order
+            || $order->get_meta(TransactionStateApplicator::MEDIATION_REFERENCE) === '') {
+            return;
+        }
+
+        $this->clearPersistedMediationMarker($order, TransactionStateApplicator::MEDIATION_REFERENCE, 'fast_payments_mediation_marker_kept');
+    }
+
+    private function clearPersistedMediationMarker(WC_Order $order, string $marker, string $failure): void
+    {
         // WooCommerce emits this hook even when the status write failed (wp_update_post() returning 0), so
         // confirm what is actually persisted before dropping the marker. The check is "no longer on-hold", not
         // "equal to $to": another callback may already have moved the order on (processing -> completed) before
         // this hook finished, and the persisted status then differs from $to although the hold really ended.
         $persisted = $this->loadPersistedOrder((int) $order->get_id());
         if ($persisted === null || $persisted->get_status() === 'on-hold') {
-            $this->logs->file->warning('pix_mediation_marker_kept', __CLASS__, ['order_id' => $order->get_id()]);
+            $this->logs->file->warning($failure, __CLASS__, ['order_id' => $order->get_id()]);
             return;
         }
 
-        $order->delete_meta_data(self::PIX_MEDIATION_META);
+        $order->delete_meta_data($marker);
         $order->save_meta_data();
     }
 
@@ -1554,9 +1730,10 @@ class OrderStatus
      */
     public function getLastNotification(WC_Order $order): array
     {
+        $ordersContext = TransactionResolver::hasOrdersContext($order);
         $result = [];
 
-        $paymentsIds = array_filter(array_map(
+        $paymentsIds = $ordersContext ? TransactionReferences::legacyPaymentIds($this->orderMetadata->getPaymentIds($order)) : array_filter(array_map(
             'trim',
             explode(',', $this->orderMetadata->getPaymentsIdMeta($order))
         ));
@@ -1568,15 +1745,15 @@ class OrderStatus
         $headers = ['Authorization: Bearer ' . $this->getAccessTokenForOrder($order)];
 
         try {
-            $lastPaymentId = end($paymentsIds);
-            $notificationId = $this->getNotificationId($lastPaymentId, $headers);
-            $response = $this->requester->get(self::NOTIFICATION_ENDPOINT . $notificationId["id"], $headers);
-
-            if ($response->getStatus() != 200 && $response->getStatus() != 201) {
-                throw new Exception('Provider notification evidence unavailable');
+            $targets = $ordersContext ? $paymentsIds : [end($paymentsIds)];
+            foreach ($targets as $paymentId) {
+                $notificationId = $this->getNotificationId($paymentId, $headers, $ordersContext ? $order : null);
+                $response = $this->requester->get(self::NOTIFICATION_ENDPOINT . $notificationId['id'], $headers);
+                if ($response->getStatus() != 200 && $response->getStatus() != 201) {
+                    throw new Exception('Provider notification evidence unavailable');
+                }
+                $result[] = $response->getData();
             }
-
-            $result[] = $response->getData();
 
             return $result;
         } catch (Exception $e) {
@@ -1593,10 +1770,10 @@ class OrderStatus
      *
      * @return array
      */
-    public function getNotificationId(string $paymentId, array $headers): array
+    public function getNotificationId(string $paymentId, array $headers, ?WC_Order $order = null): array
     {
         if (!ctype_digit($paymentId)) {
-            throw new \InvalidArgumentException('paymentId is required');
+            throw new \InvalidArgumentException('A numeric paymentId is required');
         }
 
         $response = $this->requester->get(self::PAYMENTS_ENDPOINT . $paymentId, $headers);
@@ -1606,8 +1783,19 @@ class OrderStatus
         }
 
         $paymentData = $response->getData();
+        if ($order !== null) {
+            $terms = PaymentAttempt::terms($order, 'payment', $paymentId);
+            $reference = $terms['reference'] ?? (get_option('_mp_store_identificator', 'WC-') . $order->get_id());
+            if (
+                !is_array($paymentData) || (string) ($paymentData['id'] ?? '') !== $paymentId
+                || ($paymentData['external_reference'] ?? null) !== $reference
+            ) {
+                throw new Exception('Payment does not belong to order.');
+            }
+        }
 
         if (!isset($paymentData["notification_url"]) || empty($paymentData["notification_url"])) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The payment ID identifies the failed lookup in the notification diagnostic.
             throw new Exception("Notification URL not found for payment ID: $paymentId");
         }
 

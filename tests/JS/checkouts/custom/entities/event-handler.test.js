@@ -1948,9 +1948,14 @@ describe.each(['event-handler.js', 'event-handler.min.js'])('MPEventHandler - Cu
     expect(post).toHaveBeenCalledTimes(token ? 1 : 0);
   });
 
-  it('closes the card spinner immediately when the Order Pay payment is declined', () => {
+  it.each([['the card row', false], ['only the Mercado Pago row', true]])('closes the card spinner immediately when the Order Pay payment is declined with %s', (_name, withoutCard) => {
     form.className = '';
     form.id = 'order_review';
+    if (withoutCard) {
+      const ownHost = document.createElement('div');
+      ownHost.setAttribute('data-fp-cho-pro-host', '');
+      form.appendChild(ownHost);
+    }
     field('token').value = 'fixture-prepared-token';
     cardForm.initCardForm = jest.fn();
     post.mockImplementation(() => ({
@@ -1964,7 +1969,8 @@ describe.each(['event-handler.js', 'event-handler.min.js'])('MPEventHandler - Cu
 
     // The declined card form must be visible now, not after a pending Super Token load.
     expect(cardForm.removeLoadSpinner).toHaveBeenCalledWith({ immediate: true });
-    expect(cardForm.initCardForm).toHaveBeenCalledTimes(1);
+    // Without the card row there are no card fields to mount.
+    expect(cardForm.initCardForm).toHaveBeenCalledTimes(withoutCard ? 0 : 1);
   });
 
   it('does not submit an incomplete Order Pay form after SDK completion', async () => {
@@ -2154,6 +2160,7 @@ describe('MPEventHandler - card spinner shared with the Super Token e-mail reset
       paymentMethodIdentifier: jest.fn(() => 'visa'), getLastPaymentMethodChoosen: jest.fn(() => null),
       deselectAllPaymentMethods: jest.fn(), hideAllPaymentMethodDetails: jest.fn(),
       unmountActiveSecurityCodeInstance: jest.fn(), clearActivePaymentMethod: jest.fn(),
+      observeCvvRecovery: jest.fn(),
     };
     trigger = new SuperTokenTriggerHandler(
       authenticator,

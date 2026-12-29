@@ -58,8 +58,10 @@ final class SmartPixMetricPayload
                 $details[$key] = $context[$key];
             }
         }
-        if (isset($context['reason']) && is_string($context['reason'])
-            && preg_match('/\A[a-z0-9_]{1,64}\z/D', $context['reason']) === 1) {
+        if (
+            isset($context['reason']) && is_string($context['reason'])
+            && preg_match('/\A[a-z0-9_]{1,64}\z/D', $context['reason']) === 1
+        ) {
             $details['reason'] = $context['reason'];
         }
         if ($name === 'smart_pix_server_error' && isset($context['diagnostic_message'])) {

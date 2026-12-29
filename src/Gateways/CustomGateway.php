@@ -13,6 +13,7 @@ use MercadoPago\Woocommerce\Transactions\CustomTransaction;
 use MercadoPago\Woocommerce\Transactions\WalletButtonTransaction;
 use MercadoPago\Woocommerce\Exceptions\ResponseStatusException;
 use MercadoPago\Woocommerce\Api\Core\Exceptions\ApiException;
+use MercadoPago\Woocommerce\SuperToken\TransactionException;
 use MercadoPago\Woocommerce\Helpers\Device;
 use MercadoPago\Woocommerce\Helpers\SubscriptionsHelper;
 use MercadoPago\Woocommerce\Helpers\WebhookUrl;
@@ -799,12 +800,14 @@ window.mpSdkInstance = null;",
 
         if (!$subscription) {
             $logger->error("op=cit step=abort reason=no_subscription order_id={$orderId}", $logSource);
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The checkout failure handler passes this translated subscription message to WooCommerce notices.
             throw new InvalidCheckoutDataException($translations['wcs_cit_failed_generic'] ?? '');
         }
 
         $accessToken = $this->mercadopago->subscriptionsHelper->resolveAccessToken($this->mercadopago->storeConfig);
         if ($accessToken === '') {
             $logger->error("op=cit step=abort reason=missing_access_token order_id={$orderId}", $logSource);
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The checkout failure handler passes this translated credential message to WooCommerce notices.
             throw new InvalidCheckoutDataException($translations['wcs_cit_no_credential'] ?? '');
         }
 
@@ -814,9 +817,11 @@ window.mpSdkInstance = null;",
             $missingList = implode(',', $missing);
             $logger->error("op=cit step=abort reason=missing_checkout_fields fields={$missingList} order_id={$orderId}", $logSource);
             throw new InvalidCheckoutDataException(
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- WooCommerce formats this translated missing-card notice at display time.
                 $translations['wcs_cit_missing_card'] ?? '',
                 0,
                 null,
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The exception details carry missing field names as checkout telemetry tags.
                 ['fields' => $missingList]
             );
         }
@@ -2013,6 +2018,9 @@ window.mpSdkInstance = null;",
                 'mercado_pago_card_name' => $this->storeTranslations['mercado_pago_card_name'],
                 'mercado_pago_credit_card_name' => $this->storeTranslations['mercado_pago_credit_card_name'],
                 'consumer_credits_due_date' => $superTokenTranslations['consumer_credits_due_date'],
+                'cae_mlc_text' => $superTokenTranslations['cae_mlc_text'],
+                'interest_rate_mlc_text' => $superTokenTranslations['interest_rate_mlc_text'],
+                'total_cost_mlc_text' => $superTokenTranslations['total_cost_mlc_text'],
                 'months_abbreviated' => $this->storeTranslations['months_abbreviated'],
                 'mlb_installment_debit_auto_text' => $this->storeTranslations['mlb_installment_debit_auto_text'],
                 'interest_rate_mlb_text' => $this->storeTranslations['interest_rate_mlb_text'],
@@ -2060,13 +2068,39 @@ window.mpSdkInstance = null;",
     }
 
     /**
+     * Amounts of the Super Token hidden fields, for the card row and for the Checkout Pro row that
+     * hosts the saved methods when the card row is not on the page.
+     *
+     * @return array{amount: ?float, currency_ratio: float|int, fast_payments_order_pay_amount: string}
+     */
+    public function getSuperTokenFieldParams(): array
+    {
+        $amountAndCurrencyRatio = $this->getAmountAndCurrency();
+        $fastPaymentsOrderPayAmount = '';
+        if ($amountAndCurrencyRatio['amount'] !== null && $amountAndCurrencyRatio['currencyRatio'] !== 1.0 && $this->isOrderPayPage()) {
+            $currency = $this->mercadopago->helpers->currency->getCurrencyCode($this);
+            $fastPaymentsOrderPayAmount = Numbers::formatByCurrency($currency, Numbers::calculateByCurrency(
+                $currency,
+                $amountAndCurrencyRatio['amount'],
+                $amountAndCurrencyRatio['currencyRatio']
+            ));
+        }
+
+        return [
+            'amount' => $amountAndCurrencyRatio['amount'],
+            'currency_ratio' => $amountAndCurrencyRatio['currencyRatio'],
+            'fast_payments_order_pay_amount' => $fastPaymentsOrderPayAmount,
+        ];
+    }
+
+    /**
      * Get Payment Fields params
      *
      * @return array
      */
     public function getPaymentFieldsParams(): array
     {
-        $amountAndCurrencyRatio = $this->getAmountAndCurrency();
+        $superTokenFields = $this->getSuperTokenFieldParams();
         return [
             'test_mode' => $this->mercadopago->storeConfig->isTestMode(),
             'test_mode_title' => $this->storeTranslations['test_mode_title'],
@@ -2091,9 +2125,10 @@ window.mpSdkInstance = null;",
             'card_input_document_helper_wrong' => $this->storeTranslations['card_document_input_helper_wrong'],
             'card_issuer_input_label' => $this->storeTranslations['card_issuer_input_label'],
             'card_installments_label' => $this->storeTranslations['card_installments_label'],
-            'amount' => $amountAndCurrencyRatio['amount'],
+            'amount' => $superTokenFields['amount'],
+            'fast_payments_order_pay_amount' => $superTokenFields['fast_payments_order_pay_amount'],
             'is_cit_initial_context' => $this->isInitialSubscriptionPaymentContext(),
-            'currency_ratio' => $amountAndCurrencyRatio['currencyRatio'],
+            'currency_ratio' => $superTokenFields['currency_ratio'],
             'message_error_amount' => $this->storeTranslations['message_error_amount'],
             'security_code_tooltip_text_3_digits' => $this->storeTranslations['security_code_tooltip_text_3_digits'],
             'placeholders_cardholder_name' => $this->storeTranslations['placeholders_cardholder_name'],
@@ -2171,6 +2206,7 @@ window.mpSdkInstance = null;",
             0,
             null,
             [
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The exception details carry field names for checkout failure telemetry.
                 'missing_fields' => implode(',', array_values($missingFields)),
             ]
         );
@@ -2287,6 +2323,8 @@ window.mpSdkInstance = null;",
         $currency = $this->countryConfigs['currency_symbol'];
         $installments = (float) $this->mercadopago->orderMetadata->getInstallmentsMeta($order);
         $installmentAmount = $this->mercadopago->orderMetadata->getTransactionDetailsMeta($order);
+        $installmentAmount = is_numeric($installmentAmount) && is_finite((float) $installmentAmount) && (float) $installmentAmount > 0
+            ? (float) $installmentAmount : null;
         $transactionAmount = Numbers::makesValueSafe($this->mercadopago->orderMetadata->getTransactionAmountMeta($order));
         $totalPaidAmount = Numbers::makesValueSafe($this->mercadopago->orderMetadata->getTotalPaidAmountMeta($order));
         $totalDiffCost = $totalPaidAmount - $transactionAmount;
@@ -2297,11 +2335,11 @@ window.mpSdkInstance = null;",
                 [
                     'title_installment_cost' => $this->storeTranslations['title_installment_cost'],
                     'title_installment_total' => $this->storeTranslations['title_installment_total'],
-                    'text_installments' => $this->storeTranslations['text_installments'],
+                    'text_installments' => $installmentAmount !== null ? $this->storeTranslations['text_installments'] : $this->storeTranslations['card_installments_label'],
                     'total_paid_amount' => Numbers::formatWithCurrencySymbol($currency, $totalPaidAmount),
                     'transaction_amount' => Numbers::formatWithCurrencySymbol($currency, $transactionAmount),
                     'total_diff_cost' => Numbers::formatWithCurrencySymbol($currency, $totalDiffCost),
-                    'installment_amount' => Numbers::formatWithCurrencySymbol($currency, $installmentAmount),
+                    'installment_amount' => $installmentAmount !== null ? Numbers::formatWithCurrencySymbol($currency, $installmentAmount) : null,
                     'installments' => Numbers::format($installments),
                 ]
             );
@@ -2345,8 +2383,15 @@ window.mpSdkInstance = null;",
             $hasResolvableCode = $e instanceof ApiException
                 && ($e->getErrorCode() !== null
                     || $this->mercadopago->helpers->errorMessages->findCodeInOriginalMessage($e->getOriginalMessage()) !== null);
+            // Preserve an explicit refusal translation when it differs from the raw-detail lookup.
+            $hasResolvedRefusal = $e instanceof RejectedPaymentException
+                && $message !== 'buyer_default'
+                && isset($this->mercadopago->storeTranslations->buyerRefusedMessages[$message])
+                && $message !== $this->getRejectedPaymentErrorKey($e->getStatusDetail() ?? '');
+            // An accepted Fast Payments Order that could not be recorded is still processing, not refused.
+            $isProcessingOrder = $e instanceof TransactionException && $e->category() === 'reconciliation_unavailable';
 
-            $messages = $hasResolvableCode
+            $messages = $hasResolvableCode || $hasResolvedRefusal || $isProcessingOrder
                 ? $result['message']
                 : ($this->mercadopago->storeTranslations->buyerRefusedMessages[
                     $this->getRejectedPaymentErrorKey(
@@ -2373,6 +2418,15 @@ window.mpSdkInstance = null;",
     private function isOrderPayPage(): bool
     {
         return $this->mercadopago->helpers->url->validateGetVar('pay_for_order');
+    }
+
+    /** Present a domain checkout result through the existing Order Pay transport. */
+    public function returnTransactionCheckoutResult(array $result): array
+    {
+        if ($this->isOrderPayPage()) {
+            $this->handlePayForOrderRequest($result);
+        }
+        return $result;
     }
 
     /**

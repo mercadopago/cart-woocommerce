@@ -4,10 +4,10 @@ import { registerPaymentMethod } from '@woocommerce/blocks-registry';
 import { extensionCartUpdate } from '@woocommerce/blocks-checkout';
 import { VALIDATION_STORE_KEY } from '@woocommerce/block-data';
 import { getSetting } from '@woocommerce/settings';
-import { select } from '@wordpress/data';
+import { select, useSelect } from '@wordpress/data';
 import { useEffect, useRef } from '@wordpress/element';
 import { decodeEntities } from '@wordpress/html-entities';
-import { addDiscountAndCommission, formatCartAmount, removeDiscountAndCommission } from './helpers/cart-update.helper';
+import { addDiscountAndCommission, readFastPaymentsCartAmount, removeDiscountAndCommission } from './helpers/cart-update.helper';
 import { MPCheckoutProFastPaymentsBlocks } from './helpers/checkout-pro-fast-payments.helper';
 import { MPCheckoutProFastPaymentsAb } from '../checkouts/basic/mp-checkout-pro-fast-payments';
 
@@ -103,15 +103,6 @@ const payWithFastPayments = async (controller, emitResponse) => {
 };
 
 // Total of the extension cart update that applied this block's discount/commission (minor units).
-const feesAppliedAmount = (result, currency) => {
-  try {
-    const value = Number.parseInt(result?.totals?.total_price, 10);
-    return Number.isInteger(value) ? formatCartAmount(value, currency, fastPayments.currency_ratio) : null;
-  } catch (error) {
-    return null;
-  }
-};
-
 const updateCart = (props, fastPaymentsRef) => {
   const { eventRegistration, emitResponse } = props;
   const { onPaymentSetup, onCheckoutSuccess, onCheckoutFail } = eventRegistration;
@@ -124,7 +115,7 @@ const updateCart = (props, fastPaymentsRef) => {
       if (owner && fastPaymentsRef.current === owner) owner.onFeesApplied(amount);
     };
     Promise.resolve(addDiscountAndCommission(extensionCartUpdate, paymentMethodName))
-      .then((result) => reportFees(feesAppliedAmount(result, props.billing?.currency)))
+      .then((result) => reportFees(readFastPaymentsCartAmount(result, result?.totals?.total_price)))
       .catch(() => reportFees(null));
 
     const unsubscribe = onPaymentSetup(async () => {
@@ -132,6 +123,7 @@ const updateCart = (props, fastPaymentsRef) => {
       controller?.resetSubmission();
       const error = controller?.submissionError?.();
       if (error) {
+        controller.reportSubmissionBlocked?.(error);
         const message = controller.submissionErrorMessage(error);
         return {
           type: emitResponse.responseTypes.ERROR,
@@ -263,22 +255,17 @@ const Label = () => {
   );
 };
 
-const cartAmount = (billing) => {
-  try {
-    return formatCartAmount(billing.cartTotal.value, billing.currency, fastPayments.currency_ratio);
-  } catch (error) {
-    return null;
-  }
-};
-
-
 /**
  * Loading → the Fast Payments list (eligible buyer) or the regular Checkout Pro content. The host
  * is where the Super Token runtime renders the list; React never re-renders its inner markup.
  */
 const FastPaymentsContent = ({ billing, controllerRef }) => {
   const rootRef = useRef(null);
-  const amount = cartAmount(billing);
+  const cartTotal = billing?.cartTotal?.value;
+  const amount = useSelect(
+    (selectStore) => readFastPaymentsCartAmount(selectStore('wc/store/cart')?.getCartData?.(), cartTotal),
+    [cartTotal]
+  );
   const email = billing?.billingAddress?.email ?? '';
 
   useEffect(() => {

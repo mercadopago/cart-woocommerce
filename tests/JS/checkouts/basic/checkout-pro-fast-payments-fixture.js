@@ -38,6 +38,8 @@ const SELECTORS = {
   customBox: 'div.payment_box.payment_method_woo-mercado-pago-custom',
   basicRow: 'li.payment_method_woo-mercado-pago-basic',
   customRow: 'li.payment_method_woo-mercado-pago-custom',
+  ownHost: '[data-fp-cho-pro-host]',
+  ownList: '[data-fp-cho-pro-host] > :first-child',
   accordion: '.mp-super-token-payment-method__accordion',
   method: 'article.mp-super-token-payment-method',
   host: '.mp-fp-cho-pro-host',
@@ -69,7 +71,7 @@ const STORED_METHODS = [
 
 const PROOF_SELECTOR = 'input[name="mercadopago_custom[authorized_pseudotoken]"]';
 
-/** The Super Token hidden fields of the card template (`#authorized_pseudotoken` is written by id). */
+/** The Super Token hidden fields of the card template (the runtime writes them by id). */
 function superTokenFields() {
   const hidden = (field, value = '', id = undefined) => createElement('input', {
     type: 'hidden',
@@ -78,11 +80,13 @@ function superTokenFields() {
     ...(id ? { id } : {}),
   });
   return [
-    hidden('checkout_type', 'custom'),
+    hidden('checkout_type', 'custom', 'mp_checkout_type'),
     hidden('amount', '150.00'),
-    hidden('payment_method_id'),
-    hidden('payment_type_id'),
-    hidden('installments'),
+    hidden('payment_method_id', '', 'paymentMethodId'),
+    hidden('payment_type_id', '', 'paymentTypeId'),
+    hidden('token', '', 'cardTokenId'),
+    hidden('installments', '', 'cardInstallments'),
+    hidden('super_token_validation', 'false', 'super_token_validation'),
     hidden('authorized_pseudotoken', '', 'authorized_pseudotoken'),
   ];
 }
@@ -99,8 +103,12 @@ function radio(gateway, checked) {
   return createElement('input', attributes);
 }
 
-/** The `ul.wc_payment_methods` WooCommerce re-renders on every `updated_checkout`. */
-function buildPaymentMethods({ loader = true, basicChecked = true, customBox = true } = {}) {
+/**
+ * The `ul.wc_payment_methods` WooCommerce re-renders on every `updated_checkout`. `cardRow: false` is
+ * a store with the card gateway off: the server renders the row's own Super Token list instead
+ * (basic-checkout-container.php). `otherGateway` adds a third-party row.
+ */
+function buildPaymentMethods({ loader = true, basicChecked = true, customBox = true, cardRow = true, otherGateway = false } = {}) {
   const customRow = createElement(
     'li',
     { class: 'wc_payment_method payment_method_woo-mercado-pago-custom' },
@@ -125,6 +133,13 @@ function buildPaymentMethods({ loader = true, basicChecked = true, customBox = t
 
   const basicBox = createElement('div', { class: 'payment_box payment_method_woo-mercado-pago-basic' });
   if (loader) basicBox.append(createElement('div', { class: 'mp-fp-cho-pro-loader' }));
+  if (!cardRow) {
+    basicBox.append(createElement(
+      'div',
+      { 'data-fp-cho-pro-host': '', style: 'display:none;' },
+      createElement('div', { id: 'mp-checkout-super-token-root', style: 'display:none;' }, ...superTokenFields()),
+    ));
+  }
   basicBox.append(createElement('div', { class: 'mp-checkout-container' }, 'Checkout Pro content'));
 
   const basicRow = createElement(
@@ -135,7 +150,17 @@ function buildPaymentMethods({ loader = true, basicChecked = true, customBox = t
     basicBox,
   );
 
-  return createElement('ul', { class: 'wc_payment_methods payment_methods methods' }, customRow, basicRow);
+  const rows = cardRow ? [customRow, basicRow] : [basicRow];
+  if (otherGateway) {
+    rows.push(createElement(
+      'li',
+      { class: 'wc_payment_method payment_method_bacs' },
+      radio('bacs', !basicChecked && !cardRow),
+      createElement('label', { for: 'payment_method_bacs' }, 'Bank transfer'),
+      createElement('div', { class: 'payment_box payment_method_bacs', style: 'display: none;' }, 'Bank transfer content'),
+    ));
+  }
+  return createElement('ul', { class: 'wc_payment_methods payment_methods methods' }, ...rows);
 }
 
 // A single-use captcha token of the checkout form (reCAPTCHA field name).

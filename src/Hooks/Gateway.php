@@ -245,7 +245,8 @@ class Gateway
         }
 
         $fields = Form::sanitizedPostFields();
-        if (($fields['action'] ?? null) !== 'woocommerce_toggle_gateway_enabled'
+        if (
+            ($fields['action'] ?? null) !== 'woocommerce_toggle_gateway_enabled'
             || !isset($fields['gateway_id'])
             || !is_string($fields['gateway_id'])
         ) {

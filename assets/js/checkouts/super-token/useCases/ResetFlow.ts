@@ -24,6 +24,7 @@ export interface ResetSession {
   hideAllPaymentMethodDetails(): void;
   unmountActiveSecurityCodeInstance(): void;
   clearActivePaymentMethod(): void;
+  observeCvvRecovery(method: PaymentMethod | null): void;
   resetCustomCheckout(shouldClearCache: boolean): void;
   storeSelectedPreloadedPaymentMethod(paymentMethod: PaymentMethod | null): void;
 }
@@ -54,6 +55,7 @@ export class ResetFlow {
     session.hideAllPaymentMethodDetails();
     session.unmountActiveSecurityCodeInstance();
     session.clearActivePaymentMethod();
+    session.observeCvvRecovery(lastMethodToPreserve);
 
     session.resetCustomCheckout(true);
 

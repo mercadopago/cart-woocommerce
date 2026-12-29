@@ -40,6 +40,7 @@ use WC_Order;
  */
 class CoreNotificationTest extends TestCase
 {
+    use \MercadoPago\Woocommerce\Tests\Traits\TransactionMetadataMock;
     use WoocommerceMock;
     use MockeryPHPUnitIntegration;
 
@@ -65,96 +66,43 @@ class CoreNotificationTest extends TestCase
     /**
      * @testWith [[],[]]
      *           [{"refunds_notifying": []},[]]
+     *           [{"refunds_notifying": "fake"},{"payment_type_id": "creditcard", "payment_method_info": {"installments": 3, "installment_amount": 7.5, "last_four_digits": "5678"}, "total_amount":21, "paid_amount": 22.5}]
+     *           [[],[],["123, PPPAYTESTA"],"123, PPPAYTESTA"]
      *           [{"refunds_notifying": "fake"},{"payment_type_id": "creditcard", "payment_method_info": {"installments": 2, "installment_amount": 10, "last_four_digits": "1234"}, "total_amount":10, "paid_amount": 10}]
      */
-    public function testUpdatePaymentDetails(array $data, array $payment)
+    public function testUpdatePaymentDetails(array $data, array $payment, array $existingPaymentIds = [], string $expectedPaymentIds = '123')
     {
-        $data = array_merge([
-            "payments_details" => [
-                $payment = array_merge([
-                    "id" => random()->numberBetween(1),
-                    "payment_type_id" => random()->word()
-                ], $payment)
-            ]
-        ], $data);
-
-        $paymentData = (object) [
-            "refund" => random()->optional()->numberBetween()
-        ];
-
-        $refundedAmount = $paymentData->refund ?? 0;
-
-        Mockery::getConfiguration()->setConstantsMap([
-            PaymentMetadata::class => [
-                'PAYMENT_IDS_META_KEY' => random()->word(),
-            ]
-        ]);
-
-        $paymentMetadata = Mockery::mock("overload:" . PaymentMetadata::class)
-            ->expects()
-            ->getPaymentMetaKey($payment["id"])
-            ->andReturn("PaymentMetaKey")
-            ->getMock()
-            ->expects()
-            ->extractPaymentDataFromMeta(null)
-            ->andReturn($paymentData)
-            ->getMock()
-            ->expects()
-            ->formatPaymentMetadata($payment, $refundedAmount)
-            ->andReturn(["formatedPaymentMetadata"])
-            ->getMock();
-
-        $order = Mockery::mock(WC_Order::class)
-            ->expects()
-            ->get_meta("PaymentMetaKey")
-            ->getMock()
-            ->expects()
-            ->update_meta_data("PaymentMetaKey", ["formatedPaymentMetadata"])
-            ->getMock();
-
-        if (Strings::contains($payment["payment_type_id"], "card")) {
-            $order
-                ->expects()
-                ->update_meta_data(
-                    Mockery::pattern("/installments$/"),
-                    $payment["payment_method_info"]["installments"]
-                )
-                ->getMock()
-                ->expects()
-                ->update_meta_data(
-                    Mockery::pattern("/installment_amount$/"),
-                    $payment["payment_method_info"]["installment_amount"]
-                )
-                ->getMock()
-                ->expects()
-                ->update_meta_data(
-                    Mockery::pattern("/transaction_amount$/"),
-                    $payment["total_amount"]
-                )
-                ->getMock()
-                ->expects()
-                ->update_meta_data(
-                    Mockery::pattern("/total_paid_amount$/"),
-                    $payment["paid_amount"]
-                )
-                ->getMock()
-                ->expects()
-                ->update_meta_data(
-                    Mockery::pattern("/card_last_four_digits$/"),
-                    $payment["payment_method_info"]["last_four_digits"]
-                );
+        $payment = array_replace([
+            'id' => 123, 'date' => '2026-11-10 12:00:00', 'payment_type_id' => 'pix',
+        ], $payment);
+        $data['payments_details'] = [$payment];
+        $previous = PaymentMetadata::formatPaymentMetadata($payment, 10.0);
+        $refundedAmount = 10.0;
+        if (isset($data['current_refund'], $payment['refunds'][$data['current_refund']['id']])) {
+            $refundedAmount += $data['current_refund']['amount'];
         }
-
-        if (empty($data["refunds_notifying"])) {
-            $paymentMetadata
-                ->expects()
-                ->joinPaymentIds([$payment["id"]])
-                ->andReturn($payment["id"]);
-            $order
-                ->expects()
-                ->update_meta_data(PaymentMetadata::PAYMENT_IDS_META_KEY, $payment["id"]);
+        $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
+        $order->shouldReceive('get_meta')->with(PaymentMetadata::PAYMENT_IDS_META_KEY, false)->andReturn($existingPaymentIds);
+        $order->shouldReceive('get_meta')->with(PaymentMetadata::getPaymentMetaKey('123'))->andReturn($previous);
+        $order->shouldReceive('update_meta_data')->once()->with(
+            PaymentMetadata::getPaymentMetaKey('123'), PaymentMetadata::formatPaymentMetadata($payment, $refundedAmount)
+        );
+        if (Strings::contains($payment['payment_type_id'], 'card')) {
+            $expectedCardFields = [
+                'installments' => $payment['payment_method_info']['installments'],
+                'installment_amount' => $payment['payment_method_info']['installment_amount'],
+                'transaction_amount' => $payment['total_amount'],
+                'total_paid_amount' => $payment['paid_amount'],
+                'card_last_four_digits' => $payment['payment_method_info']['last_four_digits'],
+            ];
+            foreach ($expectedCardFields as $field => $value) {
+                $order->shouldReceive('update_meta_data')->once()->with('Mercado Pago - 123 - ' . $field, $value);
+            }
         }
-
+        if (empty($data['refunds_notifying'])) {
+            $order->shouldReceive('update_meta_data')->once()->with(PaymentMetadata::PAYMENT_IDS_META_KEY, $expectedPaymentIds);
+        }
         $this->notification->updatePaymentDetails($order, $data);
     }
 
@@ -169,6 +117,8 @@ class CoreNotificationTest extends TestCase
         \WP_Mock::userFunction('get_option', ['args' => ['_mp_store_identificator', 'WC-'], 'return' => 'WC-']);
 
         $order = Mockery::mock(WC_Order::class);
+
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_id')->andReturn(321);
         $order->shouldNotReceive('save');
         $order->shouldNotReceive('update_meta_data');
@@ -211,6 +161,8 @@ class CoreNotificationTest extends TestCase
         \WP_Mock::userFunction('wp_send_json', ['times' => 0]);
 
         $order = Mockery::mock(WC_Order::class);
+
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_id')->andReturn(321);
         \WP_Mock::userFunction('wc_get_order', ['args' => [321], 'times' => 1, 'return' => $order]);
 
@@ -236,6 +188,8 @@ class CoreNotificationTest extends TestCase
         \WP_Mock::userFunction('get_option', ['args' => ['_mp_store_identificator', 'WC-'], 'return' => 'WC-']);
 
         $order = Mockery::mock(WC_Order::class);
+
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_id')->andReturn(999);
         \WP_Mock::userFunction('wc_get_order', ['args' => [321], 'times' => 1, 'return' => $orderExists ? $order : false]);
         $expectedMessage = $orderExists ? 'Order error' : 'Order is invalid';
@@ -275,6 +229,8 @@ class CoreNotificationTest extends TestCase
         \WP_Mock::userFunction('wp_send_json', ['times' => 1]);
 
         $order = Mockery::mock(WC_Order::class);
+
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_id')->andReturn(321);
         \WP_Mock::userFunction('wc_get_order', ['args' => [321], 'return' => $order]);
 
@@ -344,6 +300,8 @@ class CoreNotificationTest extends TestCase
         ];
 
         $order = Mockery::mock(WC_Order::class);
+
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('processing');
         $order->shouldNotReceive('save');
 
@@ -392,6 +350,7 @@ class CoreNotificationTest extends TestCase
             ]],
         ];
         $order = Mockery::mock(WC_Order::class);
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('processing');
         $order->shouldReceive('get_meta')->with(PaymentMetadata::PAYMENT_IDS_META_KEY)
             ->once()->andReturn('123456');
@@ -454,6 +413,8 @@ class CoreNotificationTest extends TestCase
         ];
 
         $order = Mockery::mock(WC_Order::class);
+
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('processing');
         // Only the second refund (new, panel-origin) syncs metadata and saves; the first is skipped.
         $order->shouldReceive('save')->once();
@@ -639,7 +600,7 @@ class CoreNotificationTest extends TestCase
         $legacyClient = Mockery::mock(NotificationsClient::class);
         $legacyClient->shouldNotReceive('find');
         $file = Mockery::mock(File::class);
-        $file->shouldReceive('info')->once()->with('Received data content', AbstractNotification::class, ['source_news' => 'webhooks']);
+        $file->shouldNotReceive('info');
         $file->shouldNotReceive('error');
 
         $notification = $this->routedNotification($posted, $legacyClient, $file, $this->smartPixHandler($smartPixClient));
@@ -746,7 +707,7 @@ class CoreNotificationTest extends TestCase
         $legacyClient = Mockery::mock(NotificationsClient::class);
         $legacyClient->shouldNotReceive('find');
         $file = Mockery::mock(File::class);
-        $file->shouldReceive('info')->once()->with('Received data content', AbstractNotification::class, ['source_news' => 'webhooks']);
+        $file->shouldNotReceive('info');
         $file->shouldNotReceive('error');
 
         $notification = $this->routedNotification($posted, $legacyClient, $file, $this->smartPixHandler($smartPixClient));
@@ -771,7 +732,7 @@ class CoreNotificationTest extends TestCase
         $legacyClient = Mockery::mock(NotificationsClient::class);
         $legacyClient->shouldNotReceive('find');
         $file = Mockery::mock(File::class);
-        $file->shouldReceive('info')->once();
+        $file->shouldNotReceive('info');
         $file->shouldNotReceive('error');
 
         $notification = $this->routedNotification($posted, $legacyClient, $file);
@@ -1036,6 +997,8 @@ class CoreNotificationTest extends TestCase
         ];
 
         $order = Mockery::mock(WC_Order::class);
+
+        $this->mockLegacyTransactionMetadata($order);
         $order->expects()->get_status()->andReturn('pending');
         $order->expects()->save();
 
@@ -1085,6 +1048,8 @@ class CoreNotificationTest extends TestCase
         ];
 
         $order = Mockery::mock(WC_Order::class);
+
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('processing');
         $order->shouldReceive('get_meta')->with('checkout_type')->andReturn('super_token');
 
@@ -1149,6 +1114,8 @@ class CoreNotificationTest extends TestCase
         ];
 
         $order = Mockery::mock(WC_Order::class);
+
+        $this->mockLegacyTransactionMetadata($order);
         $order->shouldReceive('get_status')->andReturn('processing');
 
         $orderStatusMock = Mockery::mock(OrderStatus::class);
@@ -1185,20 +1152,31 @@ class CoreNotificationTest extends TestCase
     public static function invalidRefundNotices(): array
     {
         return [
-            'missing identifier' => [['amount' => 5], [['id' => '888']], 'Refund ID not found in notification'],
-            'zero amount' => [['id' => 12, 'amount' => 0], [['id' => '888']], 'Invalid refund amount: must be greater than 0'],
-            'missing payment details' => [['id' => 12, 'amount' => 5], [], 'Invalid payments_details structure in notification'],
+            'missing identifier' => [['amount' => 5], [['id' => '888']], 'Refund ID not found in notification', 'custom', 'custom'],
+            'zero amount' => [['id' => 12, 'amount' => 0], [['id' => '888']], 'Invalid refund amount: must be greater than 0', 'custom', 'custom'],
+            'missing payment details' => [['id' => 12, 'amount' => 5], [], 'Invalid payments_details structure in notification', 'custom', 'custom'],
+            'missing checkout metadata' => [['amount' => 5], [['id' => '888']], 'Refund ID not found in notification', '', null],
         ];
     }
 
     /** @dataProvider invalidRefundNotices */
-    public function testInvalidRefundEmitsErrorMetricWithoutApplyingIt(array $refund, array $details, string $message): void
-    {
+    public function testInvalidRefundEmitsErrorMetricWithoutApplyingIt(
+        array $refund,
+        array $details,
+        string $message,
+        string $checkoutType,
+        ?string $expectedCheckoutType
+    ): void {
         $data = ['refunds_notifying' => [$refund], 'payments_details' => $details];
 
         $order = Mockery::mock(WC_Order::class);
         $order->shouldReceive('get_status')->andReturn('processing');
-        $order->shouldReceive('get_meta')->with('checkout_type')->andReturn('custom');
+        $order->shouldReceive('get_meta')->with('checkout_type')->andReturn($checkoutType);
+        $order->shouldReceive('update_meta_data', 'save_meta_data', 'save', 'update_status', 'set_status', 'add_order_note')->never();
+        \WP_Mock::userFunction('wc_create_refund')->never();
+
+        $orderStatus = Mockery::mock(OrderStatus::class);
+        $orderStatus->shouldReceive('processStatus', 'isRefundIdApplied', 'queuePaymentRefundReconciliation')->never();
 
         $fileMock = Mockery::mock(File::class);
         $fileMock->shouldIgnoreMissing();
@@ -1209,16 +1187,18 @@ class CoreNotificationTest extends TestCase
         $datadogMock->shouldReceive('getInstance')->andReturnSelf();
         $datadogMock->shouldReceive('sendEvent')
             ->once()
-            ->with('mp_refund_error', 'validation_failed', $message, 'custom');
+            ->with('mp_refund_error', 'validation_failed', $message, Mockery::on(static function ($value) use ($expectedCheckoutType): bool {
+                return $value === $expectedCheckoutType;
+            }));
 
-        $notification = Mockery::mock(CoreNotification::class, [
+        $notification = new CoreNotification(
             Mockery::mock(MercadoPagoGatewayInterface::class),
             $logsMock,
-            Mockery::mock(OrderStatus::class),
+            $orderStatus,
             Mockery::mock(Seller::class),
             Mockery::mock(Store::class),
-            Mockery::mock(NotificationsClient::class),
-        ])->makePartial();
+            Mockery::mock(NotificationsClient::class)
+        );
 
         $notification->handleSuccessfulRequestInternal($data, $order);
 

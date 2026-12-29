@@ -37,7 +37,7 @@ class AbstractGatewayTest extends TestCase
     private $adminTranslationsMock;
     private $gatewayClass = AbstractGateway::class;
 
-    // TODO(PHP8.2): Change type hint from phpdoc to native
+    // PHPDoc type: a native intersection type needs PHP 8.1 and the plugin supports PHP 7.4.
     /**
      * @var MockInterface|AbstractGateway
      */
@@ -1412,8 +1412,13 @@ class AbstractGatewayTest extends TestCase
      * GIVEN a gateway with currency conversion disabled
      * WHEN process_payment is called
      * THEN it should NOT calculate currency ratio or store it in order metadata
+     *
+     * A seller who never saved this gateway's settings has no value at all.
+     *
+     * @testWith ["no"]
+     *           [null]
      */
-    public function testProcessPaymentShouldNotSetCurrencyRatioWhenCurrencyConversionIsDisabled()
+    public function testProcessPaymentShouldNotSetCurrencyRatioWhenCurrencyConversionIsDisabled(?string $conversion)
     {
         // Given - Setup basic order mock
         $order = Mockery::mock('WC_Order');
@@ -1426,7 +1431,11 @@ class AbstractGatewayTest extends TestCase
             ->andReturn($order);
 
         // Currency conversion is disabled by default
-        $this->gateway->settings['currency_conversion'] = 'no';
+        if ($conversion === null) {
+            unset($this->gateway->settings['currency_conversion']);
+        } else {
+            $this->gateway->settings['currency_conversion'] = $conversion;
+        }
 
         // Mock basic dependencies
         $this->gateway->mercadopago->helpers->cart->shouldReceive('calculateSubtotalWithDiscount')->andReturn(0);

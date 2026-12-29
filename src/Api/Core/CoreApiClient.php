@@ -57,6 +57,7 @@ class CoreApiClient
             return $response;
         }
 
+        // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The factory returns a typed API exception carrying HTTP status and provider details.
         throw $this->createApiException($response);
     }
 

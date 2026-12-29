@@ -151,7 +151,7 @@ export interface PaymentMethodsEmailListener {
 
 /** The subset of the metrics adapter the 6a subset emits through. */
 export interface SuperTokenPaymentMethodsMetrics {
-  sendMetric(name: string, value: string, message: string): void;
+  sendMetric(name: string, value: string, message: string, errorCode?: string): void;
   registerSelectPaymentMethod(paymentMethodType: string): void;
   getPaymentMethodLoadingTime(identifier: string, seconds: string): void;
   fetchPaymentMethodSuccess(identifier: string, securityCodeRequired: boolean | null): void;
@@ -171,6 +171,10 @@ export interface SuperTokenPaymentMethodsMetrics {
   getSdkInstanceId(): string;
   errorToRenderAccountPaymentMethods(error: unknown): void;
 }
+
+type CvvRecoveryOutcome = 'ready' | 'mount_error' | 'field_missing';
+
+const CVV_RECOVERY_TIMEOUT_MS = 15000;
 
 /** Localized `wc_mercadopago_supertoken_bundle_params` the controller reads at construction. */
 export interface SuperTokenPaymentMethodsParams {
@@ -394,6 +398,9 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   MAX_ATTEMPTS_BY_ERROR_CODE = 3;
   GET_PAYMENT_METHOD_TIMEOUT_MS = 5000;
 
+  // The CDN Checkout Pro experiment checks this capability before assigning Blocks.
+  readonly supportsCvvRecovery = true;
+
   // Attributes
   paymentMethods: PaymentMethod[] = [];
   superToken: string | null = null;
@@ -408,9 +415,24 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   escSelectionGeneration = 0;
   // Explicit unmounts end the field without a new selection; pending CVV attempts compare it.
   private securityCodeUnmounts = 0;
+  private securityCodeMountRevision = 0;
+  // The SDK owns the mounted field before ready, but checkout can only use it once ready.
+  private pendingSecurityCodeInstance: RawSdkSecurityCodeField | null = null;
+  private mountedSecurityCode?: {
+    generation: number;
+    instance: RawSdkSecurityCodeField;
+    host: HTMLElement;
+    iframe: HTMLIFrameElement | null;
+  };
   private validatedSecurityCode?: {
     generation: number;
     field: ValidatedSecurityCodeField;
+  };
+  private cvvSubmission?: { methodId: string; layout: SecurityCodeUpdateAttempt['layout'] };
+  private cvvRecovery?: {
+    methodId: string;
+    timer: ReturnType<typeof setTimeout>;
+    report(outcome: CvvRecoveryOutcome): void;
   };
   securityFieldDispatcherMissingReported = false;
   installmentsDispatcherMissingReported = false;
@@ -532,6 +554,8 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   // Shipping/coupon totals define a new payment context. Unlike an error reset, an amount reset
   // must not allow any remembered selection to be restored by a later asynchronous render tail.
   clearRememberedSelections(): void {
+    this.cvvSubmission = undefined;
+    this.cancelCvvRecovery();
     this.selectedPreloadedPaymentMethod = null;
     this.lastPaymentMethodChoosen = null;
   }
@@ -978,11 +1002,17 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   }
 
   storeActivePaymentMethod(paymentMethod: PaymentMethod | null): void {
+    if (paymentMethod && this.cvvRecovery &&
+      (this.paymentMethodIdentifier(paymentMethod) !== this.cvvRecovery.methodId ||
+        !this.requiresCvvRecovery(paymentMethod))) {
+      this.cancelCvvRecovery();
+    }
     this.activePaymentMethod = paymentMethod;
     this.lastPaymentMethodChoosen = paymentMethod || this.lastPaymentMethodChoosen;
   }
 
   clearActivePaymentMethod(): void {
+    this.cancelCvvRecovery();
     this.activePaymentMethod = null;
   }
 
@@ -1306,6 +1336,9 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     // Every selection supersedes an ESC lookup still pending for an earlier one.
     const currentGeneration = ++this.escSelectionGeneration;
+    if (this.pendingSecurityCodeInstance) {
+      this.releaseActiveSecurityCodeInstance();
+    }
 
     try {
       if (this.shouldFetchPaymentMethodAgain(paymentMethod, paymentMethodElement)) {
@@ -1384,9 +1417,19 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   }
 
   unmountCardForm(): void {
-    if (window.mpCustomCheckoutHandler?.cardForm?.formMounted) {
-      window.mpCustomCheckoutHandler?.cardForm?.form?.unmount();
+    const cardForm = window.mpCustomCheckoutHandler?.cardForm;
+    if (!cardForm?.formMounted) return;
+
+    try {
+      cardForm.form?.unmount();
+      return;
+    } catch (error) {
+      const message = error && typeof error === 'object' && 'message' in error ? error?.message : error;
+      if (message !== 'MercadoPago.js - CardForm is not mounted') throw error;
     }
+
+    // WooCommerce can remove the form before the SDK clears the mounted flag.
+    cardForm.formMounted = false;
   }
 
   unmountActiveSecurityCodeInstance(): void {
@@ -1397,10 +1440,12 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
 
   // A remount in the same checkout keeps the snapshot, so a replaced field stays observable.
   private releaseActiveSecurityCodeInstance(): void {
-    if (this.securityFieldsActiveInstance) {
-      this.securityFieldsActiveInstance.unmount();
-      this.securityFieldsActiveInstance = null;
-    }
+    this.securityCodeMountRevision++;
+    this.mountedSecurityCode = undefined;
+    const field = this.securityFieldsActiveInstance ?? this.pendingSecurityCodeInstance;
+    this.securityFieldsActiveInstance = null;
+    this.pendingSecurityCodeInstance = null;
+    field?.unmount();
   }
 
   storeActiveSecurityCodeInstance(securityCodeInstance: RawSdkSecurityCodeField): void {
@@ -1471,6 +1516,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
   async updateSecurityCode(submittedFrom?: SubmittingCheckout): Promise<void> {
     const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     const paymentMethod = this.activePaymentMethod;
+    this.cvvSubmission = undefined;
 
     if (
       !paymentMethod ||
@@ -1500,6 +1546,10 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
       cardId: 'not_checked',
       reason: 'none',
       observation: observeAttempt(),
+    };
+    this.cvvSubmission = {
+      methodId: this.paymentMethodIdentifier(paymentMethod),
+      layout: attempt.layout,
     };
 
     try {
@@ -1537,37 +1587,39 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
       return;
     }
 
-    const securityCodeLabelElement = securityCodeContainerElement.querySelector('label') as HTMLElement;
-    const securityCodeErrorMessageElement = securityCodeContainerElement.querySelector(
+    const securityCodeLabelElement = securityCodeContainerElement.querySelector<HTMLElement>('label');
+    const securityCodeErrorMessageElement = securityCodeContainerElement.querySelector<HTMLElement>(
       '#mp-super-token-security-code-error-message',
-    ) as HTMLElement;
-    const helperErrorElement = securityCodeContainerElement.querySelector(
+    );
+    const helperErrorElement = securityCodeContainerElement.querySelector<HTMLElement>(
       '#mp-input-with-tooltip-helper-error',
-    ) as HTMLElement;
-    const securityCodeInputElement = securityCodeContainerElement.querySelector(
+    );
+    const securityCodeInputElement = securityCodeContainerElement.querySelector<HTMLElement>(
       '.mp-super-token-security-code-input',
-    ) as HTMLElement;
+    );
 
     // Clean up
-    securityCodeLabelElement.classList.remove('error');
+    securityCodeLabelElement?.classList.remove('error');
     securityCodeContainerElement.classList.remove('error');
-    securityCodeInputElement.classList.remove('error');
-    helperErrorElement.style.display = 'none';
-    securityCodeErrorMessageElement.textContent = '';
+    securityCodeInputElement?.classList.remove('error');
+    if (helperErrorElement) helperErrorElement.style.display = 'none';
+    if (securityCodeErrorMessageElement) securityCodeErrorMessageElement.textContent = '';
 
     if (!errorMessage) {
       return;
     }
 
     // Set error
-    securityCodeLabelElement.classList.add('error');
+    securityCodeLabelElement?.classList.add('error');
     securityCodeContainerElement.classList.add('error');
-    securityCodeInputElement.classList.add('error');
+    securityCodeInputElement?.classList.add('error');
 
     const displayMessage = this.SECURITY_CODE_ERROR_MESSAGES[errorMessage] ?? errorMessage;
-    securityCodeErrorMessageElement.textContent = displayMessage;
-    helperErrorElement.setAttribute('aria-label', displayMessage);
-    helperErrorElement.style.display = 'flex';
+    if (securityCodeErrorMessageElement) securityCodeErrorMessageElement.textContent = displayMessage;
+    if (helperErrorElement) {
+      helperErrorElement.setAttribute('aria-label', displayMessage);
+      helperErrorElement.style.display = 'flex';
+    }
   }
 
   verifyIsSecurityCodeReferenceTrue(paymentMethod: PaymentMethod): boolean {
@@ -1582,6 +1634,46 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     this.securityCodeReferences[this.paymentMethodIdentifier(paymentMethod)] = true;
   }
 
+  private cancelCvvRecovery(): void {
+    if (this.cvvRecovery) clearTimeout(this.cvvRecovery.timer);
+    this.cvvRecovery = undefined;
+  }
+
+  private requiresCvvRecovery(method: PaymentMethod): boolean {
+    return 'security_code_settings' in method && this.securityCodeIsRequired(method.security_code_settings);
+  }
+
+  observeCvvRecovery(method: PaymentMethod | null): void {
+    this.cancelCvvRecovery();
+    const submission = this.cvvSubmission;
+    this.cvvSubmission = undefined;
+    if (!method || !this.requiresCvvRecovery(method)) return;
+
+    const context = getCheckoutTelemetryContext();
+    const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics, context);
+    const methodId = this.paymentMethodIdentifier(method);
+    const layout = submission?.methodId === methodId ? submission.layout : securityCodeCheckoutLayout();
+    const recovery = {
+      methodId,
+      report: (outcome: CvvRecoveryOutcome) => {
+        if (this.cvvRecovery !== recovery) return;
+        this.cancelCvvRecovery();
+        if (getCheckoutTelemetryContext().checkout_row !== context.checkout_row) return;
+
+        try {
+          metrics.sendMetric('super_token_cvv_recovery', '1', layout, outcome);
+        } catch {
+          // A telemetry failure must not interrupt the SDK callback.
+        }
+      },
+      timer: setTimeout(() => {
+        const host = document.getElementById(`mp-super-token-security-code-input-${this.activePaymentMethod?.token}`);
+        recovery.report(host?.querySelector('iframe') ? 'mount_error' : 'field_missing');
+      }, CVV_RECOVERY_TIMEOUT_MS),
+    };
+    this.cvvRecovery = recovery;
+  }
+
   mountSecurityCodeField(paymentMethod: PaymentMethod): void {
     const metrics = captureTelemetryMetrics(this.mpSuperTokenMetrics);
     if (
@@ -1592,15 +1684,31 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
       return;
     }
 
-    this.unmountCardForm();
-    this.releaseActiveSecurityCodeInstance();
+    const recovery = this.cvvRecovery;
+    try {
+      this.unmountCardForm();
+      this.releaseActiveSecurityCodeInstance();
+    } catch (error) {
+      recovery?.report('mount_error');
+      throw error;
+    }
     this.setSecurityCodeReferenceFalse(paymentMethod);
 
     const generation = this.escSelectionGeneration;
+    const mountRevision = this.securityCodeMountRevision;
+    const hostId = `mp-super-token-security-code-input-${paymentMethod.token}`;
+    const isCurrentMount = () => generation === this.escSelectionGeneration &&
+      mountRevision === this.securityCodeMountRevision;
     const waitSecurityCodeFieldMountInterval = setInterval(() => {
-      const securityCodeSource = document.getElementById(`mp-super-token-security-code-input-${paymentMethod.token}`);
+      if (!isCurrentMount()) {
+        clearInterval(waitSecurityCodeFieldMountInterval);
+        return;
+      }
+      const securityCodeSource = document.getElementById(hostId);
       if (securityCodeSource) {
         clearInterval(waitSecurityCodeFieldMountInterval);
+        const isCurrentHost = () => isCurrentMount() &&
+          document.getElementById(hostId) === securityCodeSource;
         const fieldTelemetryAtMount = {
           ...getCheckoutTelemetryContext(),
           checkout_row: checkoutRowFromElement(securityCodeSource),
@@ -1624,27 +1732,53 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
           this.securityFieldDispatcherMissingReported = true;
         }
 
-        const securityCodeField = this.mpSdkInstance.fields
-          .create('securityCode', {
-            placeholder: securityCodePlaceholderText,
-            ariaRequired: true,
-            style: {
-              'font-size': '16px',
-              height: '48px',
-              padding: '12px',
-              fontFamily:
-                'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif',
-            },
-          })
-          .mount(`mp-super-token-security-code-input-${paymentMethod.token}`)
-          .on('error', (e) => metrics.errorToMountCVVField(e, paymentMethod))
+        const iframesBeforeMount = securityCodeSource.getElementsByTagName('iframe').length;
+        let securityCodeField: RawSdkSecurityCodeField;
+        try {
+          securityCodeField = this.mpSdkInstance.fields
+            .create('securityCode', {
+              placeholder: securityCodePlaceholderText,
+              ariaRequired: true,
+              style: {
+                'font-size': '16px',
+                height: '48px',
+                padding: '12px',
+                fontFamily:
+                  'Inter, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Oxygen, Ubuntu, Cantarell, "Open Sans", "Helvetica Neue", sans-serif',
+              },
+            })
+            .mount(hostId);
+        } catch (error) {
+          recovery?.report('mount_error');
+          throw error;
+        }
+        // The SDK returns the field even when mounting fails, and unmounting that field throws.
+        if (securityCodeSource.getElementsByTagName('iframe').length > iframesBeforeMount) {
+          this.pendingSecurityCodeInstance = securityCodeField;
+        }
+        securityCodeField.on('error', (e) => {
+          recovery?.report('mount_error');
+          metrics.errorToMountCVVField(e, paymentMethod);
+        })
           .on('ready', () => {
+            if (!isCurrentHost() || this.pendingSecurityCodeInstance !== securityCodeField) return;
+
+            this.pendingSecurityCodeInstance = null;
+            this.mountedSecurityCode = {
+              generation,
+              instance: securityCodeField,
+              host: securityCodeSource,
+              iframe: securityCodeSource.querySelector('iframe'),
+            };
+            this.storeActiveSecurityCodeInstance(securityCodeField);
             securityCodeField.update({
               settings: 'security_code_settings' in paymentMethod ? paymentMethod.security_code_settings : undefined,
             });
 
             metrics.sendMetric('super_token_cvv_field_ready', 'true', '');
-            this.storeActiveSecurityCodeInstance(securityCodeField);
+            if (securityCodeSource.isConnected && securityCodeSource.querySelectorAll('iframe').length === 1) {
+              recovery?.report('ready');
+            }
 
             if (
               this.securityCodeIsRequired(
@@ -1654,24 +1788,26 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
               const securityCodeTooltip = document.querySelector(
                 `#mp-super-token-security-code-container-${paymentMethod.token} .mp-super-token-security-code-tooltip`,
               );
-              const securityCodeInput = document.querySelector(
-                `#mp-super-token-security-code-input-${paymentMethod.token}`,
-              );
-
-              if (!securityCodeTooltip || !securityCodeInput) return;
+              if (!securityCodeTooltip || !isCurrentHost()) return;
 
               const securityCodeTooltipClone = securityCodeTooltip.cloneNode(true) as HTMLElement;
               securityCodeTooltipClone.style.display = 'flex';
-              securityCodeInput.appendChild(securityCodeTooltipClone);
+              securityCodeSource.appendChild(securityCodeTooltipClone);
             }
           })
           .on('validityChange', (e: RawSdkSecurityCodeValidity) => {
-            this.setSecurityCodeReferenceTrue(paymentMethod);
-            const tracksCurrentField = generation === this.escSelectionGeneration &&
-              this.activePaymentMethod?.token === paymentMethod.token &&
-              securityCodeSource.isConnected;
+            const isValid = e.errorMessages.length === 0;
+            if (isCurrentMount() && this.securityFieldsActiveInstance === securityCodeField &&
+              this.hasCurrentSecurityCodeField(paymentMethod)) {
+              if (isValid) this.setSecurityCodeReferenceTrue(paymentMethod);
+              else this.setSecurityCodeReferenceFalse(paymentMethod);
 
-            if (e.errorMessages.length === 0) {
+              this.toggleSecurityCodeErrorMessage(e.errorMessages[0]?.cause ?? '', paymentMethod);
+            }
+
+            // Keep the diagnostic snapshot and row attribution independent of submission validity.
+            const tracksCurrentField = isCurrentHost() && this.activePaymentMethod?.token === paymentMethod.token;
+            if (isValid) {
               if (tracksCurrentField && this.validatedSecurityCode?.generation !== generation) {
                 const field = rememberValidatedSecurityCode(securityCodeSource);
                 if (field) this.validatedSecurityCode = { generation, field };
@@ -1697,17 +1833,9 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
 
               captureTelemetryMetrics(this.mpSuperTokenMetrics, interactionContext)
                 .sendMetric('super_token_cvv_filled', 'true', '');
-              this.toggleSecurityCodeErrorMessage('', paymentMethod);
-            } else {
-              this.setSecurityCodeReferenceFalse(paymentMethod);
-              if (tracksCurrentField && this.validatedSecurityCode?.generation === generation) {
-                this.validatedSecurityCode = undefined;
-              }
+            } else if (tracksCurrentField && this.validatedSecurityCode?.generation === generation) {
+              this.validatedSecurityCode = undefined;
             }
-
-            const errorMessage = e.errorMessages[0]?.cause ?? '';
-
-            this.toggleSecurityCodeErrorMessage(errorMessage, paymentMethod);
           });
       }
     }, 200);
@@ -1848,6 +1976,15 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
     paymentMethodElement.scrollIntoView({ behavior: 'smooth' });
   }
 
+  private hasCurrentSecurityCodeField(paymentMethod: PaymentMethod): boolean {
+    const mount = this.mountedSecurityCode;
+    return !!mount?.iframe && mount.instance === this.securityFieldsActiveInstance &&
+      mount.generation === this.escSelectionGeneration &&
+      this.activePaymentMethod?.token === paymentMethod.token &&
+      document.getElementById(`mp-super-token-security-code-input-${paymentMethod.token}`) === mount.host &&
+      mount.host.querySelector('iframe') === mount.iframe;
+  }
+
   isSelectedPaymentMethodValid(): boolean {
     try {
       const paymentMethod = this.activePaymentMethod;
@@ -1876,7 +2013,7 @@ export class SuperTokenPaymentMethods implements LegacyPaymentMethodsController 
         return true;
       }
 
-      if (!this.securityFieldsActiveInstance) {
+      if (!this.hasCurrentSecurityCodeField(paymentMethod)) {
         return false;
       }
 

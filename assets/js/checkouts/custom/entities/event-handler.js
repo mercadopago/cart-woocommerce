@@ -207,6 +207,11 @@ class MPEventHandler {
         return hasBodyClass || hasOrderReviewForm;
     }
 
+    /** The Mercado Pago row has its own saved-methods list only when the card row is not on the page. */
+    hasOwnFastPaymentsList() {
+        return !!document.querySelector('[data-fp-cho-pro-host]');
+    }
+
     getCheckoutForm() {
         return this.isOrderPayPage() ? jQuery('form#order_review') : jQuery('form.checkout');
     }
@@ -1028,7 +1033,13 @@ class MPEventHandler {
             this.handleIncompletePayment();
             return false;
         }
-        const serializedForm = checkoutForm.serialize();
+        let serializedForm = checkoutForm.serialize();
+        const fastPaymentsAmount = checkoutForm[0]?.querySelector('#mp-amount')?.dataset.mpFastPaymentsOrderPayAmount;
+        if (checkoutType === 'super_token' && fastPaymentsAmount) {
+            const fields = new URLSearchParams(serializedForm);
+            fields.set('mercadopago_custom[amount]', fastPaymentsAmount);
+            serializedForm = fields.toString();
+        }
 
         jQuery
             .post('#', serializedForm)
@@ -1061,7 +1072,9 @@ class MPEventHandler {
                     // The card form may never have been mounted (a Fast Payments payment started from
                     // the Mercado Pago row on Order Pay), so `form` can still be null here.
                     this.cardForm.form?.unmount?.();
-                    this.cardForm.initCardForm();
+                    // With the card row off (Fast Payments in the Mercado Pago row) there are no card
+                    // fields on the page to mount.
+                    if (!this.hasOwnFastPaymentsList()) this.cardForm.initCardForm();
                     this.resetPaymentReadiness();
 
                     return;
@@ -1136,11 +1149,11 @@ class MPEventHandler {
 
             clearInterval(waitSuperTokenClassesInterval);
 
-            const newAmount = this.cardForm.getAmount();
             const promises = [];
 
             if (superTokenTriggerHandler) {
-                promises.push(superTokenTriggerHandler.loadSuperToken(newAmount));
+                const amount = this.getCheckoutForm()[0]?.querySelector('#mp-amount')?.dataset.mpFastPaymentsOrderPayAmount;
+                promises.push(superTokenTriggerHandler.loadSuperToken(amount || this.cardForm.getAmount()));
             }
             if (!this.cardForm.formMounted) promises.push(this.cardForm.initCardForm());
 

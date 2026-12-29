@@ -51,6 +51,12 @@ class PaymentReconciliation
     private Logs $logs;
 
     private ?\MercadoPago\Woocommerce\SmartPix\UseCases\SmartPixOrderOperations $smartPixOperations;
+    private ?\MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor $fastPayments = null;
+
+    public function setFastPaymentsPostPayment(\MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor $processor): void
+    {
+        $this->fastPayments = $processor;
+    }
 
     private ?OrderCancellationTelemetry $cancellationTelemetry;
 
@@ -140,12 +146,42 @@ class PaymentReconciliation
                 }
                 return $allowed;
             }
+            $ordersContext = TransactionResolver::hasOrdersContext($order);
+            $canCancelOrders = true;
+            if ($ordersContext) {
+                $reason = 'orders_reconciliation_unresolved';
+                if ($this->fastPayments === null) {
+                    return false;
+                }
+                $foundApproval = false;
+                $beforeApproval = $evaluation === null ? null : static function (bool $settledInFull) use ($evaluation, &$foundApproval): void {
+                    $foundApproval = true;
+                    $evaluation->applyingFullApproval = $settledInFull;
+                };
+                $canCancelOrders = $this->fastPayments->canCancel($order, $beforeApproval);
+                $fresh = wc_get_order($order->get_id());
+                if (!$fresh instanceof WC_Order) {
+                    return false;
+                }
+                if ($fresh->is_paid()) {
+                    $reason = $foundApproval ? 'approved_payment_found' : 'order_already_paid';
+                    return false;
+                }
+                $order = $fresh;
+            }
             $localPaymentIds = $this->orderMetadata->getPaymentIds($order);
+            if ($ordersContext) {
+                $localPaymentIds = TransactionReferences::legacyPaymentIds($localPaymentIds);
+            }
             $preferenceIds = $this->orderMetadata->getPreferenceIds($order);
 
             if (empty($localPaymentIds) && empty($preferenceIds)) {
-                $reason = 'missing_identifier';
-                return false;
+                if (!$ordersContext) {
+                    $reason = 'missing_identifier';
+                    return false;
+                }
+                $reason = $canCancelOrders ? 'all_known_payments_terminal' : 'orders_reconciliation_unresolved';
+                return $canCancelOrders;
             }
 
             $reason = 'payment_credentials_unavailable';
@@ -159,8 +195,8 @@ class PaymentReconciliation
             }
             $paymentIds = array_map('strval', array_column($payments, 'id'));
             if (!$payments) {
-                $reason = 'preference_without_payment';
-                return !$localPaymentIds;
+                $reason = $canCancelOrders ? 'preference_without_payment' : 'orders_reconciliation_unresolved';
+                return !$localPaymentIds && $canCancelOrders;
             }
 
             if ($this->processApprovedPaymentIfPresent($order, $payments, $usedGateway, $reason, $evaluation)) {
@@ -197,6 +233,10 @@ class PaymentReconciliation
                 }
             }
 
+            if (!$canCancelOrders) {
+                $reason = 'orders_reconciliation_unresolved';
+                return false;
+            }
             if (!$this->allPaymentsAreTerminalAndNotApproved($payments)) {
                 $reason = 'payment_still_open';
                 return false;

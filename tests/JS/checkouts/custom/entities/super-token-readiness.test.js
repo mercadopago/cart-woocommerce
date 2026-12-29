@@ -123,7 +123,7 @@ describe.each(['event-handler.js', 'event-handler.min.js'])('Super Token readine
       const Handler = loadFile(resolveAlias(`assets/js/checkouts/custom/entities/${asset}`), 'MPEventHandler', {
         jQuery: jq, MobileCheckoutClassicObserver: class {}, MPSuperTokenErrorCodes, CheckoutPage: checkoutPage,
         wc_mercadopago_custom_event_handler_params: { is_mobile: false },
-        setTimeout, clearTimeout, AbortController,
+        setTimeout, clearTimeout, AbortController, URLSearchParams,
       });
       handler = new Handler(cardForm, { set3dsStatusValidationListener: jest.fn(), load3DSFlow: jest.fn() });
       handler.setSuperTokenDependencies({
@@ -458,6 +458,23 @@ describe.each(['event-handler.js', 'event-handler.min.js'])('Super Token readine
       if (!complete) input('authorized_pseudotoken').value = '';
       handler.handle3dsPayOrderFormSubmission();
       expect(post).toHaveBeenCalledTimes(complete ? 1 : 0);
+    });
+
+    it('submits the converted amount only for Fast Payments on Order Pay', () => {
+      form.id = 'order_review';
+      form.className = '';
+      const amount = input('amount');
+      amount.id = 'mp-amount';
+      amount.value = '54.00';
+      amount.dataset.mpFastPaymentsOrderPayAmount = '27.00';
+
+      handler.handle3dsPayOrderFormSubmission();
+      expect(new URLSearchParams(post.mock.calls[0][1]).get(amount.name)).toBe('27.00');
+
+      input('checkout_type').value = 'custom';
+      input('token').value = 'fixture-new-card';
+      handler.handle3dsPayOrderFormSubmission();
+      expect(new URLSearchParams(post.mock.calls[1][1]).get(amount.name)).toBe('54.00');
     });
 
     it.each([true, false])('guards Order Pay completion with simplified auth=%s', async (hasAuth) => {

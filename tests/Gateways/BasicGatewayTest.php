@@ -594,13 +594,111 @@ class BasicGatewayTest extends TestCase
         $this->assertFalse($this->gateway->isFastPaymentsEnabled());
     }
 
-    public function testIsFastPaymentsEnabledReturnsFalseWhenCustomGatewayIsUnavailable(): void
+    /**
+     * The card row is off: the Custom gateway still processes the saved methods, unless it
+     * has no credentials or would convert the amount differently from this row.
+     *
+     * @return array<string, array{bool, bool, bool, bool, bool, bool}>
+     */
+    public static function fastPaymentsWithoutCardProvider(): array
     {
-        $customGateway = $this->customGatewayMock(false);
-        $customGateway->shouldNotReceive('isSuperTokenAvailable');
+        // missing credentials, Super Token available, same currency, row converts, card converts, expected
+        return [
+            'store in the account currency'            => [false, true, true, false, false, true],
+            'same currency ignores the settings'       => [false, true, true, true, false, true],
+            'both gateways convert'                    => [false, true, false, true, true, true],
+            'neither gateway converts'                 => [false, true, false, false, false, true],
+            'only this row converts'                   => [false, true, false, true, false, false],
+            'only the card converts'                   => [false, true, false, false, true, false],
+            'missing credentials'                      => [true, true, true, false, false, false],
+            'subscription context'                     => [false, false, true, false, false, false],
+        ];
+    }
+
+    /**
+     * @dataProvider fastPaymentsWithoutCardProvider
+     */
+    public function testIsFastPaymentsEnabledWithoutTheCardRow(
+        bool $missingCredentials,
+        bool $superTokenAvailable,
+        bool $sameCurrency,
+        bool $rowConverts,
+        bool $cardConverts,
+        bool $expected
+    ): void {
+        $customGateway = $this->customGatewayWithoutCard($superTokenAvailable, $missingCredentials);
+        $currency = $this->gateway->mercadopago->helpers->currency;
+        $currency->shouldReceive('validateConversion')->andReturn($sameCurrency);
+        $currency->shouldReceive('isConversionEnabled')->with($this->gateway)->andReturn($rowConverts);
+        $currency->shouldReceive('isConversionEnabled')->with($customGateway)->andReturn($cardConverts);
         $this->mockFastPaymentsContext($customGateway);
 
-        $this->assertFalse($this->gateway->isFastPaymentsEnabled());
+        $this->assertSame($expected, $this->gateway->isFastPaymentsEnabled());
+    }
+
+    /**
+     * @return \Mockery\MockInterface|CustomGateway
+     */
+    private function customGatewayWithoutCard(bool $superTokenAvailable = true, bool $missingCredentials = false)
+    {
+        $customGateway = $this->customGatewayMock(false, $superTokenAvailable);
+        $customGateway->shouldReceive('isMissingCredentials')->andReturn($missingCredentials);
+
+        return $customGateway;
+    }
+
+    /**
+     * The Blocks checkout registers this gateway's scripts even when the seller keeps it off: then the
+     * card scripts and the shared Smart Pix session must not load (last row).
+     *
+     * @testWith [false, true, true, true, true]
+     *           [false, true, false, true, false]
+     *           [false, false, true, true, false]
+     *           [true, true, true, true, false]
+     *           [false, true, true, false, false]
+     */
+    public function testCardScriptsLoadForThisRowOnlyWhenTheCardRowDidNotRegisterThem(
+        bool $cardAvailable,
+        bool $paymentForm,
+        bool $superTokenAvailable,
+        bool $rowAvailable,
+        bool $expected
+    ): void {
+        $this->gateway->shouldReceive('is_available')->andReturn($rowAvailable);
+        $customGateway = $cardAvailable
+            ? $this->customGatewayMock(true, $superTokenAvailable) : $this->customGatewayWithoutCard($superTokenAvailable);
+        $registrations = 0;
+        $customGateway->shouldReceive('registerCheckoutScripts')->andReturnUsing(static function () use (&$registrations): void {
+            $registrations++;
+        });
+        $this->gateway->mercadopago->helpers->currency->shouldReceive('validateConversion')->andReturn(true);
+        $this->mockFastPaymentsContext($customGateway);
+        $scripts = $this->gateway->mercadopago->hooks->scripts;
+        $scripts->shouldReceive('isPaymentFormPage')->andReturn($paymentForm);
+        $scripts->shouldReceive('useSuperTokenWithoutCard')->times($expected ? 1 : 0);
+
+        $this->gateway->registerFastPaymentsScriptsWithoutCard();
+
+        $this->assertSame($expected ? 1 : 0, $registrations);
+    }
+
+    public function testCardScriptsAreNotLoadedWhenTheCustomGatewayIsNotRegistered(): void
+    {
+        $this->mockFastPaymentsContext(null);
+        $this->gateway->mercadopago->hooks->scripts->shouldNotReceive('useSuperTokenWithoutCard');
+
+        $this->gateway->registerFastPaymentsScriptsWithoutCard();
+        $this->addToAssertionCount(1);
+    }
+
+    public function testFastPaymentsSubmissionGatewayIsTheCustomGatewayWithoutTheCardRow(): void
+    {
+        $customGateway = $this->customGatewayWithoutCard();
+        $this->gateway->mercadopago->helpers->currency->shouldReceive('validateConversion')->andReturn(true);
+        $this->mockFastPaymentsContext($customGateway);
+        $_POST['mercadopago_custom'] = ['checkout_type' => 'super_token', 'fast_payments_origin' => 'cho_pro'];
+
+        $this->assertSame($customGateway, $this->invokeFastPaymentsSubmissionGateway());
     }
 
     public function testIsFastPaymentsEnabledReturnsFalseWhenSuperTokenIsUnavailable(): void
@@ -687,11 +785,25 @@ class BasicGatewayTest extends TestCase
      * Classic checkout only: the decision is merged into the template params, while
      * getPaymentFieldsParams() (shared with BasicBlock) stays untouched.
      *
-     * @testWith [true]
-     *           [false]
+     * With the card row on the page its payment box hosts the list; without it (off, or removed from
+     * the list by another plugin) the row gets its own fields.
+     *
+     * @testWith [true, true]
+     *           [true, false]
+     *           [false, false]
      */
-    public function testPaymentFieldsPassesFastPaymentsDecisionToTemplate(bool $fastPayments): void
+    public function testPaymentFieldsPassesFastPaymentsDecisionToTemplate(bool $fastPayments, bool $cardListed): void
     {
+        $fields = ['amount' => 100.0, 'currency_ratio' => 1, 'fast_payments_order_pay_amount' => ''];
+        $customGateway = Mockery::mock(CustomGateway::class);
+        $customGateway->shouldReceive('getSuperTokenFieldParams')->andReturn($fields);
+        $this->mockFastPaymentsContext($customGateway);
+        $paymentGateways = Mockery::mock();
+        $paymentGateways->shouldReceive('get_available_payment_gateways')
+            ->andReturn($cardListed ? [CustomGateway::ID => $customGateway] : []);
+        $woocommerce = Mockery::mock();
+        $woocommerce->shouldReceive('payment_gateways')->andReturn($paymentGateways);
+        WP_Mock::userFunction('WC')->andReturn($woocommerce);
         $params = ['method' => 'redirect', 'site_id' => 'MLB'];
         $this->gateway->shouldReceive('getPaymentFieldsParams')->once()->andReturn($params);
         $this->gateway->shouldReceive('isFastPaymentsEnabled')->once()->andReturn($fastPayments);
@@ -703,6 +815,7 @@ class BasicGatewayTest extends TestCase
                 'method'        => 'redirect',
                 'site_id'       => 'MLB',
                 'fast_payments' => $fastPayments,
+                'fast_payments_host' => $fastPayments && !$cardListed ? $fields : null,
             ]);
 
         $this->gateway->payment_fields();
@@ -717,7 +830,7 @@ class BasicGatewayTest extends TestCase
         $this->gateway->mercadopago->hooks->template
             ->shouldReceive('getWoocommerceTemplate')
             ->once()
-            ->with('public/checkouts/basic-checkout.php', ['method' => 'redirect', 'fast_payments' => false]);
+            ->with('public/checkouts/basic-checkout.php', ['method' => 'redirect', 'fast_payments' => false, 'fast_payments_host' => null]);
 
         $this->gateway->payment_fields();
         $this->addToAssertionCount(1);
@@ -770,6 +883,8 @@ class BasicGatewayTest extends TestCase
     public function testRegisterCheckoutScriptsRegistersFastPaymentsAssets(): void
     {
         $registered = $this->captureRegisteredCheckoutAssets();
+        // Before the default priority, where every registered script is enqueued.
+        WP_Mock::expectActionAdded('wp_enqueue_scripts', [$this->gateway, 'registerFastPaymentsScriptsWithoutCard'], 1);
 
         $this->gateway->registerCheckoutScripts();
 
@@ -785,6 +900,7 @@ class BasicGatewayTest extends TestCase
                     'other_description'     => 'You will continue your purchase on Mercado Pago.',
                     'mp_icon'               => 'https://store.test/assets/images/icons/icon-other-payment-methods.svg',
                     'default_error_message' => 'Shared translated payment error',
+                    'host_guard'            => '1',
                 ],
                 ['jquery'],
             ],
@@ -1033,6 +1149,7 @@ class BasicGatewayTest extends TestCase
             'other_description'     => 'You will continue your purchase on Mercado Pago.',
             'mp_icon'               => 'https://store.test/assets/images/icons/icon-other-payment-methods.svg',
             'default_error_message' => 'Shared translated payment error',
+            'host_guard'            => '1',
             'enabled'               => true,
             'host'                  => '<div id="mercadopago-utilities"></div>',
             'currency_ratio'        => 1,

@@ -36,8 +36,8 @@ const OTHER_CARD = STORED_METHODS[1];
 function hostMarkup() {
   const template = fs.readFileSync(path.join(ROOT, 'templates/public/checkouts/fast-payments-host.php'), 'utf8');
   return template
-    .replace(/<\?=\s*esc_textarea\(\$amount\);\s*\?>/g, '150.00')
-    .replace(/<\?=\s*esc_textarea\(\$currency_ratio\);\s*\?>/g, '1')
+    .replace(/<\?php\s+echo\s+esc_textarea\(\$amount\);\s*\?>/g, '150.00')
+    .replace(/<\?php\s+echo\s+esc_textarea\(\$currency_ratio\);\s*\?>/g, '1')
     .replace(/<\?php[\s\S]*?\?>/g, '')
     .trim();
 }
@@ -53,13 +53,18 @@ const mockSettings = {
   },
 };
 const mockRegisterPaymentMethod = jest.fn();
-const mockExtensionCartUpdate = jest.fn(() => Promise.resolve({ totals: { total_price: '15000' } }));
+const mockCart = {
+  totals: { total_price: '15000' },
+  extensions: { mercadopago_fast_payments: { cart_total: '15000', amount: '150.00' } },
+};
+const mockExtensionCartUpdate = jest.fn(() => Promise.resolve(mockCart));
 const mockHasValidationErrors = jest.fn(() => false);
 
 jest.mock('@wordpress/element', () => require('react'), { virtual: true });
 jest.mock('@wordpress/html-entities', () => ({ decodeEntities: (value) => value }), { virtual: true });
 jest.mock('@wordpress/data', () => ({
   select: () => ({ hasValidationErrors: () => mockHasValidationErrors() }),
+  useSelect: (get) => get(() => ({ getCartData: () => mockCart })),
 }), { virtual: true });
 jest.mock('@woocommerce/block-data', () => ({ VALIDATION_STORE_KEY: 'wc/store/validation' }), { virtual: true });
 jest.mock('@woocommerce/blocks-registry', () => ({
@@ -137,6 +142,11 @@ describe('Checkout Pro block with Fast Payments (real block, controller and fina
     view = {
       fieldset,
       paymentSetup: () => props.eventRegistration.onPaymentSetup.mock.calls[0][0](),
+      updateTotal: async (minorUnits) => {
+        props.billing = { ...props.billing, cartTotal: { value: minorUnits } };
+        act(() => root.render(React.cloneElement(paymentMethod.content, props)));
+        await advance(200);
+      },
       unmount: () => act(() => root.unmount()),
     };
     return view;
@@ -148,6 +158,8 @@ describe('Checkout Pro block with Fast Payments (real block, controller and fina
 
   beforeEach(() => {
     jest.useFakeTimers();
+    mockCart.totals.total_price = '15000';
+    mockCart.extensions.mercadopago_fast_payments = { cart_total: '15000', amount: '150.00' };
     MPCheckoutProFastPaymentsAb.activeRequest = null;
     MPCheckoutProFastPayments.authorization = null;
   });
@@ -191,10 +203,10 @@ describe('Checkout Pro block with Fast Payments (real block, controller and fina
     finishOld({ totals: { total_price: '9000' } });
     await advance(200);
     expect(runtime.trigger.loadSuperToken).not.toHaveBeenCalled();
-    finishNew({ totals: { total_price: '15000' } });
+    finishNew(mockCart);
     await advance(200);
     expect(runtime.trigger.loadSuperToken).toHaveBeenCalledTimes(1);
-    expect(runtime.trigger.loadSuperToken).toHaveBeenCalledWith('150');
+    expect(runtime.trigger.loadSuperToken).toHaveBeenCalledWith('150.00');
   });
 
   test('an unexpected current finalizer rejection returns a recoverable payment notice', async () => {
@@ -287,6 +299,20 @@ describe('Checkout Pro block with Fast Payments (real block, controller and fina
       'mercadopago_custom[installments]': '1',
       'mercadopago_custom[authorized_pseudotoken]': CARD.token,
     }));
+  });
+
+  test('a changed total authorizes and submits the server amount instead of the old host amount', async () => {
+    await mountBlock();
+    mockCart.totals.total_price = '3113';
+    mockCart.extensions.mercadopago_fast_payments = { cart_total: '3113', amount: '15.57' };
+    await view.updateTotal(3113);
+    chooseSavedMethod();
+
+    expect(runtime.trigger.loadSuperToken).toHaveBeenLastCalledWith('15.57');
+    expect(el('#mercadopago-utilities #mp-amount').value).toBe('150.00');
+    const result = await view.paymentSetup();
+    expect(result.type).toBe(RESPONSES.SUCCESS);
+    expect(result.meta.paymentMethodData['mercadopago_custom[amount]']).toBe('15.57');
   });
 
   test('an authorization that ends without a proof is not sent, even with the payment step disabled', async () => {

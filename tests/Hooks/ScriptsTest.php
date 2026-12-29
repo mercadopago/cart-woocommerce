@@ -102,6 +102,7 @@ class ScriptsTest extends TestCase
 
     public function setUp(): void
     {
+        WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
         $this->urlMock            = Mockery::mock(Url::class);
         $this->sellerMock         = Mockery::mock(Seller::class);
         $this->paymentMethodsMock = Mockery::mock(PaymentMethods::class);
@@ -909,6 +910,37 @@ class ScriptsTest extends TestCase
         $gateway = (new \ReflectionClass(CustomGateway::class))->newInstanceWithoutConstructor();
         $gateway->mercadopago = $plugin;
         return $gateway;
+    }
+
+    /**
+     * Checkout Pro and Pix without the card row: the Checkout Pro row loads the Super Token
+     * runtime, so Smart Pix shares its session. Nobody else changes the standalone bridge.
+     *
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     * @testWith [true, "disabled", "enabled"]
+     *           [false, "enabled", "disabled"]
+     */
+    public function testSmartPixSharesTheSuperTokenLoadedByTheCheckoutProRow(
+        bool $usedWithoutCard,
+        string $standaloneBridge,
+        string $loadSuperToken
+    ): void {
+        if ($usedWithoutCard) {
+            // Same calls as BasicGateway::registerFastPaymentsScriptsWithoutCard().
+            $this->scripts->useSuperTokenWithoutCard();
+            WP_Mock::onHookAdded('wp_enqueue_scripts', 'action')->with(Mockery::type('callable'), 10, 1)->perform(static function () {
+            });
+            $this->scripts->registerFastPaymentsCheckoutAssets(Scripts::SMART_PIX_ENV_PRODUCTION, ['site_id' => 'MLB']);
+        }
+
+        $effects = $this->recordFastPaymentsLifecycle('checkout', false, true, false);
+        $this->scripts->enqueueFastPaymentsCheckoutAssets();
+
+        $localized = $effects->localized[Scripts::FAST_PAYMENTS_SCRIPT_NAME];
+        $this->assertSame($standaloneBridge, $localized['wc_mercadopago_smart_pix_params']['standalone_bridge']);
+        $this->assertSame($loadSuperToken, $localized['wc_mercadopago_supertoken_params']['load_super_token']);
+        $this->assertSame($usedWithoutCard, isset($localized[Scripts::FAST_PAYMENTS_BUNDLE_PARAMS_OBJECT]));
     }
 
     private function recordFastPaymentsLifecycle(string $page, bool $card, bool $pix, bool $localPix, ?bool $localCard = null): \stdClass

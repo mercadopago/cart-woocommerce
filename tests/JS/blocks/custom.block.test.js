@@ -62,6 +62,9 @@ jest.mock('@woocommerce/settings', () => ({
 jest.mock('@woocommerce/block-data', () => ({ VALIDATION_STORE_KEY: 'validation' }), { virtual: true });
 jest.mock('@wordpress/data', () => ({
   select: () => ({ hasValidationErrors: mockHasValidationErrors }),
+  useSelect: (get) => get(() => ({ getCartData: () => ({
+    extensions: { mercadopago_fast_payments: { cart_total: '1234', amount: '12.34' } },
+  }) })),
 }), { virtual: true });
 
 let paymentMethod;
@@ -422,6 +425,10 @@ describe('Custom Blocks cardholder focus after a setup validation error', () => 
   it('keeps a Super Token setup error independent of the Custom gate and focus', async () => {
     view = await renderCustom();
     document.getElementById('mp_checkout_type').value = 'super_token';
+    const amount = document.createElement('input');
+    amount.name = 'mercadopago_custom[amount]';
+    amount.dataset.mpFastPaymentsBlocksAmount = '12.34';
+    document.getElementById('mercadopago-utilities').appendChild(amount);
     window.mpSuperTokenPaymentMethods = { hideSuperTokenError: jest.fn() };
     window.mpSuperTokenAuthenticator = {};
     window.mpSuperTokenMetrics = {};

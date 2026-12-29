@@ -15,6 +15,7 @@ class SmartPixCoreMonitorMetricSinkTest extends TestCase
     protected function setUp(): void
     {
         WP_Mock::setUp();
+        WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
     }
 
     protected function tearDown(): void

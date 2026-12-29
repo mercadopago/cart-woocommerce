@@ -254,7 +254,7 @@ abstract class BlockTestCase extends TestCase
         $this->assertSame([$expectedHandle], $this->block->get_payment_method_script_handles());
         $this->assertSame('https://fixture.test/plugin/build/' . $expectedFile, $this->registeredScripts[$expectedHandle]['url']);
         $this->assertSame($expectedDependencies ?? [
-            'react', 'wc-blocks-checkout', 'wc-blocks-registry', 'wc-settings', 'wp-element', 'wp-html-entities',
+            'wc-blocks-checkout', 'wc-blocks-registry', 'wc-settings', 'wp-element', 'wp-html-entities',
         ], $this->registeredScripts[$expectedHandle]['dependencies']);
         $asset = require Paths::buildPath($expectedAsset);
         $this->assertSame($asset['version'], $this->registeredScripts[$expectedHandle]['version']);

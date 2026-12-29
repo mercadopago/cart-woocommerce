@@ -46,7 +46,7 @@ if (!defined('ABSPATH')) {
 
 class WoocommerceMercadoPago
 {
-    private const PLUGIN_VERSION = '8.11.2';
+    private const PLUGIN_VERSION = '8.12.0';
 
     private const PLUGIN_MIN_PHP = '7.4';
 
@@ -106,6 +106,8 @@ class WoocommerceMercadoPago
     public \MercadoPago\Woocommerce\Helpers\SubscriptionsHelper $subscriptionsHelper;
 
     public SuperTokenPaymentProcessor $superTokenPaymentProcessor;
+
+    public \MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor $fastPaymentsPostPayment;
 
     public \MercadoPago\Woocommerce\Helpers\AutomaticPaymentsClient $automaticPaymentsClient;
 
@@ -185,6 +187,7 @@ class WoocommerceMercadoPago
     public function registerBlocks(): void
     {
         if (class_exists('Automattic\WooCommerce\Blocks\Payments\Integrations\AbstractPaymentMethodType')) {
+            $this->hooks->blocks->registerFastPaymentsCartAmount();
             add_action(
                 'woocommerce_blocks_payment_method_type_registration',
                 function (PaymentMethodRegistry $payment_method_registry) {
@@ -283,6 +286,16 @@ class WoocommerceMercadoPago
             $this->verifyPhpVersionNotice();
             return;
         }
+
+        $transactionLock = new \MercadoPago\Woocommerce\Order\RefundReconciliationLock();
+        $this->fastPaymentsPostPayment = new \MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor($this,
+            new \MercadoPago\Woocommerce\Api\Http\WordPressHttpClient(\MercadoPago\Woocommerce\Helpers\Requester::BASEURL_MP),
+            null, $transactionLock);
+        $this->hooks->order->setFastPaymentsPostPayment($this->fastPaymentsPostPayment);
+        $this->orderStatus->setTransactionLock($transactionLock);
+        add_action('woocommerce_create_refund', [$this->fastPaymentsPostPayment->refundContext(), 'capture'], 10, 2);
+        add_action(\MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor::RECONCILIATION_HOOK,
+            [$this->fastPaymentsPostPayment, 'reconcile'], 10, 3);
 
         if (!in_array('gd', get_loaded_extensions(), true)) {
             $this->verifyGdNotice();
@@ -605,6 +618,7 @@ class WoocommerceMercadoPago
                     'install_woocommerce'  => __('Install WooCommerce', 'woocommerce-mercadopago'),
                     'see_woocommerce'      => __('See WooCommerce', 'woocommerce-mercadopago'),
                     'miss_woocommerce'     => sprintf(
+                        /* translators: %s: Link to the WooCommerce plugin. */
                         __('The Mercado Pago module needs an active version of %s in order to work!', 'woocommerce-mercadopago'),
                         '<a target="_blank" href="https://wordpress.org/extend/plugins/woocommerce/">WooCommerce</a>'
                     ),

@@ -70,6 +70,7 @@ class Funnel
             } catch (\Throwable $error) {
                 // Upstream and SQL messages can carry the CPP token: report only the failed step,
                 // without chaining the original exception. "persist" or later means Core accepted it.
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The fixed error and internal step name identify the failed activation operation.
                 throw new \RuntimeException(sprintf('%s (step: %s)', self::CREATION_ERROR_MESSAGE, $step));
             }
         });

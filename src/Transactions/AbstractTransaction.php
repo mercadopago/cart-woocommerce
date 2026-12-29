@@ -197,7 +197,7 @@ abstract class AbstractTransaction
 
     private function sanitizeUrlForLog(string $url): string
     {
-        $parts = parse_url($url);
+        $parts = wp_parse_url($url);
         if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) {
             return self::REDACTED_LOG_VALUE;
         }

@@ -27,6 +27,7 @@ class PixGatewayTest extends TestCase
     use GatewayMock;
     use AssertArrayMap;
     use FormMock;
+    use \MercadoPago\Woocommerce\Tests\Traits\TransactionMetadataMock;
     use \MercadoPago\Woocommerce\Tests\SmartPix\SmartPixOrderDetailsFixture;
 
     private string $gatewayClass = PixGateway::class;
@@ -588,6 +589,18 @@ class PixGatewayTest extends TestCase
     }
 
     /**
+     * @testWith [[], false]
+     *           [[{"id": "pix"}], true]
+     */
+    public function testSellerHavePixReflectsConfiguredPaymentMethods(array $methods, bool $expected): void
+    {
+        $this->gateway->mercadopago->sellerConfig
+            ->shouldReceive('getCheckoutPixPaymentMethods')->once()->andReturn($methods);
+
+        $this->assertSame($expected, $this->gateway->sellerHavePix());
+    }
+
+    /**
      * @testWith [true]
      *           [false]
      */
@@ -698,6 +711,7 @@ class PixGatewayTest extends TestCase
      */
     public function testComposingSmartPixAlwaysUsesTheRealBoundedOrdersClient(): void
     {
+        \WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
         define('MP_SMART_PIX_MOCK', true);
         define('MP_SMART_PIX_ORDERS_MOCK', true);
         $compose = (new \ReflectionClass(PixGateway::class))->getMethod('createSmartPixOrderClient');
@@ -1380,6 +1394,7 @@ class PixGatewayTest extends TestCase
      */
     public function testGivenTheStatusEndpointWhenItReportsAMetricThenTheGatewaySendsItAsASmartPixEvent(): void
     {
+        \WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
         $GLOBALS['wpdb'] = Mockery::mock('wpdb');
         $GLOBALS['wpdb']->options = 'wp_options';
         $compose = (new \ReflectionClass(PixGateway::class))->getMethod('createSmartPixStatusEndpoint');
@@ -2113,11 +2128,10 @@ class PixGatewayTest extends TestCase
     }
 
     /**
-     * Test renderOrderReceivedTemplate with valid data
-     *
-     * @return void
+     * @testWith ["60 minutes", "60 minutos"]
+     *           ["2024-12-31", "2024-12-31"]
      */
-    public function testRenderOrderReceivedTemplateWithValidData(): void
+    public function testOrderReceivedTemplateShowsTranslatedOrOriginalExpiration(string $period, string $expectedLabel): void
     {
         $order = Mockery::mock('WC_Order');
         $orderId = 123;
@@ -2149,7 +2163,7 @@ class PixGatewayTest extends TestCase
         $this->gateway->mercadopago->orderMetadata
             ->shouldReceive('getPixExpirationDateData')
             ->with($order)
-            ->andReturn('2024-12-31');
+            ->andReturn($period);
 
         $this->gateway->mercadopago->hooks->options
             ->shouldReceive('get')
@@ -2172,11 +2186,14 @@ class PixGatewayTest extends TestCase
         $this->gateway->storeTranslations = [
             'expiration_date_text' => 'Expires on'
         ];
+        $this->gateway->adminTranslations = [
+            'expiration_date_options_60_minutes' => '60 minutos',
+        ];
 
         $this->gateway->mercadopago->hooks->template
             ->shouldReceive('getWoocommerceTemplate')
             ->once()
-            ->with('public/order/pix-order-received-image.php', Mockery::type('array'));
+            ->with('public/order/pix-order-received-image.php', Mockery::subset(['expiration_date' => $expectedLabel]));
 
         $this->gateway->renderOrderReceivedTemplate($order);
     }
@@ -2420,6 +2437,7 @@ class PixGatewayTest extends TestCase
      */
     public function testRenderThankYouPageWithValidQrCodes($contract, $ppOrderId): void
     {
+        WP_Mock::userFunction('__')->once()->with('30 minutes', 'woocommerce-mercadopago')->andReturn('30 minutos');
         $orderId = 123;
         $order = Mockery::mock('WC_Order');
         $order->shouldReceive('get_meta')->with(\MercadoPago\Woocommerce\SmartPix\Adapters\Persistence\SmartPixCreationStore::META_KEY, true, 'edit')->andReturn('');
@@ -3172,6 +3190,8 @@ class PixGatewayTest extends TestCase
     public function testCheckPixPaymentStatusOwnerReadsStatus(array $paymentData, ?array $expected): void
     {
         $order = Mockery::mock('WC_Order');
+        $this->mockLegacyTransactionMetadata($order);
+        $order->shouldReceive('read_meta_data')->once()->with(true);
 
         $this->mockFormWithCustomSetup(function ($mock) {
             $mock->shouldReceive('sanitizedPostData')->with('nonce')->andReturn('valid-nonce');
@@ -3234,6 +3254,8 @@ class PixGatewayTest extends TestCase
     public function testCheckPixPaymentStatusDoesNotReportApprovalWhenStatusIsNotApplied(): void
     {
         $order = Mockery::mock('WC_Order');
+        $this->mockLegacyTransactionMetadata($order);
+        $order->shouldReceive('read_meta_data')->once()->with(true);
 
         $this->mockFormWithCustomSetup(function ($mock) {
             $mock->shouldReceive('sanitizedPostData')->with('nonce')->andReturn('valid-nonce');
@@ -3290,6 +3312,8 @@ class PixGatewayTest extends TestCase
     public function testCheckPixPaymentStatusCountsAnApprovedPixOnAnOrderOwnedBySmartPix(): void
     {
         $order = Mockery::mock('WC_Order');
+        $this->mockLegacyTransactionMetadata($order);
+        $order->shouldReceive('read_meta_data')->with(true);
 
         $this->mockFormWithCustomSetup(function ($mock) {
             $mock->shouldReceive('sanitizedPostData')->with('nonce')->andReturn('valid-nonce');
@@ -3343,6 +3367,8 @@ class PixGatewayTest extends TestCase
     private function arrangeApprovedStatusPoll(): \Mockery\MockInterface
     {
         $order = Mockery::mock('WC_Order');
+        $this->mockLegacyTransactionMetadata($order);
+        $order->shouldReceive('read_meta_data')->with(true);
 
         $this->mockFormWithCustomSetup(function ($mock) {
             $mock->shouldReceive('sanitizedPostData')->with('nonce')->andReturn('valid-nonce');
@@ -3418,6 +3444,7 @@ class PixGatewayTest extends TestCase
      */
     public function testGivenAnInvalidNonceWhenCheckingSmartPixStatusThenTheGatewayAnswersForbiddenAndReportsTheReason(): void
     {
+        \WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
         $GLOBALS['wpdb'] = Mockery::mock('wpdb');
         $GLOBALS['wpdb']->options = 'wp_options';
         $this->mockFormWithCustomSetup(function ($mock) {
@@ -3452,6 +3479,125 @@ class PixGatewayTest extends TestCase
     }
 
     /**
+     * @dataProvider conventionalPixReferenceProvider
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testCheckPixPaymentStatusUsesRefreshedPaymentsContext(array $storedMetadata, ?int $errorStatus, bool $jsonTerminates = false): void
+    {
+        $order = Mockery::mock('WC_Order');
+        // The cached instance predates the persisted attempt; the real guard must use refreshed metadata.
+        $visibleMetadata = ['_Mercado_Pago_Payment_IDs' => '123'];
+        $order->shouldReceive('read_meta_data')->once()->with(true)
+            ->andReturnUsing(static function () use (&$visibleMetadata, $storedMetadata): void {
+                $visibleMetadata = $storedMetadata;
+            });
+        $order->shouldReceive('get_meta')->andReturnUsing(static function (string $key, bool $single = true) use (&$visibleMetadata) {
+            if (!array_key_exists($key, $visibleMetadata)) {
+                return $single ? '' : [];
+            }
+            return $single ? $visibleMetadata[$key] : [new \WC_Meta_Data(['key' => $key, 'value' => $visibleMetadata[$key]])];
+        });
+        $this->gateway->mercadopago->orderMetadata = new OrderMetadata(
+            new \MercadoPago\Woocommerce\Hooks\OrderMeta(),
+            $this->gateway->mercadopago->logs
+        );
+
+        $this->mockFormWithCustomSetup(function ($mock) {
+            $mock->shouldReceive('sanitizedPostData')->with('nonce')->andReturn('valid-nonce');
+            $mock->shouldReceive('sanitizedPostData')->with('order_id')->andReturn(123);
+            $mock->shouldReceive('sanitizedPostData')->with('order_key')->andReturn('wc_order_correct');
+        });
+        WP_Mock::userFunction('wp_verify_nonce')->with('valid-nonce', PixGateway::PIX_STATUS_NONCE)->andReturn(true);
+        WP_Mock::userFunction('wc_get_order')->with(123)->andReturn($order);
+        $order->shouldReceive('get_order_key')->andReturn('wc_order_correct');
+
+        $this->gateway->mercadopago->orderStatus->shouldNotReceive('processStatus');
+        $order->shouldNotReceive('payment_complete', 'update_status', 'update_meta_data', 'save', 'save_meta_data');
+        if ($errorStatus !== null) {
+            $this->gateway->mercadopago->orderStatus->shouldNotReceive('pollPixStatusPayment');
+            $requests = 0;
+            $credentialsReads = 0;
+            $successes = [];
+            $errors = [];
+            $response = new \MercadoPago\Woocommerce\Api\Http\HttpResponse(200, [], '', ['status' => 'pending']);
+            $this->gateway->mercadopago->helpers->requester->shouldReceive('get')->andReturnUsing(static function () use (&$requests, $response) {
+                $requests++;
+                return $response;
+            });
+            $this->gateway->mercadopago->helpers->requester->shouldNotReceive('post', 'put');
+            $this->gateway->mercadopago->sellerConfig->shouldReceive('getCredentialsAccessToken')->andReturnUsing(static function () use (&$credentialsReads): string {
+                $credentialsReads++;
+                return 'fixture-credential';
+            });
+            WP_Mock::userFunction('wp_send_json_success')->andReturnUsing(static function ($data) use (&$successes): void {
+                $successes[] = $data;
+            });
+            WP_Mock::userFunction('wp_send_json_error')->andReturnUsing(static function ($data, $status) use (&$errors, $jsonTerminates): void {
+                $errors[] = [$data, $status];
+                if ($jsonTerminates) {
+                    throw new \RuntimeException('WordPress JSON response terminated the request.');
+                }
+            });
+            $caught = null;
+            try {
+                $this->gateway->checkPixPaymentStatus();
+            } catch (ResponseStatusException $exception) {
+                $caught = $exception;
+            }
+
+            $this->assertSame(0, $requests, 'A returning JSON responder must not permit a Payments request.');
+            $this->assertSame(0, $credentialsReads);
+            $this->assertSame([], $successes);
+            $this->assertSame([[
+                ['message' => 'Failed to get payment status'], $errorStatus,
+            ]], $errors);
+            $this->assertInstanceOf(ResponseStatusException::class, $caught);
+            return;
+        }
+
+        $this->gateway->mercadopago->orderStatus->shouldReceive('pollPixStatusPayment')->once()
+            ->with($order)->andReturn(['status' => 'pending']);
+        WP_Mock::userFunction('wp_send_json_error')->never();
+        WP_Mock::userFunction('wp_send_json_success')->once()
+            ->with(['status' => 'pending', 'message' => 'Payment pending']);
+        $this->gateway->checkPixPaymentStatus();
+    }
+
+    public static function conventionalPixReferenceProvider(): array
+    {
+        return [
+            'Orders only' => [['_Mercado_Pago_Payment_IDs' => 'PPPAYEXAMPLE'], 409],
+            'Orders first in mixed index' => [['_Mercado_Pago_Payment_IDs' => 'PPPAYEXAMPLE, 123'], 409],
+            'numeric first in mixed index' => [['_Mercado_Pago_Payment_IDs' => '123, PPPAYEXAMPLE'], 409],
+            'prepared Orders attempt' => [['_Mercado_Pago_Payment_IDs' => '123', '_mp_fast_payments_order_attempts' => ['schema_version' => 1]], 409],
+            'Orders index without payment binding' => [['_Mercado_Pago_Payment_IDs' => '123', '_Mercado_Pago_Order_IDs' => 'PPORDEXAMPLE'], 409],
+            'numeric Pix' => [['_Mercado_Pago_Payment_IDs' => '123'], null],
+            'integer Pix' => [['_Mercado_Pago_Payment_IDs' => 123], null],
+            'numeric Pix list' => [['_Mercado_Pago_Payment_IDs' => '123, 456'], null],
+            'numeric Pix whitespace' => [['_Mercado_Pago_Payment_IDs' => ' 123 , 456'], null],
+            'Orders with a terminating JSON responder' => [['_Mercado_Pago_Payment_IDs' => 'PPPAYEXAMPLE'], 409, true],
+        ];
+    }
+
+    /**
+     * @runInSeparateProcess
+     * @preserveGlobalState disabled
+     */
+    public function testCheckPixPaymentStatusRejectsInvalidNonceBeforeReadingOrder(): void
+    {
+        $this->mockFormWithCustomSetup(function ($mock) {
+            $mock->shouldReceive('sanitizedPostData')->with('nonce')->andReturn('invalid-nonce');
+        });
+        WP_Mock::userFunction('wp_verify_nonce')->with('invalid-nonce', PixGateway::PIX_STATUS_NONCE)->andReturn(false);
+        WP_Mock::userFunction('wp_send_json_error')->once()->with(['message' => 'Invalid nonce'], 403);
+        WP_Mock::userFunction('wc_get_order')->never();
+        $this->gateway->mercadopago->helpers->requester->shouldNotReceive('get');
+        $this->expectException(ResponseStatusException::class);
+        $this->gateway->checkPixPaymentStatus();
+    }
+
+    /**
      * A third party sending a mismatched order_key is rejected with 403 and
      * never reaches the payment read / processStatus path.
      *
@@ -3461,6 +3607,7 @@ class PixGatewayTest extends TestCase
     public function testCheckPixPaymentStatusRejectsMismatchedOrderKey(): void
     {
         $order = Mockery::mock('WC_Order');
+        $order->shouldNotReceive('read_meta_data', 'get_meta');
 
         $this->mockFormWithCustomSetup(function ($mock) {
             $mock->shouldReceive('sanitizedPostData')->with('nonce')->andReturn('valid-nonce');
@@ -3506,6 +3653,7 @@ class PixGatewayTest extends TestCase
     public function testCheckPixPaymentStatusRejectsMissingOrderKey(): void
     {
         $order = Mockery::mock('WC_Order');
+        $order->shouldNotReceive('read_meta_data', 'get_meta');
 
         $this->mockFormWithCustomSetup(function ($mock) {
             $mock->shouldReceive('sanitizedPostData')->with('nonce')->andReturn('valid-nonce');
@@ -3596,6 +3744,8 @@ class PixGatewayTest extends TestCase
     public function testPixPollMarksOnlyEvidenceOutagesAsRetryable(bool $outage): void
     {
         $order = Mockery::mock('WC_Order');
+        $this->mockLegacyTransactionMetadata($order);
+        $order->shouldReceive('read_meta_data')->once()->with(true);
         $this->mockFormWithCustomSetup(function ($mock) {
             $mock->shouldReceive('sanitizedPostData')->with('nonce')->andReturn('valid-nonce');
             $mock->shouldReceive('sanitizedPostData')->with('order_id')->andReturn(123);

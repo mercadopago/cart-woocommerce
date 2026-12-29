@@ -6,7 +6,7 @@
  * Preserved from MPSuperTokenPaymentMethods (v2.1): reorderAccountPaymentMethods 2241-2255.
  */
 
-import type { PaymentMethod } from '@super-token/types/external-globals';
+import type { ConsumerCreditsPaymentMethod, PaymentMethod } from '@super-token/types/external-globals';
 import {
   CHILE_ACCRONYM,
   MAX_CREDIT_CARDS,
@@ -20,26 +20,33 @@ import {
   isDebitCard,
   isPrepaidCard,
 } from '@super-token/core/checkoutSession/PaymentMethodClassifier';
+import { findMlcCreditsRatesIssues } from '@super-token/core/shared/consumerCreditsConditions';
+import type { MlcCreditsRatesIssue } from '@super-token/core/shared/consumerCreditsConditions';
+
+/** Receives the sorted reasons when MLC Consumer Credits is removed for incomplete installments. */
+export type ConsumerCreditsDiscardListener = (issues: MlcCreditsRatesIssue[]) => void;
 
 export class PaymentMethodCatalog {
   private readonly order: string;
-  private readonly siteId?: string;
+  private readonly siteId: string;
+  private readonly onConsumerCreditsDiscarded?: ConsumerCreditsDiscardListener;
 
-  constructor(paymentMethodsOrder?: string, siteId?: string) {
+  constructor(
+    paymentMethodsOrder?: string,
+    siteId?: string,
+    onConsumerCreditsDiscarded?: ConsumerCreditsDiscardListener,
+  ) {
     this.order = paymentMethodsOrder || PAYMENT_METHODS_ORDER_TYPE_CARDS_FIRST;
-    this.siteId = siteId;
+    this.siteId = (siteId ?? '').toUpperCase();
+    this.onConsumerCreditsDiscarded = onConsumerCreditsDiscarded;
   }
 
   reorderAccountPaymentMethods(accountPaymentMethods: PaymentMethod[]): PaymentMethod[] {
     const limitedCards = this.limitCardOptions(accountPaymentMethods);
     const accountMoneyOption = accountPaymentMethods.find((pm) => isAccountMoney(pm));
-    // Chile has no approved per-installment legal hint/rate content yet (the hint builder
-    // returns '' for that site) — keep Consumer Credits out of the list rather than show
-    // it without the required disclosure.
-    const consumerCreditsOption =
-      this.siteId?.toUpperCase() === CHILE_ACCRONYM
-        ? undefined
-        : accountPaymentMethods.find((pm) => isConsumerCredits(pm));
+    const consumerCreditsOption = this.eligibleConsumerCredits(
+      accountPaymentMethods.find((pm) => isConsumerCredits(pm)),
+    );
 
     const isAccountMoneyFirst =
       this.order === PAYMENT_METHODS_ORDER_TYPE_ACCOUNT_MONEY_FIRST && !!accountMoneyOption;
@@ -53,6 +60,23 @@ export class PaymentMethodCatalog {
       : [...limitedCards, moneySpecializedOptions];
 
     return result.flat();
+  }
+
+  /**
+   * MLC requires complete installments for the rate disclosure; other sites keep the SDK offer as is.
+   */
+  private eligibleConsumerCredits(
+    consumerCreditsOption: ConsumerCreditsPaymentMethod | undefined,
+  ): ConsumerCreditsPaymentMethod | undefined {
+    if (!consumerCreditsOption || this.siteId !== CHILE_ACCRONYM) {
+      return consumerCreditsOption;
+    }
+    const issues = findMlcCreditsRatesIssues(consumerCreditsOption.installments);
+    if (issues.length === 0) {
+      return consumerCreditsOption;
+    }
+    this.onConsumerCreditsDiscarded?.(issues);
+    return undefined;
   }
 
   /** Caps card-type methods (credit, debit, prepaid) at MAX_CREDIT_CARDS (RN-1). */

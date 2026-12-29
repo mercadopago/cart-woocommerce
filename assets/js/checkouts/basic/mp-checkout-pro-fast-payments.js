@@ -11,7 +11,8 @@
  *
  * Lifecycle of the Mercado Pago row:
  * 1. Inert unless the server rendered the decision loader (BasicGateway::isFastPaymentsEnabled():
- *    card gateway and Super Token available).
+ *    Super Token available; the card row may be off). Without the card row on the page, the server
+ *    also renders this row's own list element (SELECTORS.ownHost), kept hidden inside the row's box.
  * 2. The selected row shows loading during its applicable decision. The A/B arm is drawn only
  *    after eligibility; known control keeps conventional Checkout Pro. Resource availability and
  *    cart fees are separate from an account-methods request. Pro waits at most 30 seconds per
@@ -177,6 +178,9 @@ class MPCheckoutProFastPayments {
     customRadio: '#payment_method_woo-mercado-pago-custom',
     basicBox: 'div.payment_box.payment_method_woo-mercado-pago-basic',
     customBox: 'div.payment_box.payment_method_woo-mercado-pago-custom',
+    // Rendered by basic-checkout-container.php only when the card row is not on the page.
+    ownHost: '[data-fp-cho-pro-host]',
+    ownList: '[data-fp-cho-pro-host] > :first-child',
     stMethod: '.mp-super-token-payment-method',
     stNewCardAccordion: '.mp-super-token-payment-method__accordion',
     stOtherBlock: '.mp-super-token-block--other-mp',
@@ -269,6 +273,7 @@ class MPCheckoutProFastPayments {
     this.decisionStartedAt = null;
     this.ab = new MPCheckoutProFastPaymentsAb({ win });
     this.hostObserver = null;
+    this.hostVisibilityObserver = null;
     this.hostedBlockTitles = new Map();
     // Card form loaders hidden while hosted, with the state the card row had given them.
     this.cardFormLoaderStates = new Map();
@@ -319,6 +324,15 @@ class MPCheckoutProFastPayments {
     return this.element(MPCheckoutProFastPayments.SELECTORS.basicBox);
   }
 
+  /**
+   * The element the runtime renders the saved methods into: the card row's payment box or, without
+   * that row, this row's own list (found through its host: the runtime renames its id on reset).
+   */
+  listBox() {
+    return this.element(MPCheckoutProFastPayments.SELECTORS.customBox)
+      ?? this.element(MPCheckoutProFastPayments.SELECTORS.ownList);
+  }
+
   isBasicSelected() {
     return !!this.element(MPCheckoutProFastPayments.SELECTORS.basicRadio)?.checked;
   }
@@ -330,6 +344,10 @@ class MPCheckoutProFastPayments {
 
   currentAmount() {
     try {
+      if (this.orderPay) {
+        const amount = this.element(this.formSelector())?.querySelector('#mp-amount')?.dataset.mpFastPaymentsOrderPayAmount;
+        if (amount) return amount;
+      }
       return this.runtime().custom?.cardForm?.getAmount?.() ?? null;
     } catch (error) {
       return null;
@@ -466,6 +484,11 @@ class MPCheckoutProFastPayments {
     return defaultMessage;
   }
 
+  /** Every submit this row refuses (Classic, Order Pay and Blocks) is counted with its reason. */
+  reportSubmissionBlocked(reason) {
+    this.sendMetric('MP_CHO_PRO_FAST_PAYMENTS_SUBMIT_BLOCKED', reason);
+  }
+
   showSubmissionError(reason) {
     const message = this.submissionErrorMessage(reason);
     if (!message) return;
@@ -504,7 +527,7 @@ class MPCheckoutProFastPayments {
   }
 
   presentationHost() {
-    return this.element(MPCheckoutProFastPayments.SELECTORS.customBox);
+    return this.listBox();
   }
 
   markPresentation(host, loadedAs, checkoutRow = 'chopro') {
@@ -1076,13 +1099,71 @@ class MPCheckoutProFastPayments {
       return;
     }
 
-    row.appendChild(customBox);
-    this.$(basicBox).stop(true, true).hide();
+    const ownHost = customBox.closest(MPCheckoutProFastPayments.SELECTORS.ownHost);
+    ownHost?.style.removeProperty('display');
+    row.appendChild(ownHost ?? customBox);
+    this.showHostedList(customBox, basicBox);
     this.setRowLoading(basicBox, false);
     basicBox.classList.add(MPCheckoutProFastPayments.CLASSES.decided);
+    this.decorateHost(customBox, animate);
+    this.observeHostVisibility(customBox, basicBox);
+  }
+
+  /** The decision's display: the Checkout Pro box hidden, the hosted list shown. */
+  showHostedList(customBox, basicBox) {
+    // End any running slide first: jumping to its end applies its own display, overwritten here.
+    this.$(basicBox).stop(true, true).hide();
     this.$(customBox).stop(true, true);
     customBox.style.setProperty('display', 'flex', 'important');
-    this.decorateHost(customBox, animate);
+  }
+
+  /**
+   * Inline styles only: they are what this row owns and writes, so a restoration always ends shown
+   * and its own mutations never restore again. Inline `!important` already wins over theme rules.
+   */
+  isHostedListShown(customBox, basicBox) {
+    if (this.$(customBox).is(':animated') || this.$(basicBox).is(':animated')) return false;
+    return basicBox.style.display === 'none'
+      && customBox.style.getPropertyValue('display') === 'flex'
+      && customBox.style.getPropertyPriority('display') === 'important';
+  }
+
+  /**
+   * WooCommerce (checkout.js payment_method_selected) slides the payment boxes on a click on the
+   * radio that is already checked: it hides the visible boxes (this list) and shows the box of the
+   * checked row (the hidden Checkout Pro box). The method did not change, so it announces nothing
+   * and stops the click's propagation. Watch the boxes' display instead of the click: the observer
+   * runs right after that handler, before the page is painted.
+   */
+  observeHostVisibility(customBox, basicBox) {
+    this.stopObservingHostVisibility();
+    const Observer = this.window.MutationObserver;
+    if (!Observer) return;
+
+    this.hostVisibilityObserver = new Observer(() => this.restoreHostedList('reselect'));
+    [customBox, basicBox].forEach((node) => {
+      this.hostVisibilityObserver.observe(node, { attributes: true, attributeFilter: ['style'] });
+    });
+  }
+
+  stopObservingHostVisibility() {
+    this.hostVisibilityObserver?.disconnect();
+    this.hostVisibilityObserver = null;
+  }
+
+  /**
+   * The row is still selected but another script swapped its boxes: show the list again, as the
+   * card row keeps its own list on screen. Idempotent: this method's own writes find the list shown.
+   */
+  restoreHostedList(cause) {
+    const customBox = this.hostBox();
+    const basicBox = this.basicBox();
+    if (!customBox || !basicBox || !this.isBasicSelected()) return false;
+    if (this.isHostedListShown(customBox, basicBox)) return false;
+
+    this.showHostedList(customBox, basicBox);
+    this.sendMetric('MP_CHO_PRO_FAST_PAYMENTS_HOST_RESTORED', cause);
+    return true;
   }
 
   /**
@@ -1117,9 +1198,22 @@ class MPCheckoutProFastPayments {
     if (this.state.choice === MPCheckoutProFastPayments.CHOICE_CHECKOUT_PRO) this.setOtherSelected(true);
   }
 
-  /** Another row was picked (or Fast Payments is not shown): give the list back to the card row. */
+  /**
+   * Another row was picked (or Fast Payments is not shown): give the list back to the card row, or
+   * hide this row's own list inside its box again.
+   */
   unhost() {
     const customBox = this.hostBox();
+    const ownHost = customBox?.closest(MPCheckoutProFastPayments.SELECTORS.ownHost);
+    if (ownHost) {
+      this.undecorateHost(customBox);
+      this.$(customBox).stop(true, true);
+      customBox.style.setProperty('display', 'none', 'important');
+      ownHost.style.setProperty('display', 'none');
+      this.basicBox()?.appendChild(ownHost);
+      return;
+    }
+
     const customRadio = this.element(MPCheckoutProFastPayments.SELECTORS.customRadio);
     const customRow = customRadio?.closest('li');
     if (!customBox || !customRow) return;
@@ -1141,6 +1235,7 @@ class MPCheckoutProFastPayments {
   /** Reverts decorateHost(): the list goes back to its card-row shape. */
   undecorateHost(customBox) {
     this.stopObservingHost();
+    this.stopObservingHostVisibility();
     this.hostedBlockTitles.forEach(({ title, text, label }, block) => {
       title.textContent = text;
       if (label === null) block.removeAttribute('aria-label');
@@ -1161,7 +1256,7 @@ class MPCheckoutProFastPayments {
     if (generation !== this.state.generation || !this.isBasicSelected()) return;
     if (this.expireDecisionIfOverdue()) return;
 
-    const customBox = this.element(MPCheckoutProFastPayments.SELECTORS.customBox);
+    const customBox = this.listBox();
     const basicBox = this.basicBox();
     if (!customBox || !basicBox) {
       this.decideCheckoutPro('missing_box');
@@ -1182,7 +1277,7 @@ class MPCheckoutProFastPayments {
       this.reportEligibility('eligible');
       this.exposeEligible(generation, () => {
         // Re-read: the section may have been replaced while the arm was resolved.
-        const box = this.element(MPCheckoutProFastPayments.SELECTORS.customBox);
+        const box = this.listBox();
         const row = this.basicBox();
         if (box && row && this.isBasicSelected()) this.decideFastPayments(box, row, true);
       });
@@ -1215,7 +1310,7 @@ class MPCheckoutProFastPayments {
     if (this.checkoutUpdating) return;
 
     const email = this.buyerEmail();
-    if (!this.element(MPCheckoutProFastPayments.SELECTORS.customBox) || !email) {
+    if (!this.listBox() || !email) {
       this.notEligible(email ? 'missing_custom_gateway' : '', 'no_email');
       return;
     }
@@ -1475,7 +1570,7 @@ class MPCheckoutProFastPayments {
       return;
     }
 
-    const customBox = this.element(MPCheckoutProFastPayments.SELECTORS.customBox);
+    const customBox = this.listBox();
     const trigger = this.runtime().trigger;
     if (!trigger || !customBox) {
       this.startDecision();
@@ -1673,8 +1768,13 @@ class MPCheckoutProFastPayments {
     // through its existing decision for every non-control state checked by submissionError(),
     // including an inactive/missing experiment. The runtime still owns e-mail/session reloads.
     if (this.isEnabledForRow() && !this.isControl()) this.onBuyerEmailChanged();
+    // Last defence for a swap the observer could not see (no MutationObserver, or a swap in the
+    // same task as this submit): the buyer sees the list, its message and the chosen method before
+    // anything is refused or authorized.
+    if (this.isHosted()) this.restoreHostedList('submit');
     const error = this.submissionError();
     if (error) {
+      this.reportSubmissionBlocked(error);
       this.showSubmissionError(error);
       return false;
     }

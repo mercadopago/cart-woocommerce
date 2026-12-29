@@ -66,14 +66,17 @@ class PixOrderStatusLock
         $name = $this->name($orderId);
 
         if (isset(self::$held[$name])) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The busy code signals lock contention to the order status handler.
             throw new OrderStatusLockException(OrderStatusLockException::REASON_BUSY);
         }
 
         $acquired = $this->scalar('SELECT GET_LOCK(%s, ' . max(0, $waitSeconds) . ')', $name);
         if ($acquired === null) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The unavailable code signals a failed database lock request.
             throw new OrderStatusLockException(OrderStatusLockException::REASON_UNAVAILABLE);
         }
         if ((string) $acquired !== '1') {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The busy code instructs the caller to retry acquisition.
             throw new OrderStatusLockException(OrderStatusLockException::REASON_BUSY);
         }
 
@@ -81,6 +84,7 @@ class PixOrderStatusLock
         if (!is_numeric($connectionId)) {
             // Cannot prove ownership later: give the lock back and refuse to enter the critical section.
             $this->scalar('SELECT RELEASE_LOCK(%s)', $name);
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The unavailable code signals that the database connection cannot prove ownership.
             throw new OrderStatusLockException(OrderStatusLockException::REASON_UNAVAILABLE);
         }
 
@@ -100,6 +104,7 @@ class PixOrderStatusLock
         $owner = $this->scalar('SELECT IS_USED_LOCK(%s)', $lock['name']);
 
         if (!is_numeric($owner) || (int) $owner !== $lock['connection_id']) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The lost code stops a write after the lock owner changes.
             throw new OrderStatusLockException(OrderStatusLockException::REASON_LOST);
         }
     }

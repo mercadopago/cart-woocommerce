@@ -19,10 +19,10 @@ if (!defined('ABSPATH')) {
 
 <script>
     window.addEventListener('load', function() {
-        window.mp = new MercadoPago('<?= esc_html($public_key); ?>');
+        window.mp = new MercadoPago('<?php echo esc_html($public_key); ?>');
         window.checkout = window.mp.checkout({
             preference: {
-                id: '<?= esc_html($preference_id); ?>'
+                id: '<?php echo esc_html($preference_id); ?>'
             },
             autoOpen: true,
         });
@@ -31,10 +31,10 @@ if (!defined('ABSPATH')) {
 
 <div style="margin-bottom: 24px">
     <a id="submit-payment" href="#" onclick="checkout.open()" class="button alt">
-        <?= esc_html($pay_with_mp_title); ?>
+        <?php echo esc_html($pay_with_mp_title); ?>
     </a>
 
-    <a class="button cancel" href="<?= esc_url($cancel_url); ?>">
-        <?= esc_html($cancel_url_text); ?>
+    <a class="button cancel" href="<?php echo esc_url($cancel_url); ?>">
+        <?php echo esc_html($cancel_url_text); ?>
     </a>
 </div>

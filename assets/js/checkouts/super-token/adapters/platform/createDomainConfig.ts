@@ -7,6 +7,7 @@
  */
 
 import type { SuperTokenDomainConfig } from '@super-token/core/config';
+import { MLC_CONSUMER_CREDITS_HINT_COPY } from '@super-token/adapters/platform/resolveMlcCopy';
 
 /**
  * The subset of `wc_mercadopago_supertoken_bundle_params` the domain config is built from.
@@ -46,6 +47,9 @@ export interface SuperTokenDomainParams {
   no_iva_text: string;
   tna_mlm_text: string;
   system_amortization_mlm_text: string;
+  cae_mlc_text?: string;
+  interest_rate_mlc_text?: string;
+  total_cost_mlc_text?: string;
   cftea_mla_text: string;
   tna_mla_text: string;
   tea_mla_text: string;
@@ -97,6 +101,9 @@ export function createDomainConfig(
         noIvaMlm: params.no_iva_text ?? '',
         tnaMlm: params.tna_mlm_text ?? '',
         systemAmortizationMlm: params.system_amortization_mlm_text ?? '',
+        caeMlc: params.cae_mlc_text || MLC_CONSUMER_CREDITS_HINT_COPY.cae_mlc_text,
+        interestRateMlc: params.interest_rate_mlc_text || MLC_CONSUMER_CREDITS_HINT_COPY.interest_rate_mlc_text,
+        totalCostMlc: params.total_cost_mlc_text || MLC_CONSUMER_CREDITS_HINT_COPY.total_cost_mlc_text,
         cfteaMla: params.cftea_mla_text ?? '',
         tnaMla: params.tna_mla_text ?? '',
         teaMla: params.tea_mla_text ?? '',

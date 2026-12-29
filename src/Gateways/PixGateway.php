@@ -41,6 +41,7 @@ use MercadoPago\Woocommerce\SmartPix\Adapters\Telemetry\SmartPixTerminalObservat
 use MercadoPago\Woocommerce\SmartPix\Adapters\Http\RealSmartPixOrderClient;
 use MercadoPago\Woocommerce\SmartPix\Adapters\Telemetry\SmartPixEnvironment;
 use MercadoPago\Woocommerce\Order\OrderMetadata;
+use MercadoPago\Woocommerce\Order\TransactionResolver;
 use MercadoPago\Woocommerce\Api\Http\WordPressHttpClient;
 use MercadoPago\Woocommerce\Helpers\Requester;
 use MercadoPago\Woocommerce\Hooks\OrderMeta;
@@ -948,7 +949,7 @@ class PixGateway extends AbstractGateway
                 'public/order/pix-order-received-image.php',
                 [
                     'qr_code'              => $qrCode,
-                    'expiration_date'      => $expirationDate,
+                    'expiration_date'      => $this->expirationLabel((string) $expirationDate),
                     'expiration_date_text' => $this->storeTranslations['expiration_date_text'],
                     'qr_code_image'        => $qrCodeImage,
                 ]
@@ -1151,7 +1152,7 @@ class PixGateway extends AbstractGateway
                 'text_amount'         => $this->storeTranslations['text_amount'],
                 'text_scan_qr'        => $this->storeTranslations['text_scan_qr'],
                 'text_time_qr_one'    => $this->storeTranslations['expiration_date_text'],
-                'qr_date_expiration'  => $this->getCheckoutExpirationDate(),
+                'qr_date_expiration'  => $this->expirationLabel($this->getCheckoutExpirationDate()),
                 'text_description_qr' => $this->storeTranslations['text_description_qr'],
                 'qr_code'             => $qrCode,
                 'text_button'         => $this->storeTranslations['text_button'],
@@ -1346,6 +1347,11 @@ class PixGateway extends AbstractGateway
         try {
             $this->validateNonce();
             $order = $this->getOrderFromRequest();
+            $order->read_meta_data(true);
+            if (TransactionResolver::hasOrdersContext($order)) {
+                wp_send_json_error(['message' => 'Failed to get payment status'], 409);
+                throw new Exception('Pix status requires a Payments transaction');
+            }
         } catch (Exception $e) {
             throw new ResponseStatusException('Unable to check Pix payment status');
         }
@@ -1423,6 +1429,7 @@ class PixGateway extends AbstractGateway
             // Telemetry must never prevent the 403 that blocks the request.
         }
         wp_send_json_error(['message' => 'Forbidden'], 403);
+        // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The 403 JSON response is already sent; this fixed request reason guards against returning.
         throw new Exception('Pix status request rejected: ' . $reason);
     }
 
@@ -1533,6 +1540,16 @@ class PixGateway extends AbstractGateway
     protected function smartPixLegacyPaymentNotice(): SmartPixLegacyPaymentNotice
     {
         return SmartPixLegacyPaymentNotice::fromPlugin();
+    }
+
+    private function expirationLabel(string $period): string
+    {
+        if ($period === self::CHECKOUT_EXPIRATION_DATE_DEFAULT) {
+            return __('30 minutes', 'woocommerce-mercadopago');
+        }
+
+        $key = 'expiration_date_options_' . str_replace(' ', '_', $period);
+        return $this->adminTranslations[$key] ?? $period;
     }
 
     /**

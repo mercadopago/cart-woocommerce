@@ -26,10 +26,10 @@ export interface SecurityCodeSettings {
 
 export interface Installment {
   installments: number;
-  installment_amount: number;
+  installment_amount: number | string;
   installment_rate: number;
   installment_rate_collector: string[];
-  total_amount: number;
+  total_amount: number | string;
   labels?: string[];
   consumer_credits?: { conditions: unknown };
   /** IOF amount in BRL — MLB + digital_currency only. */

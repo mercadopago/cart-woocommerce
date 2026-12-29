@@ -4,17 +4,83 @@ namespace MercadoPago\Woocommerce\Tests\Helpers;
 
 use MercadoPago\Woocommerce\Configs\Seller;
 use MercadoPago\Woocommerce\Helpers\Country;
+use MercadoPago\Woocommerce\Gateways\BasicGateway;
+use MercadoPago\Woocommerce\Gateways\CreditsGateway;
+use MercadoPago\Woocommerce\Gateways\CustomGateway;
+use MercadoPago\Woocommerce\Gateways\PixGateway;
+use MercadoPago\Woocommerce\Gateways\PseGateway;
+use MercadoPago\Woocommerce\Gateways\TicketGateway;
+use MercadoPago\Woocommerce\Gateways\YapeGateway;
 use Mockery;
 use PHPUnit\Framework\TestCase;
+use WP_Mock;
 
 class CountryTest extends TestCase
 {
-    // private Country $country;
+    public function setUp(): void
+    {
+        WP_Mock::setUp();
+    }
 
-    // public function setUp(): void
-    // {
-    //     $this->country = new Country(Mockery::mock(Seller::class));
-    // }
+    public function tearDown(): void
+    {
+        WP_Mock::tearDown();
+        Mockery::close();
+    }
+
+    /** @dataProvider pluginLanguages */
+    public function testLanguageSupportUsesTheWordpressLocale(string $locale, bool $supported): void
+    {
+        WP_Mock::userFunction('get_locale')->once()->withNoArgs()->andReturn($locale);
+        $country = new Country(Mockery::mock(Seller::class));
+
+        $this->assertSame($supported, $country->isLanguageSupportedByPlugin());
+    }
+
+    public function pluginLanguages(): array
+    {
+        return [
+            'Argentina' => ['es_AR', true],
+            'Chile' => ['es_CL', true],
+            'Colombia' => ['es_CO', true],
+            'Mexico' => ['es_MX', true],
+            'Peru' => ['es_PE', true],
+            'Uruguay' => ['es_UY', true],
+            'Brazil' => ['pt_BR', true],
+            'English' => ['en_US', true],
+            'Spain' => ['es_ES', true],
+            'unsupported locale' => ['fr_FR', false],
+            'language without region' => ['pt', false],
+        ];
+    }
+
+    /** @dataProvider countryGatewayOrders */
+    public function testGatewayOrderPreservesEachMarketAndTheFallback(string $siteId, array $expected): void
+    {
+        $seller = Mockery::mock(Seller::class);
+        $seller->shouldReceive('getSiteId')->once()->withNoArgs()->andReturn($siteId);
+        if ($siteId === '') {
+            WP_Mock::userFunction('get_option')->once()->with('woocommerce_default_country', '')->andReturn('US:CA');
+        } else {
+            WP_Mock::userFunction('get_option')->never();
+        }
+
+        $this->assertSame($expected, (new Country($seller))->getGatewayOrder());
+    }
+
+    public function countryGatewayOrders(): array
+    {
+        return [
+            'MLA' => ['MLA', [BasicGateway::class, CustomGateway::class, TicketGateway::class, CreditsGateway::class]],
+            'MLB' => ['MLB', [CustomGateway::class, PixGateway::class, TicketGateway::class, BasicGateway::class, CreditsGateway::class]],
+            'MLC' => ['MLC', [BasicGateway::class, CustomGateway::class, TicketGateway::class]],
+            'MCO' => ['MCO', [BasicGateway::class, CustomGateway::class, TicketGateway::class, PseGateway::class]],
+            'MLM' => ['MLM', [BasicGateway::class, CustomGateway::class, TicketGateway::class, CreditsGateway::class]],
+            'MPE' => ['MPE', [CustomGateway::class, YapeGateway::class, TicketGateway::class, BasicGateway::class]],
+            'MLU' => ['MLU', [BasicGateway::class, CustomGateway::class, TicketGateway::class]],
+            'unconfigured seller uses WC fallback' => ['', [BasicGateway::class, CustomGateway::class, CreditsGateway::class, PixGateway::class, PseGateway::class, TicketGateway::class]],
+        ];
+    }
 
     /**
      * @dataProvider siteIdCountryCodeList

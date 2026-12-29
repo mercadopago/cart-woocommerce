@@ -8,6 +8,33 @@ const DependencyExtractionWebpackPlugin = require( '@woocommerce/dependency-extr
 // Blocks build (build:webpack) does not set this and stays minified.
 const superTokenHandOff = !! process.env.ST_UNMINIFIED;
 
+if ( ! superTokenHandOff ) {
+  // WordPress 6.3 provides wp-element but no react-jsx-runtime script handle.
+  // Compile block JSX against the createElement and Fragment of the host React.
+  const babelLoader = defaultConfig.module?.rules?.flatMap( (rule) => rule?.use || [] )
+    .find( (entry) => entry?.loader === require.resolve( 'babel-loader' ) );
+  if ( ! babelLoader?.options || typeof babelLoader.options !== 'object' ) {
+    throw new Error( 'Blocks JSX requires babel-loader with an options object in the @wordpress/scripts webpack configuration.' );
+  }
+  babelLoader.options.overrides = [
+    ...( babelLoader.options.overrides || [] ),
+    {
+      test: path.resolve( __dirname, 'assets/js/blocks' ),
+      plugins: [
+        [ '@wordpress/babel-plugin-import-jsx-pragma', {
+          source: '@wordpress/element',
+          scopeVariable: 'createElement',
+          scopeVariableFrag: 'Fragment',
+          isDefault: false,
+        } ],
+        [ '@babel/plugin-transform-react-jsx', {
+          runtime: 'classic', pragma: 'createElement', pragmaFrag: 'Fragment',
+        } ],
+      ],
+    },
+  ];
+}
+
 module.exports = {
   ...defaultConfig,
   ...( superTokenHandOff && { devtool: false } ),

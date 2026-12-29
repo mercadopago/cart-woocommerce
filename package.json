@@ -1,7 +1,7 @@
 {
   "name": "woocommerce-mercadopago",
   "description": "Woocommerce MercadoPago Payment Gateway",
-  "version": "8.11.2",
+  "version": "8.12.0",
   "main": "main.js",
   "repository": {
     "type": "git",
@@ -24,7 +24,7 @@
     "postbuild:super-token:webpack": "cp index.php build/super-token",
     "postbuild:webpack": "cp index.php build",
     "type-check": "tsc --noEmit",
-    "lint": "eslint assets/**/*.js assets/**/*.ts scripts/quality-core.js scripts/quality-gate.js \"scripts/quality/**/*.js\" \"tooling-tests/quality-gate/**/*.cjs\" --no-error-on-unmatched-pattern",
+    "lint": "eslint assets/**/*.js assets/**/*.ts bin/check-plugin-zip.js webpack.config.js scripts/quality-core.js scripts/quality-gate.js \"scripts/quality/**/*.js\" \"tooling-tests/quality-gate/**/*.cjs\" --no-error-on-unmatched-pattern",
     "lint:fix": "eslint assets/**/*.js assets/**/*.ts --fix",
     "lint:css": "stylelint \"assets/css/checkouts/super-token/**/*.scss\"",
     "verify:super-token:scss": "node scripts/verify-super-token-scss-equivalence.js",
@@ -50,6 +50,7 @@
     "quality:doctor": "node scripts/quality/doctor.js"
   },
   "devDependencies": {
+    "@babel/plugin-transform-react-jsx": "^7.25.9",
     "@babel/preset-env": "^7.28.5",
     "@babel/preset-typescript": "^7.26.0",
     "@eslint/js": "^9.20.0",
@@ -58,6 +59,7 @@
     "@typescript-eslint/parser": "^6.21.0",
     "@woocommerce/dependency-extraction-webpack-plugin": "^3.1.0",
     "@woocommerce/eslint-plugin": "^2.3.0",
+    "@wordpress/babel-plugin-import-jsx-pragma": "^4.41.0",
     "@wordpress/scripts": "^30.11.0",
     "ajv": "^8.20.0",
     "babel-jest": "^30.2.0",

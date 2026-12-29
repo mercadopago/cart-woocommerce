@@ -23,7 +23,7 @@ function loadCartUpdateHelper(context) {
 
   const wrapped =
     source +
-    '\n({ addDiscountAndCommission, formatCartAmount, handleCartTotalChange, removeDiscountAndCommission });';
+    '\n({ addDiscountAndCommission, formatCartAmount, handleCartTotalChange, readFastPaymentsCartAmount, removeDiscountAndCommission });';
 
   const script = new vm.Script(wrapped, { filename: CART_UPDATE_HELPER_PATH });
 
@@ -101,6 +101,27 @@ describe('cart-update.helper', () => {
   // -------------------------------------------------------------------------
   // addDiscountAndCommission
   // -------------------------------------------------------------------------
+  describe('readFastPaymentsCartAmount', () => {
+    const cart = (quote) => ({ extensions: { mercadopago_fast_payments: quote } });
+
+    it('GIVEN the server quote for the current cart total WHEN read THEN returns its rounded amount', () => {
+      load();
+
+      expect(helper.readFastPaymentsCartAmount(cart({ cart_total: '3113', amount: '15.57' }), 3113)).toBe('15.57');
+      expect(helper.readFastPaymentsCartAmount(cart({ cart_total: '3113', amount: '16' }), 3113)).toBe('16');
+    });
+
+    it('GIVEN a quote of an older total, a missing quote or a malformed amount WHEN read THEN returns null', () => {
+      load();
+
+      expect(helper.readFastPaymentsCartAmount(cart({ cart_total: '3000', amount: '15.00' }), 3113)).toBeNull();
+      expect(helper.readFastPaymentsCartAmount({}, 3113)).toBeNull();
+      expect(helper.readFastPaymentsCartAmount(undefined, 3113)).toBeNull();
+      expect(helper.readFastPaymentsCartAmount(cart({ cart_total: '3113', amount: 15.57 }), 3113)).toBeNull();
+      expect(helper.readFastPaymentsCartAmount(cart({ cart_total: '3113', amount: '15.5' }), 3113)).toBeNull();
+    });
+  });
+
   describe('addDiscountAndCommission', () => {
     it('GIVEN a callback and a gateway WHEN called THEN forwards an "add" action payload and returns the callback result', () => {
       // GIVEN
@@ -144,18 +165,30 @@ describe('cart-update.helper', () => {
   // handleCartTotalChange — happy path
   // -------------------------------------------------------------------------
   describe('handleCartTotalChange — happy path', () => {
+    it('keeps the refreshed Fast Payments amount available to payment setup', async () => {
+      document.body.innerHTML = '<div id="mercadopago-utilities"><input name="mercadopago_custom[amount]" value="100.00"></div>';
+      load();
+
+      await helper.handleCartTotalChange(3113, BRL, 0.5, '15.57');
+
+      const amount = document.querySelector('#mercadopago-utilities input');
+      expect(amount.value).toBe('100.00');
+      expect(amount.dataset.mpFastPaymentsBlocksAmount).toBe('15.57');
+      expect(windowMock.mpSuperTokenTriggerHandler.loadSuperToken).toHaveBeenCalledWith('15.57');
+    });
+
     it('GIVEN ready handlers WHEN the cart total changes THEN clears the error, reinitializes the card form and reloads SuperToken with the formatted amount', async () => {
       // GIVEN
       load();
 
       // WHEN
-      await helper.handleCartTotalChange(1000, BRL);
+      await helper.handleCartTotalChange(1000, BRL, 1, '10.00');
 
       // THEN
       expect(windowMock.mpSuperTokenPaymentMethods.hideSuperTokenError).toHaveBeenCalledTimes(1);
       expect(cardForm.createLoadSpinner).toHaveBeenCalledTimes(1);
       expect(cardForm.initCardForm).toHaveBeenCalledWith('10');
-      expect(windowMock.mpSuperTokenTriggerHandler.loadSuperToken).toHaveBeenCalledWith('10');
+      expect(windowMock.mpSuperTokenTriggerHandler.loadSuperToken).toHaveBeenCalledWith('10.00');
     });
 
     it('GIVEN the flow finishes WHEN it settles THEN removes the load spinner only after the configured delay', async () => {
@@ -181,11 +214,11 @@ describe('cart-update.helper', () => {
       load();
 
       // WHEN — 1000 minor units => "10.00", ratio 2 => "20"
-      await helper.handleCartTotalChange(1000, BRL, 2);
+      await helper.handleCartTotalChange(1000, BRL, 2, '20.00');
 
       // THEN
       expect(cardForm.initCardForm).toHaveBeenCalledWith('20');
-      expect(windowMock.mpSuperTokenTriggerHandler.loadSuperToken).toHaveBeenCalledWith('20');
+      expect(windowMock.mpSuperTokenTriggerHandler.loadSuperToken).toHaveBeenCalledWith('20.00');
     });
 
     it('GIVEN a non-positive currencyRatio WHEN the cart total changes THEN keeps the unscaled formatted amount', async () => {
@@ -366,25 +399,9 @@ describe('cart-update.helper', () => {
   });
 });
 
-const path = require('path');
-
-const helperPath = path.resolve(__dirname, '../../../../assets/js/blocks/helpers/cart-update.helper.js');
-
+// Same loader (and script text) as above, so coverage of every suite maps to one script.
 function loadHelper(ctx) {
-  const src = fs.readFileSync(helperPath, 'utf8').replace(/^export\s+\{[^}]+\};?\s*$/m, '');
-  const script = new vm.Script(src + '\n({ handleCartTotalChange, addDiscountAndCommission, removeDiscountAndCommission });', { filename: CART_UPDATE_HELPER_PATH });
-  return script.runInNewContext({
-    window: global.window,
-    document: global.document,
-    console: global.console,
-    setTimeout: global.setTimeout,
-    Promise: global.Promise,
-    parseFloat: global.parseFloat,
-    String: global.String,
-    Number: global.Number,
-    Math: global.Math,
-    sendMetric: ctx.sendMetric,
-  });
+  return loadCartUpdateHelper({ window: global.window, sendMetric: ctx.sendMetric });
 }
 
 describe('handleCartTotalChange — lock + queue', () => {

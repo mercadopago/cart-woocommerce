@@ -16,15 +16,15 @@ if (!defined('ABSPATH')) {
 
 <tr>
     <td class="label">
-        <?= wp_kses_post(wc_help_tip($tip)) ?>
-        <?= esc_html($title) ?>
+        <?php echo wp_kses_post(wc_help_tip($tip)) ?>
+        <?php echo esc_html($title) ?>
     </td>
 
     <td></td>
 
     <td class="total">
         <span class="amount">
-            <?= wp_kses_post($value) ?>
+            <?php echo wp_kses_post($value) ?>
         </span>
     </td>
 </tr>

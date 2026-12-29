@@ -631,4 +631,118 @@ class OrderStatusPixTest extends TestCase
         $this->assertSame(0, $order->paymentCompleteCalls);
         $this->assertSame([], $order->notes);
     }
+
+    public function testCheckpointSaveFailureIsRepairedWithoutRepeatingThePersistedCompletion(): void
+    {
+        $persisted = (object) ['state' => [], 'completions' => 0, 'failCheckpoint' => true];
+        $order = new class ($persisted) extends WC_Order {
+            private \stdClass $persisted;
+            public function __construct(\stdClass $persisted)
+            {
+                parent::__construct();
+                $this->persisted = $persisted;
+                $this->persisted->state = $this->state;
+            }
+            public function payment_complete($transaction_id = '')
+            {
+                $result = parent::payment_complete($transaction_id);
+                $this->persisted->completions++;
+                $this->save();
+                return $result;
+            }
+            public function save()
+            {
+                if ($this->persisted->failCheckpoint && $this->state['flag'] === '1') {
+                    $this->persisted->failCheckpoint = false;
+                    throw new \RuntimeException('WooCommerce metadata write failed');
+                }
+                $this->persisted->state = $this->state;
+                return $this->get_id();
+            }
+            public function apply_changes() {}
+            public function set_object_read($read) {}
+            public function read_meta_data($force) {}
+            public function get_data_store()
+            {
+                return new class ($this->persisted) {
+                    private \stdClass $persisted;
+                    public function __construct(\stdClass $persisted)
+                    {
+                        $this->persisted = $persisted;
+                    }
+                    public function read($order)
+                    {
+                        $order->state = $this->persisted->state;
+                    }
+                };
+            }
+        };
+        WP_Mock::userFunction('clean_post_cache')->with(28)->andReturn(null);
+        WP_Mock::userFunction('wp_cache_delete')->andReturn(true);
+        WP_Mock::onFilter('woocommerce_payment_complete_order_status')->with('processing', 28, $order)->reply('processing');
+        $database = Mockery::mock(\stdClass::class);
+        $database->prefix = 'wp_';
+        $database->shouldReceive('prepare')->andReturnUsing(static function ($sql) { return $sql; });
+        $database->shouldReceive('get_var')->with(Mockery::pattern('/GET_LOCK/'))->twice()->andReturn('1');
+        $database->shouldReceive('get_var')->with('SELECT CONNECTION_ID()')->twice()->andReturn('7');
+        $database->shouldReceive('get_var')->with(Mockery::pattern('/IS_USED_LOCK/'))->andReturn('7');
+        $database->shouldReceive('get_var')->with(Mockery::pattern('/RELEASE_LOCK/'))->twice()->andReturn('1');
+        $logs = $this->orderStatusArgs[4];
+        $logs->file->shouldReceive('error')->once()->with('pix_completion_partial_failure', OrderStatus::class, ['order_id' => 28]);
+        $args = $this->orderStatusArgs;
+        $args[1] = new OrderMetadata(new \MercadoPago\Woocommerce\Hooks\OrderMeta(), $logs);
+        $args[5] = new PixOrderStatusLock($database);
+        $args[6] = new FreshOrderReader();
+        $status = new OrderStatus(...$args);
+
+        try {
+            $status->processStatus('approved', ['id' => 1], $order, 'gw');
+            self::fail('Checkpoint persistence failure was hidden.');
+        } catch (PixCompletionException $failure) {
+            self::assertSame('Pix payment completion checkpoint failed', $failure->getMessage());
+            $fresh = (new FreshOrderReader())->readCopy($order);
+            self::assertNotSame($order, $fresh);
+            self::assertSame('processing', $fresh->get_status());
+            self::assertSame('', $fresh->get_meta('pix_payment_approved'));
+            self::assertSame(1, $persisted->completions);
+        }
+
+        self::assertTrue($status->processStatus('approved', ['id' => 1], $order, 'gw'));
+        $fresh = (new FreshOrderReader())->readCopy($order);
+        self::assertNotSame($order, $fresh);
+        self::assertSame('1', $fresh->get_meta('pix_payment_approved'));
+        self::assertSame(1, $persisted->completions);
+        self::assertSame(1, $order->paymentCompleteCalls);
+        self::assertFalse($status->isProcessingStatusInCurrentRequest(28));
+    }
+
+    public function testUnconfirmedDatabaseReleasePreservesTheCompletedPaymentAndReportsTheFailure(): void
+    {
+        $order = new \MercadoPago\Woocommerce\Tests\Order\Support\PaymentRaceOrder();
+        $order->method = 'woo-mercado-pago-pix';
+        WP_Mock::userFunction('clean_post_cache')->with(75)->andReturn(null);
+        WP_Mock::userFunction('wp_cache_delete')->andReturn(true);
+        WP_Mock::onFilter('woocommerce_payment_complete_order_status')->with('processing', 75, $order)->reply('processing');
+        $database = Mockery::mock(\stdClass::class);
+        $database->prefix = 'wp_';
+        $database->shouldReceive('prepare')->andReturnUsing(static function ($sql) { return $sql; });
+        $database->shouldReceive('get_var')->once()->with(Mockery::pattern('/GET_LOCK/'))->andReturn('1');
+        $database->shouldReceive('get_var')->once()->with('SELECT CONNECTION_ID()')->andReturn('7');
+        $database->shouldReceive('get_var')->with(Mockery::pattern('/IS_USED_LOCK/'))->andReturn('7');
+        $database->shouldReceive('get_var')->once()->with(Mockery::pattern('/RELEASE_LOCK/'))->andReturn(null);
+        $logs = $this->orderStatusArgs[4];
+        $logs->file->shouldReceive('error')->once()->with('pix_status_lock_release_failed', OrderStatus::class, ['order_id' => 75]);
+        $args = $this->orderStatusArgs;
+        $args[1] = new OrderMetadata(new \MercadoPago\Woocommerce\Hooks\OrderMeta(), $logs);
+        $args[5] = new PixOrderStatusLock($database);
+        $args[6] = new FreshOrderReader();
+        $status = new OrderStatus(...$args);
+
+        self::assertTrue($status->processStatus('approved', ['id' => 81], $order, 'gw'));
+
+        self::assertSame('processing', $order->status);
+        self::assertSame('1', $order->metadata['pix_payment_approved']);
+        self::assertSame(1, $order->completions);
+        self::assertFalse($status->isProcessingStatusInCurrentRequest(75));
+    }
 }

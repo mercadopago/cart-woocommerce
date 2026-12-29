@@ -1,10 +1,10 @@
-=== Mercado Pago payments for WooCommerce ===
+=== Mercado Pago ===
 Contributors: mercadopago
 Tags: ecommerce, mercadopago, woocommerce
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 8.11.2
+Stable tag: 8.12.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -101,7 +101,7 @@ Install the module in two different ways: automatically, from the “Plugins” 
 
 Automatic Installation by WordPress admin
 1. Access "Plugins" from the navigation side menu of your WordPress administrator.
-2. Once inside Plugins, click on 'Add New' and search for 'Mercado Pago payments for WooCommerce' in the WordPress Plugin list
+2. Once inside Plugins, click on 'Add New' and search for 'Mercado Pago' in the WordPress Plugin list.
 3. Click on "Install."
 
 Done! It will be in the "Installed Plugins" section and from there you can activate it.
@@ -134,13 +134,30 @@ Set up both the plugin and the checkouts you want to activate on your payment av
 
 Check out our <a href="https://www.mercadopago.com.br/developers/pt/plugins_sdks/plugins/official/woo-commerce/">official documentation</a> for more information on the specific fields to configure.
 
-= v8.11.2 (14/12/2026) =
+== Changelog ==
+
+= v8.12.0 (28/12/2026) =
+* Added
+
+- Eligible Mercado Crédito offers in Chile now show the applicable annual rate, monthly interest rate and total financing cost.
+
 * Fixed
-- Verify that Mercado Pago payments belong to the WooCommerce order and cover the amount due before marking the order as paid.
-- Keep order updates consistent after a refunded attempt, a switch from a declined card to Pix, or a change to the order reference prefix.
-- A Checkout Pro payment approved after an earlier refunded attempt now marks the order as paid instead of refunded.
-- Prevent refunds and rejected order updates based on truncated payment history, and show partial refunds correctly across multiple payment attempts.
-- The Pix payment page keeps checking the payment status after a temporary Mercado Pago outage.
-- Fixed an issue that could interrupt page loading and make the cart appear empty on some stores with Pix enabled.
+
+- Buyers can switch saved cards or retry a payment after an error and enter the security code again.
+- Saved payment methods stay visible when buyers reselect Checkout Pro. Eligible buyers can also use them when the store turns off its separate card payment option.
+- Fast Payments shows the order amount in Blocks and preserves the converted amount when buyers pay for an existing order.
+- For Mercado Crédito, buyers’ selected installments are kept if offer details are delayed or unavailable, and the due date stays tied to the current offer.
+- Pix QR codes show how long they are valid in the store’s language, on the order page and in emails.
+- Buyers see when an accepted Fast Payments transaction is still processing, with a notice available in Spanish. If confirmation arrives before checkout finishes, the checkout shows the confirmed result.
+- Repeated Fast Payments updates no longer reduce stock twice or register duplicate refunds.
+- Merchants can refund the verified remaining balance from the order screen and retry a Fast Payments refund after a confirmed rejection.
+- Refunds use the original payment currency and exchange rate. Fully refunded orders close even when rounding leaves a small difference, and partial refunds stay partial when a free item remains.
+- WooCommerce keeps paid orders and their receipts intact when updates arrive late or refer to another payment attempt, and preserves manual status changes when the original approval is reported again.
+- Merchants can see when a manual payment check is pending or has failed. WooCommerce protects accepted payments from premature cancellation and can recover the approved payment when a cancelled order is reopened or a dispute is resolved.
+- Improve payment method compatibility with the WooCommerce Blocks checkout and reduce delays after plugin activation.
+
+* Changed
+
+- The plugin’s rating link now opens the full WordPress.org reviews page.
 
 [See changelog for all versions](https://github.com/mercadopago/cart-woocommerce/blob/main/CHANGELOG.md).

@@ -205,6 +205,47 @@ class LegacyPaymentEvidenceTest extends TestCase
         ];
     }
 
+    /** @dataProvider notificationPaymentCounts */
+    public function testNotificationPaymentLimitIsCheckedBeforeLookingUpOrders(int $count, bool $resolved): void
+    {
+        $payments = [];
+        $query = ['relation' => 'OR'];
+        for ($id = 81; $id < 81 + $count; $id++) {
+            $payments[] = ['id' => $id];
+            $query[] = ['key' => '_mp_attempt_payment_' . hash('sha256', (string) $id), 'compare' => 'EXISTS'];
+        }
+        $lookups = [];
+        $order = $this->order;
+        WP_Mock::userFunction('wc_get_orders', [
+            'times' => $resolved ? 1 : 0,
+            'args' => [['limit' => 2, 'meta_query' => $query]],
+            'return' => static function (array $args) use (&$lookups, $order): array {
+                $lookups[] = $args;
+                return [$order];
+            },
+        ]);
+        if ($resolved) {
+            $this->order->shouldReceive('get_meta')->once()
+                ->with('_mp_attempt_payment_' . hash('sha256', '81'))
+                ->andReturn(['reference' => 'OLD-42', 'order_id' => '42']);
+        }
+
+        $found = \MercadoPago\Woocommerce\Order\PaymentAttempt::findOrderForNotification([
+            'external_reference' => 'OLD-42', 'payments' => $payments,
+        ]);
+
+        self::assertSame($resolved ? $this->order : null, $found);
+        self::assertSame($resolved ? [['limit' => 2, 'meta_query' => $query]] : [], $lookups);
+        if (!$resolved) {
+            $this->order->shouldNotHaveReceived('get_meta');
+        }
+    }
+
+    public static function notificationPaymentCounts(): array
+    {
+        return ['ten payments remain eligible' => [10, true], 'eleven payments stop before lookup' => [11, false]];
+    }
+
     /** @dataProvider legacyGatewayProof */
     public function testHistoricalGatewayEvidenceMatchesTheOriginalOrder(array $changes, bool $valid): void
     {

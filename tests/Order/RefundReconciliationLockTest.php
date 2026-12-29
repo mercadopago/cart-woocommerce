@@ -39,6 +39,27 @@ class RefundReconciliationLockTest extends TestCase
         $this->assertNull($first->acquire(74, '12345'));
         $this->assertTrue($second->release($replacement));
     }
+
+    public function testLosingTheExpiredLeaseCasPreservesTheWinningWorker(): void
+    {
+        $database = new class () extends RefundReconciliationLockDatabase {
+            public function update($table, array $data, array $where, array $format, array $whereFormat)
+            {
+                $this->rows[$where['option_name']]['option_value'] = '9999999999:winning-worker';
+                return parent::update($table, $data, $where, $format, $whereFormat);
+            }
+        };
+        $lock = new RefundReconciliationLock($database);
+        $expired = $lock->acquire(74, '12345');
+        self::assertNotNull($expired);
+        $expired['value'] = '1:expired-worker';
+        $database->rows[$expired['name']]['option_value'] = $expired['value'];
+
+        self::assertNull($lock->acquire(74, '12345'));
+        self::assertSame('9999999999:winning-worker', $database->rows[$expired['name']]['option_value']);
+        self::assertFalse($lock->release($expired));
+        self::assertSame('9999999999:winning-worker', $database->rows[$expired['name']]['option_value']);
+    }
 }
 
 /** In-memory model of the options table's unique name and conditional writes. */

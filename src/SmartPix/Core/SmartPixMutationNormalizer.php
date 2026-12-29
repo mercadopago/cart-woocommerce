@@ -55,6 +55,7 @@ final class SmartPixMutationNormalizer
             || $this->invalid(array_keys($payments) !== [0], 'mutation snapshot requires exactly one payment')
             || $this->invalid(!is_array($payments[0]), 'payment entry must be an object')
         ) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The exception keeps the order validation diagnostic separate from its public reason.
             throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
         }
         $payment = $payments[0];
@@ -73,10 +74,12 @@ final class SmartPixMutationNormalizer
             || $this->invalid(($payment['status'] ?? null) !== ($data['status'] ?? null), 'payment.status does not match order.status')
             || $this->invalid(($payment['status_detail'] ?? null) !== ($data['status_detail'] ?? null), 'payment.status_detail does not match order.status_detail')
         ) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Payment validation details go to the diagnostic field for the mutation processor.
             throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
         }
         $refunded = $this->refunded(array_key_exists('refunds', $payment) ? $payment['refunds'] : [], $payment['id']);
         if ($this->invalid(SmartPixMoney::compare($refunded, $total) > 0, 'sum of refunds exceeds order.total_amount')) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The refund total mismatch goes to the diagnostic field for reconciliation.
             throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
         }
         $status = $data['status'];
@@ -85,6 +88,7 @@ final class SmartPixMutationNormalizer
             $this->invalid(!is_string($detail), 'order.status_detail must be a string')
             || $this->invalid(preg_match('/^[a-z0-9_]{1,64}$/D', $detail) !== 1, 'order.status_detail has an invalid format')
         ) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The diagnostic field identifies the invalid status detail to the processor.
             throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
         }
         if (
@@ -109,6 +113,7 @@ final class SmartPixMutationNormalizer
             $state = 'cancelled';
         } else {
             $this->diagnosticMessage = 'unsupported mutation state/paid/refunded combination: ' . SmartPixDiagnostic::statusFacts($data);
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The processor records the normalized state facts for this unsupported transition.
             throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
         }
         return [
@@ -137,6 +142,7 @@ final class SmartPixMutationNormalizer
     private function normalizeRejection(array $data, array $request, string $authenticatedSeller): array
     {
         if ($this->invalid($authenticatedSeller === '', 'authenticated seller is missing')) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The missing seller diagnostic is retained for server-side reconciliation.
             throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
         }
         $normalizer = new SmartPixOrderNormalizer();
@@ -146,6 +152,7 @@ final class SmartPixMutationNormalizer
             || SmartPixOrderNormalizer::rejectionStatusDetail($result['error'] ?? null) === null
         ) {
             $this->diagnosticMessage = $normalizer->diagnosticMessage();
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The processor receives the rejection diagnostic separately from the fixed reason.
             throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
         }
         $result['order_context'] = [
@@ -212,6 +219,7 @@ final class SmartPixMutationNormalizer
             || $this->invalid(count($refunds) > 1000, 'payment.refunds exceeds the 1000-refund limit')
             || $this->invalid(($refunds !== [] && array_keys($refunds) !== range(0, count($refunds) - 1)), 'payment.refunds must be a sequential list')
         ) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The diagnostic field identifies the invalid refund list shape.
             throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
         }
         $sum = '0.00';
@@ -227,6 +235,7 @@ final class SmartPixMutationNormalizer
                 || $this->invalid(($refund['status'] ?? null) !== 'processed', 'refund history entry.status must be processed')
             ) {
                 // Pending/failed refunds need explicit reconciliation before another financial operation.
+                // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The diagnostic field identifies the refund history constraint that failed.
                 throw new SmartPixDiagnosticException('invalid_response', $this->diagnosticMessage);
             }
             $seen[$reference] = true;

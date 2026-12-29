@@ -749,6 +749,7 @@ class SmartPixNotificationTelemetrySentinelTest extends TestCase
 
     private function interceptWordPress(): void
     {
+        WP_Mock::userFunction('wp_parse_url')->andReturnUsing('parse_url');
         $logger = new class ($this->logs) {
             /** @var list<array<int, mixed>> */
             private array $calls;

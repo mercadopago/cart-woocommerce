@@ -41,9 +41,11 @@ class CancellationObservationStore
                 return null;
             }
             foreach ($transitions as $existing) {
-                if (isset($existing['started_at'], $existing['confirmed_at'])
+                if (
+                    isset($existing['started_at'], $existing['confirmed_at'])
                     && $transition['started_at'] <= $existing['confirmed_at']
-                    && $existing['started_at'] <= $transition['confirmed_at']) {
+                    && $existing['started_at'] <= $transition['confirmed_at']
+                ) {
                     // Overlapping snapshots cannot prove two separate cancellation saves.
                     return null;
                 }
@@ -93,13 +95,21 @@ class CancellationObservationStore
             return null;
         }
         foreach ($transitions as $id => $transition) {
-            if (!is_array($transition) || ($transition['id'] ?? null) !== $id
-                || !isset($transition['method'], $transition['origin'], $transition['before'], $transition['after'],
-                    $transition['currency'], $transition['total'])
+            if (
+                !is_array($transition) || ($transition['id'] ?? null) !== $id
+                || !isset(
+                    $transition['method'],
+                    $transition['origin'],
+                    $transition['before'],
+                    $transition['after'],
+                    $transition['currency'],
+                    $transition['total']
+                )
                 || !is_string($transition['currency']) || !is_string($transition['total'])
                 || !is_array($transition['results'] ?? null)
                 || ($id !== 'legacy' && (!is_numeric($transition['started_at'] ?? null)
-                    || !is_numeric($transition['confirmed_at'] ?? null)))) {
+                    || !is_numeric($transition['confirmed_at'] ?? null)))
+            ) {
                 return null;
             }
         }

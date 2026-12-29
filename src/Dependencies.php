@@ -2,6 +2,10 @@
 
 namespace MercadoPago\Woocommerce;
 
+if (!defined('ABSPATH')) {
+    exit;
+}
+
 use MercadoPago\Woocommerce\Api\Core\CoreApi;
 use MercadoPago\Woocommerce\Api\Core\CoreApiClient;
 use MercadoPago\Woocommerce\Api\Http\HttpClientInterface;
@@ -64,18 +68,17 @@ use MercadoPago\Woocommerce\Order\OrderShipping;
 use MercadoPago\Woocommerce\Order\OrderStatus;
 use MercadoPago\Woocommerce\Order\PixStatusRetry;
 use MercadoPago\Woocommerce\Order\PaymentReconciliation;
+use MercadoPago\Woocommerce\Order\TransactionAttemptRepository;
 use MercadoPago\Woocommerce\Translations\AdminTranslations;
 use MercadoPago\Woocommerce\Translations\StoreTranslations;
 use MercadoPago\Woocommerce\IO\Downloader;
 use MercadoPago\Woocommerce\SuperToken\SuperTokenPaymentProcessor;
 use MercadoPago\Woocommerce\SuperToken\SuperTokenValidator;
-use MercadoPago\Woocommerce\SuperToken\Adapters\DefaultSuperTokenTransactionFactory;
-use MercadoPago\Woocommerce\SuperToken\Adapters\OrderMetadataSuperTokenWriter;
+use MercadoPago\Woocommerce\SuperToken\Adapters\OrdersTransactionResultAdapter;
+use MercadoPago\Woocommerce\SuperToken\OrdersTransactionProcessor;
+use MercadoPago\Woocommerce\SuperToken\TransactionCheckoutResultHandler;
+use MercadoPago\Woocommerce\SuperToken\TransactionRequestBuilder;
 use WooCommerce;
-
-if (!defined('ABSPATH')) {
-    exit;
-}
 
 class Dependencies
 {
@@ -314,8 +317,13 @@ class Dependencies
     {
         return new SuperTokenPaymentProcessor(
             new SuperTokenValidator(),
-            new DefaultSuperTokenTransactionFactory(),
-            new OrderMetadataSuperTokenWriter($this->orderMetadata)
+            new OrdersTransactionProcessor(
+                new TransactionAttemptRepository(),
+                new TransactionRequestBuilder(),
+                new OrdersTransactionResultAdapter(),
+                new TransactionCheckoutResultHandler(),
+                $this->httpClient
+            )
         );
     }
 

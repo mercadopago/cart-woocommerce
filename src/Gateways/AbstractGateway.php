@@ -605,7 +605,8 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
             $this->mercadopago->orderMetadata->setIsProductionModeData($order, $isProductionMode);
             $this->mercadopago->orderMetadata->setUsedGatewayData($order, static::ID);
 
-            if ($this->settings['currency_conversion'] === 'yes') {
+            // Absent when the seller never saved this gateway's settings (e.g. the card row is off).
+            if (($this->settings['currency_conversion'] ?? 'no') === 'yes') {
                 $ratio = $this->mercadopago->helpers->currency->getRatio($this);
 
                 // Validate ratio is positive and not zero
@@ -1182,6 +1183,7 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
 
             $errorMessage = $this->getRejectedPaymentErrorKey($statusDetail);
 
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The checkout adapter translates the rejection key and retains status detail separately.
             throw new RejectedPaymentException($errorMessage, 0, null, $statusDetail);
         }
     }

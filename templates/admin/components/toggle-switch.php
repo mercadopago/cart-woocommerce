@@ -16,19 +16,19 @@ if (!defined('ABSPATH')) {
 
 <tr valign="top">
     <th scope="row" class="titledesc">
-        <label for="<?= esc_attr($field_key); ?>">
-            <?= esc_html($settings['title']) ?>
+        <label for="<?php echo esc_attr($field_key); ?>">
+            <?php echo esc_html($settings['title']) ?>
 
             <?php if (isset($settings['desc_tip'])) : ?>
-                <span class="woocommerce-help-tip" data-tip="<?= esc_html($settings['desc_tip']) ?>"></span>
+                <span class="woocommerce-help-tip" data-tip="<?php echo esc_html($settings['desc_tip']) ?>"></span>
             <?php endif; ?>
 
             <?php if (isset($settings['title_badge'])) : ?>
-                <span class="woocommerce-help-tip" data-tip="<?= esc_html($settings['title_badge']) ?>"></span>
+                <span class="woocommerce-help-tip" data-tip="<?php echo esc_html($settings['title_badge']) ?>"></span>
             <?php endif; ?>
 
             <?php if ($settings['subtitle']) : ?>
-                <p class="description mp-toggle-subtitle"><?= wp_kses_post($settings['subtitle']) ?></p>
+                <p class="description mp-toggle-subtitle"><?php echo wp_kses_post($settings['subtitle']) ?></p>
             <?php endif; ?>
         </label>
     </th>
@@ -37,19 +37,19 @@ if (!defined('ABSPATH')) {
         <div class="mp-component-card">
             <label class="mp-toggle">
                 <input
-                    id="<?= esc_attr($field_key) ?>"
-                    name="<?= esc_attr($field_key) ?>"
-                    class="mp-toggle-checkbox <?= esc_attr($settings['class'] ?? '') ?>"
+                    id="<?php echo esc_attr($field_key) ?>"
+                    name="<?php echo esc_attr($field_key) ?>"
+                    class="mp-toggle-checkbox <?php echo esc_attr($settings['class'] ?? '') ?>"
                     type="checkbox"
                     value="yes"
-                    <?= checked($field_value, 'yes') ?>
+                    <?php echo checked($field_value, 'yes') ?>
                 />
 
                 <div class="mp-toggle-switch"></div>
 
                 <div class="mp-toggle-label">
-                    <span class="mp-toggle-label-enabled"><?= wp_kses($settings['descriptions']['enabled'], 'b') ?></span>
-                    <span class="mp-toggle-label-disabled"><?= wp_kses($settings['descriptions']['disabled'], 'b') ?></span>
+                    <span class="mp-toggle-label-enabled"><?php echo wp_kses($settings['descriptions']['enabled'], 'b') ?></span>
+                    <span class="mp-toggle-label-disabled"><?php echo wp_kses($settings['descriptions']['disabled'], 'b') ?></span>
                 </div>
             </label>
         </div>

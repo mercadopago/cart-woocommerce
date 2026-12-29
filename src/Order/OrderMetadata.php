@@ -831,7 +831,22 @@ class OrderMetadata
      */
     public function setPaymentsIdData(WC_Order $order, $value): void
     {
+        $value = PaymentMetadata::preserveOrderPaymentIds($this->orderMeta->get($order, self::PAYMENTS_IDS, false), $value);
         $this->orderMeta->add($order, self::PAYMENTS_IDS, $value);
+    }
+
+    /** Payment references from both APIs; use TransactionResolver before provider operations. */
+    public function getTransactionPaymentIds(WC_Order $order): array
+    {
+        return array_values(array_unique(array_merge(
+            TransactionReferences::paymentIds($this->orderMeta->get($order, self::PAYMENTS_IDS, false)),
+            $this->getHistoricalPaymentIds($order)
+        )));
+    }
+
+    public function getTransactionOrderIds(WC_Order $order): array
+    {
+        return TransactionReferences::orderIds($this->orderMeta->get($order, TransactionReferences::ORDER_IDS_META_KEY, false));
     }
 
     /**
@@ -937,7 +952,11 @@ class OrderMetadata
             return false;
         }
 
-        $this->orderMeta->update($order, self::PAYMENTS_IDS, PaymentMetadata::joinPaymentIds($paymentIds));
+        $value = PaymentMetadata::preserveOrderPaymentIds(
+            $this->orderMeta->get($order, self::PAYMENTS_IDS, false),
+            PaymentMetadata::joinPaymentIds($paymentIds)
+        );
+        $this->orderMeta->update($order, self::PAYMENTS_IDS, $value);
 
         return true;
     }
@@ -1678,6 +1697,10 @@ class OrderMetadata
         $latestPayment = $this->findLatestPayment($paymentDetails);
 
         if ($latestPayment !== null) {
+            $latestPayment = PaymentMetadata::preserveOrderPaymentIds(
+                $this->orderMeta->get($order, self::PAYMENTS_IDS, false),
+                $latestPayment
+            );
             $this->orderMeta->update($order, self::PAYMENTS_IDS, $latestPayment);
         }
     }
@@ -1755,6 +1778,34 @@ class OrderMetadata
         }
 
         return $latestPayment;
+    }
+
+    /** Writes validated domain facts without manufacturing a Payments response. */
+    public function setFastPaymentsTransactionData(WC_Order $order, array $transaction, float $ratio): void
+    {
+        $order->update_meta_data(self::CHECKOUT, 'custom');
+        $order->update_meta_data(self::CHECKOUT_TYPE, 'super_token');
+        $order->update_meta_data(self::MP_TRANSACTION_AMOUNT, $transaction['amount']);
+        if ($transaction['charged_amount'] !== null) {
+            $order->update_meta_data(self::MP_TOTAL_PAID_AMOUNT, $transaction['charged_amount']);
+        } else {
+            $order->delete_meta_data(self::MP_TOTAL_PAID_AMOUNT);
+        }
+        if ($transaction['installments'] !== null) {
+            $order->update_meta_data(self::MP_INSTALLMENTS, $transaction['installments']);
+        } else {
+            $order->delete_meta_data(self::MP_INSTALLMENTS);
+        }
+        // Orders does not supply an authoritative per-installment amount.
+        $order->delete_meta_data(self::MP_TRANSACTION_DETAILS);
+        $order->update_meta_data(self::CURRENCY_RATIO, (string) $ratio);
+        $prefix = 'Mercado Pago - ' . $transaction['transaction_reference'] . ' - ';
+        foreach (['payment_method_id', 'payment_type_id', 'installments', 'last_four_digits'] as $field) {
+            if ($transaction[$field] !== null) {
+                $order->update_meta_data($prefix . ($field === 'last_four_digits' ? 'card_last_four_digits' : $field), $transaction[$field]);
+            }
+        }
+        $order->save();
     }
 
     /**

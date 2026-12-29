@@ -145,6 +145,8 @@ declare global {
     };
     wc_mercadopago_custom_checkout_params?: CustomCheckoutParams;
     wc_mercadopago_woocommerce_scripts_params?: WoocommerceScriptsParams;
+    // Checkout Pro Fast Payments params of the plugin; only bootstrap reads `host_guard`.
+    wc_mercadopago_checkout_pro_fast_payments_params?: { host_guard?: string };
 
     // Legacy checkout globals the transitional render session forwards to (installments wiring).
     // Only the legacy-boundary adapter reads these; the domain stays free of `window.*`.

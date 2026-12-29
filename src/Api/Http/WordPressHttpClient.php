@@ -57,6 +57,7 @@ class WordPressHttpClient implements HttpClientInterface
 
         $response = wp_remote_request($url, $args);
         if (is_wp_error($response)) {
+            // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- The transport code and diagnostic are kept separately from the fixed exception message.
             throw new TransportException((string) $response->get_error_code(), (string) $response->get_error_message());
         }
 
@@ -72,7 +73,7 @@ class WordPressHttpClient implements HttpClientInterface
 
     private function validateBaseUrl(string $baseUrl): string
     {
-        $parts = parse_url($baseUrl);
+        $parts = wp_parse_url($baseUrl);
         if (
             $parts === false
             || ($parts['scheme'] ?? '') !== 'https'
@@ -108,7 +109,7 @@ class WordPressHttpClient implements HttpClientInterface
 
             $decodedPath = $nextPath;
         }
-        $parts = parse_url($path);
+        $parts = wp_parse_url($path);
 
         if (
             $parts === false

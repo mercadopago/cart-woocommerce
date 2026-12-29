@@ -45,20 +45,20 @@ if (! defined('ABSPATH')) {
                 <?php if ($test_mode) : ?>
                     <div class="mp-checkout-pse-test-mode">
                         <test-mode
-                            title="<?= esc_html($test_mode_title); ?>"
-                            description="<?= esc_html($test_mode_description); ?>"
-                            link-text="<?= esc_html($test_mode_link_text); ?>"
-                            link-src="<?= esc_html($test_mode_link_src); ?>">
+                            title="<?php echo esc_html($test_mode_title); ?>"
+                            description="<?php echo esc_html($test_mode_description); ?>"
+                            link-text="<?php echo esc_html($test_mode_link_text); ?>"
+                            link-src="<?php echo esc_html($test_mode_link_src); ?>">
                         </test-mode>
                     </div>
                 <?php endif; ?>
                 <p class="mp-checkout-pse-text" data-cy="checkout-pse-text">
-                <?= esc_html($pse_text_label); ?>
+                <?php echo esc_html($pse_text_label); ?>
                 </p>
                 <div class="mp-checkout-pse-person">
                     <input-select
                         name="mercadopago_pse[person_type]"
-                        label=<?= esc_html($person_type_label); ?>
+                        label=<?php echo esc_html($person_type_label); ?>
                         optional="false"
                         options='[{"id":"individual", "description": "individual"},{"id":"association", "description": "asociación"}]'
                     >
@@ -67,10 +67,10 @@ if (! defined('ABSPATH')) {
                 <div class="mp-checkout-pse-input-document">
                     <input-document
                         input-id="mp-pse-gateway-document-input"
-                        label-message="<?= esc_html($input_document_label); ?>"
-                        helper-invalid="<?= esc_html($input_document_helper_invalid); ?>"
-                        helper-empty="<?= esc_html($input_document_helper_empty); ?>"
-                        helper-wrong="<?= esc_html($input_document_helper_wrong); ?>"
+                        label-message="<?php echo esc_html($input_document_label); ?>"
+                        helper-invalid="<?php echo esc_html($input_document_helper_invalid); ?>"
+                        helper-empty="<?php echo esc_html($input_document_helper_empty); ?>"
+                        helper-wrong="<?php echo esc_html($input_document_helper_wrong); ?>"
                         input-name='mercadopago_pse[doc_number]'
                         select-name='mercadopago_pse[doc_type]'
                         select-id='doc_type'
@@ -83,12 +83,12 @@ if (! defined('ABSPATH')) {
                 <div class="mp-checkout-pse-bank">
                     <input-select
                         name="mercadopago_pse[bank]"
-                        label="<?= esc_html($financial_institutions_label); ?>"
+                        label="<?php echo esc_html($financial_institutions_label); ?>"
                         optional="false"
-                        options='<?= esc_attr($financial_institutions); ?>'
+                        options='<?php echo esc_attr($financial_institutions); ?>'
                         hidden-id= "hidden-financial-pse"
-                        helper-message="<?= esc_html($financial_institutions_helper); ?>"
-                        default-option="<?= esc_html($financial_placeholder); ?>">
+                        helper-message="<?php echo esc_html($financial_institutions_helper); ?>"
+                        default-option="<?php echo esc_html($financial_placeholder); ?>">
                     </input-select>
                 </div>
 
@@ -100,9 +100,9 @@ if (! defined('ABSPATH')) {
 
                 <!-- utilities -->
                 <div id="mercadopago-utilities" style="display:none;">
-                    <input type="hidden" id="amountPse" value="<?= esc_textarea($amount); ?>" name="mercadopago_pse[amount]" />
-                    <input type="hidden" id="site_id" value="<?= esc_textarea($site_id); ?>" name="mercadopago_pse[site_id]" />
-                    <input type="hidden" id="currency_ratioPse" value="<?= esc_textarea($currency_ratio); ?>" name="mercadopago_pse[currency_ratio]" />
+                    <input type="hidden" id="amountPse" value="<?php echo esc_textarea($amount); ?>" name="mercadopago_pse[amount]" />
+                    <input type="hidden" id="site_id" value="<?php echo esc_textarea($site_id); ?>" name="mercadopago_pse[site_id]" />
+                    <input type="hidden" id="currency_ratioPse" value="<?php echo esc_textarea($currency_ratio); ?>" name="mercadopago_pse[currency_ratio]" />
                     <input type="hidden" id="campaign_idPse" name="mercadopago_pse[campaign_id]" />
                     <input type="hidden" id="campaignPse" name="mercadopago_pse[campaign]" />
                     <input type="hidden" id="discountPse" name="mercadopago_pse[discount]" />
@@ -110,9 +110,9 @@ if (! defined('ABSPATH')) {
 
                 <div class="mp-checkout-pse-terms-and-conditions">
                     <terms-and-conditions
-                        description="<?= esc_html($terms_and_conditions_description); ?>"
-                        link-text="<?= esc_html($terms_and_conditions_link_text); ?>"
-                        link-src="<?= esc_html($terms_and_conditions_link_src); ?>">
+                        description="<?php echo esc_html($terms_and_conditions_description); ?>"
+                        link-text="<?php echo esc_html($terms_and_conditions_link_text); ?>"
+                        link-src="<?php echo esc_html($terms_and_conditions_link_src); ?>">
                     </terms-and-conditions>
                 </div>
         </div>

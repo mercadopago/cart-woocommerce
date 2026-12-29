@@ -48,10 +48,10 @@ class CronTest extends TestCase
 
     public function testCustomIntervalsPreserveExistingSchedules(): void
     {
-        WP_Mock::userFunction('__')->with('Every 5 minutes')->once()->andReturn('Five minutes');
-        WP_Mock::userFunction('__')->with('Every 10 minutes')->once()->andReturn('Ten minutes');
-        WP_Mock::userFunction('__')->with('Every 15 minutes')->once()->andReturn('Fifteen minutes');
-        WP_Mock::userFunction('__')->with('Every 30 minutes')->once()->andReturn('Thirty minutes');
+        WP_Mock::userFunction('__')->with('Every 5 minutes', 'woocommerce-mercadopago')->once()->andReturn('Five minutes');
+        WP_Mock::userFunction('__')->with('Every 10 minutes', 'woocommerce-mercadopago')->once()->andReturn('Ten minutes');
+        WP_Mock::userFunction('__')->with('Every 15 minutes', 'woocommerce-mercadopago')->once()->andReturn('Fifteen minutes');
+        WP_Mock::userFunction('__')->with('Every 30 minutes', 'woocommerce-mercadopago')->once()->andReturn('Thirty minutes');
         $daily = ['interval' => 86400, 'display' => 'Once daily'];
 
         $schedules = ($this->intervalsCallback)(['daily' => $daily]);

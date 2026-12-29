@@ -9,7 +9,7 @@ if (!defined('ABSPATH')) {
 ?>
 <div id="mp-admin-notices-region" class="mp-admin-notices-region">
     <div id="mp-jaiminho-notices-slot" class="mp-jaiminho-notices-slot"></div>
-    <div id="mp-native-notices-slot" class="mp-native-notices-slot"<?php if (!$showNativeNotice) : ?> hidden<?php endif; ?>>
+    <div id="mp-native-notices-slot" class="mp-native-notices-slot"<?php echo $showNativeNotice ? '' : ' hidden'; ?>>
         <?php if ($showNativeNotice) : ?>
             <?php Template::render('admin/notices/onboarding-notice', [
                 'title' => $title,

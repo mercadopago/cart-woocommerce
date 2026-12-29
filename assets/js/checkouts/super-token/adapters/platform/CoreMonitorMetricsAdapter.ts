@@ -285,6 +285,11 @@ export class CoreMonitorMetricsAdapter implements MetricsPort {
     this.successBoolean('super_token_click_on_place_order_button');
   }
 
+  /** CDN mitigation: the hosted Checkout Pro list was shown again on an older plugin. */
+  choProHostRestored(): void {
+    this.sendMetric('super_token_cho_pro_host_restored', 'true', '');
+  }
+
   errorToExcludeRecaptchaFromPreValidation(context: string, error: unknown): void {
     this.sendMetric('error_to_exclude_recaptcha_from_pre_validation', context, this.normalizeErrorMessage(error));
   }
@@ -363,6 +368,11 @@ export class CoreMonitorMetricsAdapter implements MetricsPort {
   /** Value: the store language; message: the credential site it diverges from (site_id is in the details too). */
   storeLanguageDivergesFromSite(storeLanguage: string, siteId: string): void {
     this.sendMetric('super_token_store_language_divergence', storeLanguage, siteId.toUpperCase());
+  }
+
+  /** Value: the sorted reasons joined by `/` (for example `missing_cae/missing_tim`); message: the site. */
+  consumerCreditsDiscarded(reasons: string, siteId: string): void {
+    this.sendMetric('super_token_consumer_credits_discarded', reasons, siteId.toUpperCase());
   }
 
   installmentsFilled(paymentMethodType: string): void {

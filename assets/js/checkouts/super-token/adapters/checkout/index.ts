@@ -14,3 +14,6 @@ export type {
   BlocksResponse,
   EmitResponse,
 } from './BlocksCheckout';
+
+export { ChoProHostGuard, CHO_PRO_HOST_SELECTORS } from './ChoProHostGuard';
+export type { ChoProHostGuardDeps, ChoProHostJQuery } from './ChoProHostGuard';
