@@ -65,19 +65,42 @@ class OrdersTransactionResultAdapterTest extends TestCase
             ['id', 'site', 'external', 'amount', 'paid', 'zero_paid', 'payments', 'payment_id', 'payment_amount', 'method', 'state', 'installments']);
     }
 
-    public function testRejectsContradictoryPaidAmountsEvenWhenBothCoverTheOrderAmount(): void
+    /** @testWith ["26.98", "27.00"]
+     *            ["27.00", "26.98"]
+     */
+    public function testRejectsAnApprovalWhenEitherPaidTotalFallsShort(string $orderPaid, string $paymentPaid): void
     {
         $raw = TransactionFixtures::response();
-        $raw['total_paid_amount'] = '30.00';
-        $raw['payments'][0]['paid_amount'] = '29.00';
+        $raw['total_paid_amount'] = $orderPaid;
+        $raw['payments'][0]['paid_amount'] = $paymentPaid;
+        $this->expectException(TransactionException::class);
+        (new OrdersTransactionResultAdapter())->adapt(new HttpResponse(200, [], '', $raw), TransactionFixtures::context());
+    }
 
-        try {
-            (new OrdersTransactionResultAdapter())->adapt(new HttpResponse(200, [], '', $raw), TransactionFixtures::context());
-        } catch (TransactionException $failure) {
-            self::assertSame('invalid_response', $failure->category());
-            return;
-        }
-        self::fail('Contradictory paid amounts were accepted.');
+    /** @dataProvider settledTotalsProvider */
+    public function testAcceptsEachPaidTotalThatCoversThePurchase(string $amount, string $total, string $paid, ?int $installments, string $charged): void
+    {
+        $raw = TransactionFixtures::response();
+        $raw['total_amount'] = $raw['payments'][0]['amount'] = $amount;
+        $raw['total_paid_amount'] = $total;
+        $raw['payments'][0]['paid_amount'] = $paid;
+        $raw['payments'][0]['payment_method']['installments'] = $installments;
+        $context = array_replace(TransactionFixtures::context(), ['amount' => $amount, 'installments' => $installments]);
+        $data = (new OrdersTransactionResultAdapter())->adapt(new HttpResponse(201, [], '', $raw), $context)->toArray();
+        $this->assertSame('confirmed', $data['state']);
+        $this->assertSame($amount, $data['amount']);
+        $this->assertSame($charged, $data['charged_amount']);
+    }
+
+    public static function settledTotalsProvider(): array
+    {
+        // Amounts returned by Orders in production or sandbox on 2026-12-30.
+        return [
+            'installments rounded down' => ['79.62', '79.62', '79.6', 5, '79.62'],
+            'installments rounded up' => ['323.91', '323.91', '324', 18, '323.91'],
+            'installments with interest' => ['93.95', '115.6', '115.57', 13, '115.60'],
+            'taxes on Argentine balance' => ['1210.69', '1217.95', '1210.69', null, '1217.95'],
+        ];
     }
 
     /** @dataProvider invalidInstallmentsProvider */

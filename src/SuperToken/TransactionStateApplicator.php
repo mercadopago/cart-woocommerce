@@ -81,7 +81,9 @@ final class TransactionStateApplicator
             $other = array_filter($this->attempts->all($order), static function ($attempt) use ($stored): bool {
                 return $attempt['attempt_id'] !== $stored['attempt_id'];
             });
-            if (!$order->is_paid() && $other === [] && TransactionReferences::legacyPaymentIds($this->plugin->orderMetadata->getPaymentIds($order)) === []) {
+            // Neither may it close an order whose newer charge was accepted but is not linked yet.
+            $accepted = array_diff_key(TransactionReferences::acceptedCharges($order), [$stored['order_reference'] => '']);
+            if (!$order->is_paid() && $other === [] && $accepted === [] && TransactionReferences::legacyPaymentIds($this->plugin->orderMetadata->getPaymentIds($order)) === []) {
                 $this->applyNonfinancialState($order, $stored, $state);
             }
         } elseif (in_array($state, ['disputed', 'charged_back'], true)) {

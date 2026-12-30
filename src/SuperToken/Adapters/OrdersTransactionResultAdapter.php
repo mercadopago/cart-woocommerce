@@ -58,17 +58,19 @@ final class OrdersTransactionResultAdapter
         }
         $charged = isset($data['total_paid_amount']) ? TransactionAmount::normalize($data['total_paid_amount'], $currency) : null;
         $transactionCharged = isset($payment['paid_amount']) ? TransactionAmount::normalize($payment['paid_amount'], $currency) : null;
-        if ($charged !== null && $transactionCharged !== null && $charged !== $transactionCharged) {
-            throw new TransactionException('invalid_response');
-        }
-        if ($state === 'confirmed' && ($charged === null || $transactionCharged === null || TransactionAmount::compare($charged, $amount) < 0)) {
-            throw new TransactionException('invalid_response');
-        }
         $installments = $method['installments'] ?? null;
         if ($installments !== null && (!is_int($installments) || $installments < 1 || $installments > 1000)) {
             throw new TransactionException('invalid_response');
         }
         if ($installments !== null && isset($context['installments']) && $installments !== $context['installments']) {
+            throw new TransactionException('invalid_response');
+        }
+        // The two totals can differ: installments are rounded, and only the order total includes taxes on balance.
+        if (
+            $state === 'confirmed' && ($charged === null || $transactionCharged === null
+            || !TransactionAmount::covers($charged, $amount, $installments, $currency)
+            || !TransactionAmount::covers($transactionCharged, $amount, $installments, $currency))
+        ) {
             throw new TransactionException('invalid_response');
         }
         $references = [];

@@ -4,8 +4,6 @@ declare(strict_types=1);
 
 namespace MercadoPago\Woocommerce\SuperToken;
 
-use MercadoPago\Woocommerce\Helpers\Numbers;
-
 if (!defined('ABSPATH')) {
     exit;
 }
@@ -46,14 +44,13 @@ final class TransactionRequestBuilder
         if (is_string($context['statement_descriptor'] ?? null) && $context['statement_descriptor'] !== '') {
             $paymentMethod['statement_descriptor'] = $context['statement_descriptor'];
         }
-        // Order/payment amounts are JSON numbers; item unit prices remain decimal strings.
-        $wireAmount = Numbers::makesValueSafe($amount);
-        $payment = ['amount' => $wireAmount, 'payment_method' => $paymentMethod];
+        // Amounts travel as decimal strings: the store's serialize_precision can expand a JSON number.
+        $payment = ['amount' => $amount, 'payment_method' => $paymentMethod];
         if (is_string($context['flow_id'] ?? null) && $context['flow_id'] !== '') {
             $payment['mp_flow_id'] = $context['flow_id'];
         }
         $payload = [
-            'type' => 'online', 'transaction_amount' => $wireAmount,
+            'type' => 'online', 'transaction_amount' => $amount,
             'external_reference' => $context['external_reference'],
             'description' => $context['description'] ?? 'Consolidated Items',
             'payments' => [$payment], 'payer' => $context['payer'],

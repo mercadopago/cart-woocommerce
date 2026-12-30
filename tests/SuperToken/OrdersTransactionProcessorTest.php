@@ -48,6 +48,7 @@ class OrdersTransactionProcessorTest extends TestCase
     private ?string $originalUserAgent;
     private array $session = [];
     private int $uuidSequence = 0;
+    private string $siteId = 'MLB';
 
     protected function setUp(): void
     {
@@ -76,7 +77,7 @@ class OrdersTransactionProcessorTest extends TestCase
         $plugin->helpers->currency->shouldReceive('getRatio')->andReturn(1.0);
         $plugin->helpers->currency->shouldReceive('getCurrencyCode')->andReturn('BRL');
         $plugin->helpers->country->shouldReceive('getCountryConfigs')->andReturn(['sponsor_id' => 12345]);
-        $plugin->sellerConfig->shouldReceive('getSiteId')->andReturn('MLB');
+        $plugin->sellerConfig->shouldReceive('getSiteId')->andReturnUsing(fn (): string => $this->siteId);
         $plugin->sellerConfig->shouldReceive('getCustIdFromAT')->andReturn('1234');
         $plugin->sellerConfig->shouldReceive('getCredentialsAccessToken')->andReturn('synthetic-credential');
         $plugin->storeConfig->shouldReceive('getStoreId')->andReturn('STORE');
@@ -87,7 +88,7 @@ class OrdersTransactionProcessorTest extends TestCase
         $plugin->storeConfig->shouldReceive('getCustomDomainOptions')->andReturn('no');
         $plugin->storeConfig->shouldReceive('getIntegratorId')->andReturn('synthetic-integrator');
         $plugin->hooks->options->shouldReceive('getGatewayOption')->with(Mockery::any(), 'binary_mode', 'no')->andReturn('no');
-        $plugin->storeTranslations->orderStatus = [];
+        $plugin->storeTranslations->orderStatus = ['cancelled' => 'Synthetic cancellation'];
         $plugin->storeTranslations->commonMessages = ['cho_accredited' => 'Synthetic approval', 'cho_default' => 'Synthetic message'];
         $plugin->storeTranslations->buyerRefusedMessages = ['buyer_default' => 'Synthetic verification failure'];
         $plugin->woocommerce->version = '10.9.4';
@@ -134,6 +135,7 @@ class OrdersTransactionProcessorTest extends TestCase
         $order->shouldReceive('is_paid')->andReturnUsing(fn () => in_array($this->nativeStatus, ['processing', 'completed'], true));
         $order->shouldReceive('get_status')->andReturnUsing(function () { return $this->nativeStatus; });
         $order->shouldReceive('set_status')->with('pending')->andReturnUsing(function (): void { $this->nativeStatus = 'pending'; });
+        $order->shouldReceive('get_payment_method_title')->andReturn('Synthetic card');
         $order->shouldReceive('get_total')->andReturn('27.00');
         $order->shouldReceive('get_currency')->andReturn('BRL');
         $order->shouldReceive('get_billing_email')->andReturn('buyer@example.test');
@@ -143,6 +145,8 @@ class OrdersTransactionProcessorTest extends TestCase
         $order->shouldReceive('get_billing_address_1')->andReturn($billingAddress['street_name'] ?? '');
         $order->shouldReceive('get_billing_city')->andReturn($billingAddress['city'] ?? '');
         $order->shouldReceive('get_billing_state')->andReturn($billingAddress['state'] ?? '');
+        $order->shouldReceive('get_billing_country')->andReturn($billingAddress['country'] ?? '');
+        $order->shouldReceive('get_shipping_country')->andReturn($shippingAddress['country'] ?? '');
         $order->shouldReceive('get_shipping_postcode')->andReturn($shippingAddress['zip_code'] ?? '');
         $order->shouldReceive('get_shipping_address_1')->andReturn($shippingAddress['street_name'] ?? '');
         $order->shouldReceive('get_shipping_city')->andReturn($shippingAddress['city'] ?? '');
@@ -187,8 +191,8 @@ class OrdersTransactionProcessorTest extends TestCase
             $this->assertArrayNotHasKey('x-super-token', $headers);
             $payload = json_decode($body, true);
             $this->assertSame('synthetic-authorized-token', $payload['payments'][0]['payment_method']['token']);
-            $this->assertSame(27, $payload['transaction_amount']);
-            $this->assertSame(27, $payload['payments'][0]['amount']);
+            $this->assertSame('27.00', $payload['transaction_amount']);
+            $this->assertSame('27.00', $payload['payments'][0]['amount']);
             $this->assertSame('27.00', $payload['items'][0]['unit_price']);
             return true;
         })->andReturn(new HttpResponse(201, ['x-request-id' => 'created-1'], '', TransactionFixtures::response()));
@@ -245,6 +249,63 @@ class OrdersTransactionProcessorTest extends TestCase
             'order with shipping only' => [[], $shipping],
             'order with distinct billing and shipping addresses' => [$billing, $shipping],
         ];
+    }
+
+    /** @dataProvider stateProvider */
+    public function testSendsAStateTheProviderAccepts(string $site, string $state, string $country, ?string $expected): void
+    {
+        $this->siteId = $site;
+        $body = null;
+        $this->http->shouldReceive('request')->once()
+            ->with('POST', '/plugins-platforms/v1/orders', Mockery::type('array'), Mockery::capture($body))
+            ->andReturn(new HttpResponse(201, [], '', array_replace(TransactionFixtures::response(), ['site_id' => $site])));
+        $address = ['zip_code' => '1001', 'street_name' => 'Street', 'city' => 'City', 'state' => $state, 'country' => $country];
+
+        $this->publicProcessor()->process($this->gateway, $this->order(75, $address, $address), TransactionFixtures::checkout());
+
+        $payload = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        foreach ([$payload['payer']['address'], $payload['billing']['address'], $payload['shipment']['address']] as $sent) {
+            $this->assertSame($expected, $sent['state'] ?? null);
+            $this->assertSame('City', $sent['city']);
+            $this->assertArrayNotHasKey('country', $sent);
+        }
+    }
+
+    public static function stateProvider(): array
+    {
+        return [
+            'Argentina, Buenos Aires City' => ['MLA', 'C', 'AR', 'AR-C'],
+            'Spain, Madrid' => ['MLA', 'M', 'ES', 'ES-M'],
+            'one letter without a country' => ['MLA', 'C', '', null],
+            'one typed character' => ['MLA', '-', 'AR', null],
+            'one multibyte character' => ['MLA', 'Ñ', 'AR', null],
+            'longest accepted text' => ['MLA', str_repeat('á', 50), 'AR', str_repeat('á', 50)],
+            'too long' => ['MLA', str_repeat('á', 51), 'AR', null],
+            'Chile already uses the full code' => ['MLC', 'CL-RM', 'CL', 'CL-RM'],
+            'Brazilian seller' => ['MLB', 'SP', 'BR', 'SP'],
+            'Brazilian seller, Argentine address' => ['MLB', 'C', 'AR', null],
+            'Brazilian seller, Chilean address' => ['MLB', 'CL-RM', 'CL', null],
+        ];
+    }
+
+    public function testLimitsBothAddressesToTheLengthsTheProviderAccepts(): void
+    {
+        $body = null;
+        $this->http->shouldReceive('request')->once()
+            ->with('POST', '/plugins-platforms/v1/orders', Mockery::type('array'), Mockery::capture($body))
+            ->andReturn(new HttpResponse(201, [], '', TransactionFixtures::response()));
+        $address = ['zip_code' => str_repeat('9', 21), 'street_name' => str_repeat('é', 201),
+            'city' => 'Dolores Hidalgo Cuna de la Independencia Nacional', 'state' => 'SP', 'country' => 'BR'];
+
+        $this->publicProcessor()->process($this->gateway, $this->order(75, $address, $address), TransactionFixtures::checkout());
+
+        $payload = json_decode($body, true, 512, JSON_THROW_ON_ERROR);
+        foreach ([$payload['payer']['address'], $payload['billing']['address'], $payload['shipment']['address']] as $sent) {
+            $this->assertSame([
+                'zip_code' => str_repeat('9', 20), 'street_name' => str_repeat('é', 200),
+                'city' => 'Dolores Hidalgo Cuna de la Independencia', 'state' => 'SP',
+            ], $sent);
+        }
     }
 
     /**
@@ -432,6 +493,22 @@ class OrdersTransactionProcessorTest extends TestCase
         ], \MercadoPago\Woocommerce\Order\TransactionReferences::recoveryContext($this->order(), 'PPORDTESTA'));
         $this->assertSame(['PPORDTESTA'], \MercadoPago\Woocommerce\Order\TransactionReferences::recoveryOrderIds($this->order()));
         $this->assertSame(1, $this->store->saves);
+    }
+
+    /** @testWith ["failed", "rejected_by_issuer", []]
+     *            ["processing", "in_process", ["PPORDTESTA"]]
+     */
+    public function testABusyCheckoutSavesTheRefusalItAlreadyKnows(string $status, string $detail, array $held): void
+    {
+        $this->lockBusy = true;
+        $this->expectReconciliation(true);
+        $this->http->shouldReceive('request')->once()->andReturn(new HttpResponse(201, [], '', TransactionFixtures::response($status, $detail)));
+
+        $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout());
+
+        $references = \MercadoPago\Woocommerce\Order\TransactionReferences::class;
+        $this->assertSame(['PPORDTESTA'], $references::recoveryOrderIds($this->order()));
+        $this->assertSame($held, array_keys($references::acceptedCharges($this->order())));
     }
 
     public function testAScheduledReadStillContinuesWhenItsContextCannotBeSaved(): void
@@ -1025,18 +1102,11 @@ class OrdersTransactionProcessorTest extends TestCase
         $this->assertStringNotContainsString('PRIVATE_SENTINEL', json_encode([$events, $this->loggedDiagnostics]));
     }
 
-    /** @testWith [200, false]
-     *            [201, true]
-     */
-    public function testMalformedSuccessIsReportedWithoutPartialAssociationOrFinancialEffects(int $status, bool $invalidAmount): void
+    /** @dataProvider unverifiedAcceptanceProvider */
+    public function testAnAcceptedOrderThatCannotBeVerifiedIsNeverShownAsARefusal(int $status, string $case, string $reason): void
     {
-        $body = TransactionFixtures::response();
+        $body = $this->unverifiableBody($case);
         $body['private'] = 'PRIVATE_SENTINEL';
-        if ($invalidAmount) {
-            $body['total_amount'] = 27;
-        } else {
-            $body['payments'] = [];
-        }
         $warning = [];
         $this->gateway->mercadopago->logs->file = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Logs\Transports\File::class);
         $this->gateway->mercadopago->logs->file->shouldReceive('info');
@@ -1044,16 +1114,224 @@ class OrdersTransactionProcessorTest extends TestCase
             $warning = [$message, $context];
             return $message === 'Fast Payments Orders transaction result.';
         });
+        $this->expectReconciliation(true);
+        $this->gateway->shouldNotReceive('processReturnFail');
         $this->http->shouldReceive('request')->once()->andReturn(new HttpResponse($status, ['x-request-id' => 'rejected-result-1'], '', $body));
-        $this->assertSame('failure', $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout())['result']);
-        $this->assertSame([], $this->store->rows);
+
+        $result = $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout());
+
+        $this->assertSame(['result' => 'success', 'redirect' => 'https://store.example.test/received'], $result);
+        // The authenticated read decides the result: nothing is confirmed or associated from this response.
+        $this->assertSame([], (new TransactionAttemptRepository())->all($this->order()));
+        $this->assertSame(['PPORDTESTA'], \MercadoPago\Woocommerce\Order\TransactionReferences::recoveryOrderIds($this->order()));
+        $this->assertSame('27.00', \MercadoPago\Woocommerce\Order\TransactionReferences::recoveryContext($this->order(), 'PPORDTESTA')['amount']);
         $this->assertSame('pending', $this->nativeStatus);
         $this->assertSame([], $this->approvalNotices);
         $this->assertSame($status, $warning[1]['http_status']);
         $this->assertSame('rejected-result-1', $warning[1]['request_id']);
-        $this->assertSame($invalidAmount ? 'invalid_amount' : 'invalid_response', $warning[1]['reason']);
-        foreach (['order_reference', 'transaction_reference', 'state'] as $key) $this->assertArrayNotHasKey($key, $warning[1]);
+        $this->assertSame($reason, $warning[1]['reason']);
         $this->assertStringNotContainsString('PRIVATE_SENTINEL', json_encode([$warning, $this->metrics]));
+    }
+
+    public static function unverifiedAcceptanceProvider(): array
+    {
+        return [
+            'payment facts missing' => [200, 'payments', 'invalid_response'],
+            'unreadable amount' => [201, 'amount', 'invalid_amount'],
+            'paid amount below the purchase' => [201, 'paid', 'invalid_response'],
+            'still processing' => [201, 'processing', 'invalid_response'],
+        ];
+    }
+
+    /** @testWith [true]
+     *            [false]
+     */
+    public function testAnUnverifiedAcceptanceStopsAFailedOrderFromAskingForAnotherPayment(bool $cronAccepts): void
+    {
+        $this->nativeStatus = 'failed';
+        $this->expectReconciliation($cronAccepts);
+        $this->http->shouldReceive('request')->once()->andReturn(new HttpResponse(201, [], '', $this->unverifiableBody('paid')));
+        $this->lock->shouldReceive('release')->once()->with(['name' => 'test', 'value' => 'owner'])->andReturn(true);
+
+        $result = $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout());
+
+        $this->assertSame(['result' => 'success', 'redirect' => 'https://store.example.test/received'], $result);
+        // WooCommerce shows its pay button on the receipt only while the order is failed.
+        $this->assertSame('pending', $this->nativeStatus);
+        $this->assertSame([], $this->approvalNotices);
+        // The next payment of this order reads this charge first.
+        $this->assertSame(['PPORDTESTA' => 'Synthetic card'],
+            \MercadoPago\Woocommerce\Order\TransactionReferences::unsettledCharges($this->order()));
+    }
+
+    public function testAVerifiedPendingChargeDoesNotHoldTheNextPayment(): void
+    {
+        $this->http->shouldReceive('request')->once()
+            ->andReturn(new HttpResponse(201, [], '', TransactionFixtures::response('processing', 'in_process')));
+
+        $this->assertSame('success', $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout())['result']);
+        $this->assertSame([], \MercadoPago\Woocommerce\Order\TransactionReferences::unsettledCharges($this->order()));
+    }
+
+    /** @testWith [true]
+     *            [false]
+     */
+    public function testAnUnverifiedAcceptanceKeepsItsRecoveryReferenceWhenOnlyTheMarkIsLost(bool $cronAccepts): void
+    {
+        $this->store->discardKeys = [\MercadoPago\Woocommerce\Order\TransactionReferences::UNSETTLED_CHARGES_META_KEY];
+        $this->expectReconciliation($cronAccepts);
+        $this->http->shouldReceive('request')->once()->andReturn(new HttpResponse(201, [], '', $this->unverifiableBody('paid')));
+
+        $this->assertSame('success', $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout())['result']);
+        // The next payment finds this charge by its recovery reference.
+        $this->assertSame([], \MercadoPago\Woocommerce\Order\TransactionReferences::unsettledCharges($this->order()));
+        $this->assertSame(['PPORDTESTA'], \MercadoPago\Woocommerce\Order\TransactionReferences::recoveryOrderIds($this->order()));
+    }
+
+    public function testTheMarkHoldsTheOrderWhenNoRecoveryReferenceCanBeSaved(): void
+    {
+        $this->store->discardKeys = [\MercadoPago\Woocommerce\Order\TransactionReferences::RECOVERY_ORDER_IDS_META_KEY,
+            \MercadoPago\Woocommerce\Order\TransactionReferences::RECOVERY_CONTEXTS_META_KEY];
+        $this->expectReconciliation(false);
+        $this->http->shouldReceive('request')->once()->andReturn(new HttpResponse(201, [], '', $this->unverifiableBody('paid')));
+
+        $result = $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout());
+
+        $this->assertSame(['result' => 'failure', 'reason' => 'reconciliation_unavailable'], $result);
+        $this->assertSame(['PPORDTESTA'], array_keys(\MercadoPago\Woocommerce\Order\TransactionReferences::acceptedCharges($this->order())));
+    }
+
+    public function testAnUnverifiedAcceptanceStillContinuesWhenItsMarkCannotBeSaved(): void
+    {
+        $this->recoverySaveFails = true;
+        $this->expectReconciliation(true);
+        $this->http->shouldReceive('request')->once()->andReturn(new HttpResponse(201, [], '', $this->unverifiableBody('paid')));
+
+        $this->assertSame('success', $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout())['result']);
+        $this->assertContains('accepted_charge_not_held', array_column(array_filter($this->metrics, static function (array $event): bool {
+            return $event[0] === 'fast_payments_orders_create_result';
+        }), 1));
+    }
+
+    public function testAnUnverifiedAcceptanceKeepsThePaymentThatANotificationAlreadyConfirmed(): void
+    {
+        $this->expectReconciliation(true);
+        $checkoutOrder = $this->order();
+        $checkoutOrder->shouldReceive('get_status')->andReturn('failed');
+        $this->http->shouldReceive('request')->once()->andReturnUsing(function (): HttpResponse {
+            $this->nativeStatus = 'processing';
+            return new HttpResponse(201, [], '', $this->unverifiableBody('paid'));
+        });
+
+        $this->assertSame('success', $this->publicProcessor()->process($this->gateway, $checkoutOrder, TransactionFixtures::checkout())['result']);
+        $this->assertSame('processing', $this->nativeStatus);
+        $this->assertSame([], \MercadoPago\Woocommerce\Order\TransactionReferences::unsettledCharges($this->order()));
+    }
+
+    /** @testWith ["declined", "failed"]
+     *            ["canceled", "cancelled"]
+     *            ["expired", "cancelled"]
+     */
+    public function testALateCheckoutKeepsTheRefusalThatItsNotificationAlreadyApplied(string $state, string $native): void
+    {
+        // The result is final: nothing is left to read.
+        WP_Mock::userFunction('wp_schedule_single_event')->never();
+        $this->http->shouldReceive('request')->once()->andReturnUsing(function () use ($state, $native): HttpResponse {
+            (new TransactionAttemptRepository(function ($id) { return $this->order($id); }))->save($this->order(),
+                array_replace(TransactionMetadataStore::linked('PPORDTESTA'), ['external_reference' => 'STORE75', 'state' => $state]));
+            $this->nativeStatus = $native;
+            return new HttpResponse(201, [], '', $this->unverifiableBody('paid'));
+        });
+
+        $result = $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout());
+
+        $this->assertSame(['result' => 'failure', 'reason' => 'stale_observation'], $result);
+        $this->assertSame($native, $this->nativeStatus);
+        $this->assertSame([], \MercadoPago\Woocommerce\Order\TransactionReferences::unsettledCharges($this->order()));
+    }
+
+    public function testAnUnverifiedAcceptanceLeavesTheStatusToAConcurrentWriter(): void
+    {
+        $this->nativeStatus = 'failed';
+        $this->lockBusy = true;
+        $this->expectReconciliation(true);
+        $this->http->shouldReceive('request')->once()->andReturn(new HttpResponse(201, [], '', $this->unverifiableBody('paid')));
+        $this->lock->shouldNotReceive('release');
+
+        $this->assertSame('success', $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout())['result']);
+        $this->assertSame('failed', $this->nativeStatus);
+    }
+
+    public function testAnUnverifiedAcceptanceStillContinuesWhenTheOrderCannotBeReopened(): void
+    {
+        $this->nativeStatus = 'failed';
+        $this->expectReconciliation(true);
+        $this->http->shouldReceive('request')->once()->andReturn(new HttpResponse(201, [], '', $this->unverifiableBody('paid')));
+        $this->lock->shouldReceive('acquire')->once()->andThrow(new \RuntimeException('Synthetic lock failure'));
+        $this->gateway->shouldNotReceive('processReturnFail');
+
+        $this->assertSame('success', $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout())['result']);
+        $this->assertContains('accepted_charge_not_held', array_column(array_filter($this->metrics, static function (array $event): bool {
+            return $event[0] === 'fast_payments_orders_create_result';
+        }), 1));
+    }
+
+    public function testAnUnverifiedAcceptanceThatCannotBeRecordedReportsThatItIsStillProcessing(): void
+    {
+        $this->store->discardWrites = true;
+        $this->expectReconciliation(false);
+        $this->http->shouldReceive('request')->once()->andReturn(new HttpResponse(201, [], '', $this->unverifiableBody('paid')));
+        $this->gateway->shouldReceive('processReturnFail')->once()
+            ->with(Mockery::on(static function (TransactionException $error): bool {
+                return $error->category() === 'reconciliation_unavailable';
+            }), 'cho_payment_processing_check_status', Mockery::type('string'), ['reason' => 'reconciliation_unavailable'], true)
+            ->andReturn(['result' => 'failure']);
+
+        $this->assertSame('failure', $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout())['result']);
+    }
+
+    /** @dataProvider unacceptedResponseProvider */
+    public function testAResponseThatProvesNoAcceptedChargeKeepsTheRefusal(string $case): void
+    {
+        $this->http->shouldReceive('request')->once()->andReturn(new HttpResponse(201, [], '', $this->unverifiableBody($case)));
+
+        $result = $this->publicProcessor()->process($this->gateway, $this->order(), TransactionFixtures::checkout());
+
+        $this->assertSame(['result' => 'failure', 'reason' => 'invalid_response'], $result);
+        $this->assertSame([], $this->store->rows);
+        $this->assertSame('pending', $this->nativeStatus);
+    }
+
+    public static function unacceptedResponseProvider(): array
+    {
+        return array_map(static function (string $case): array { return [$case]; },
+            ['failed', 'canceled', 'expired', 'action_required', 'other_purchase', 'other_site', 'invalid_id']);
+    }
+
+    private function unverifiableBody(string $case): array
+    {
+        $body = TransactionFixtures::response();
+        switch ($case) {
+            case 'amount': $body['total_amount'] = 27; return $body;
+            case 'paid': $body['payments'][0]['paid_amount'] = '20'; return $body;
+            case 'other_purchase': $body['external_reference'] = 'STORE76'; return $body;
+            case 'other_site': $body['site_id'] = 'MLA'; return $body;
+            case 'invalid_id': $body['id'] = '123'; return $body;
+            case 'payments': break;
+            default: $body['status'] = $case;
+        }
+        $body['payments'] = [];
+        return $body;
+    }
+
+    private function expectReconciliation(bool $scheduled): void
+    {
+        $plugin = $this->gateway->mercadopago;
+        $plugin->fastPaymentsPostPayment = new \MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor($plugin, $this->http, null, $this->lock);
+        $hook = \MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor::RECONCILIATION_HOOK;
+        WP_Mock::userFunction('wp_next_scheduled')->once()->with($hook, [75, 'PPORDTESTA', 1])->andReturn(false);
+        WP_Mock::userFunction('wp_schedule_single_event')->once()
+            ->with(Mockery::type('int'), $hook, [75, 'PPORDTESTA', 1])->andReturn($scheduled);
     }
 
     /** @dataProvider receiptProvider */

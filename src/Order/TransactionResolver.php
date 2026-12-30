@@ -36,7 +36,7 @@ final class TransactionResolver
         return $order->get_meta(TransactionAttemptRepository::META_KEY, false) !== []
             || $order->get_meta(TransactionReferences::ORDER_IDS_META_KEY, false) !== []
             || TransactionReferences::orderPaymentIds($order->get_meta(PaymentMetadata::PAYMENT_IDS_META_KEY, false)) !== []
-            || TransactionReferences::recoveryOrderIds($order) !== [];
+            || TransactionReferences::pendingReads($order) !== [];
     }
 
     /** @return array{origin: string, product: ?string, attempt_id: ?string, order_reference: ?string, payment_reference: ?string} */

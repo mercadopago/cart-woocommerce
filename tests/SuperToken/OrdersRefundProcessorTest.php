@@ -75,8 +75,8 @@ class OrdersRefundProcessorTest extends FastPaymentsPostPaymentFixture
             $this->assertSame('POST', $method);
             $this->assertSame('/plugins-platforms/v1/orders/PPORDTESTA/refund', $path);
             $decoded = json_decode($payload, true);
-            $this->assertTrue(is_int($decoded['payments'][0]['amount']) || is_float($decoded['payments'][0]['amount']));
-            $this->assertEquals(['payments' => [['id' => 'PPPAYTESTA', 'amount' => (float) $providerAmount]]], $decoded);
+            // A decimal string is immune to the store's serialize_precision setting.
+            $this->assertSame(['payments' => [['id' => 'PPPAYTESTA', 'amount' => $providerAmount]]], $decoded);
             $this->posts[] = $headers['x-idempotency-key'];
             $this->operationsAtPost[] = array_column($this->attempts->all($this->order())['PPORDTESTA']['operations'], null, 'operation_id');
             if (count($this->posts) === 1 && $firstPostStatus !== 200) {

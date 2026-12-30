@@ -55,12 +55,14 @@ final class OrdersTransactionUpdateAdapter
         }
         $paid = isset($payment['paid_amount']) ? TransactionAmount::normalize($payment['paid_amount'], $currency) : null;
         $charged = isset($data['total_paid_amount']) ? TransactionAmount::normalize($data['total_paid_amount'], $currency) : null;
-        if (($paid !== null && $charged !== null && $paid !== $charged)
-            || ($state === 'confirmed' && $detail === 'accredited' && ($paid === null || TransactionAmount::compare($paid, $amount) < 0))) {
-            throw new TransactionException('invalid_response');
-        }
         $installments = $method['installments'] ?? null;
         if ($installments !== null && (!is_int($installments) || $installments < 1 || $installments > 1000)) {
+            throw new TransactionException('invalid_response');
+        }
+        // The two totals can differ: installments are rounded, and only the order total includes taxes on balance.
+        if ($state === 'confirmed' && $detail === 'accredited'
+            && ($paid === null || !TransactionAmount::covers($paid, $amount, $installments, $currency)
+                || ($charged !== null && !TransactionAmount::covers($charged, $amount, $installments, $currency)))) {
             throw new TransactionException('invalid_response');
         }
         $refunds = $this->refunds($notification, $data, $payment, $context);

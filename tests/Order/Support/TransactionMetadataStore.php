@@ -55,12 +55,9 @@ class TransactionMetadataStore
                 }
             }
         });
-        $order->shouldReceive('delete_meta_data_value')->andReturnUsing(static function (string $key, $value) use (&$pending): void {
-            foreach ($pending as $id => $row) {
-                if ($row['key'] === $key && $row['value'] === $value) {
-                    unset($pending[$id]);
-                }
-            }
+        // delete_meta_data_value() only exists from WooCommerce 7.7: the plugin supports older stores.
+        $order->shouldReceive('delete_meta_data_by_mid')->andReturnUsing(static function ($id) use (&$pending): void {
+            unset($pending[$id]);
         });
         $persist = function () use (&$pending): void {
             $this->saves++;

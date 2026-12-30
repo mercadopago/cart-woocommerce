@@ -18,6 +18,8 @@ use MercadoPago\Woocommerce\Notification\NotificationFactory;
 use MercadoPago\Woocommerce\Exceptions\InvalidCheckoutDataException;
 use MercadoPago\Woocommerce\Exceptions\RejectedPaymentException;
 use MercadoPago\Woocommerce\Libraries\Metrics\Datadog;
+use MercadoPago\Woocommerce\SuperToken\OrdersPostPaymentProcessor;
+use MercadoPago\Woocommerce\SuperToken\TransactionException;
 use Mockery\Exception\MockeryExceptionInterface;
 use WC_Payment_Gateway;
 use MercadoPago\Woocommerce\Helpers\RefundStatusCodes;
@@ -596,6 +598,11 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
                 throw new InvalidCheckoutDataException('missing_credentials_at_payment');
             }
 
+            $acceptedCharge = $this->resultOfAcceptedCharge($order);
+            if ($acceptedCharge !== null) {
+                return $acceptedCharge;
+            }
+
             $feeSource  = $this->feeDescriptionSource ?? $this;
             $discount   = $this->mercadopago->helpers->cart->calculateSubtotalWithDiscount($feeSource);
             $commission = $this->mercadopago->helpers->cart->calculateSubtotalWithCommission($feeSource);
@@ -651,6 +658,36 @@ abstract class AbstractGateway extends WC_Payment_Gateway implements MercadoPago
                 true
             );
         }
+    }
+
+    /**
+     * An earlier Fast Payments charge of this order may exist without a known result. Paying again with any
+     * method could charge the buyer twice, so its result comes first. Null means the new payment can proceed.
+     *
+     * @param mixed $order
+     */
+    private function resultOfAcceptedCharge($order): ?array
+    {
+        $fastPayments = $this->mercadopago->fastPaymentsPostPayment ?? null;
+        if ($fastPayments === null || !$order instanceof \WC_Order) {
+            return null;
+        }
+        $outcome = $fastPayments->settleAcceptedCharges($order);
+        if ($outcome === OrdersPostPaymentProcessor::CHARGES_SETTLED) {
+            return null;
+        }
+        if ($outcome === OrdersPostPaymentProcessor::CHARGES_PAID) {
+            $result = ['result' => 'success', 'redirect' => $order->get_checkout_order_received_url()];
+            return $this instanceof CustomGateway ? $this->returnTransactionCheckoutResult($result) : $result;
+        }
+        $closed = $outcome === OrdersPostPaymentProcessor::CHARGES_CLOSED_ORDER;
+        return $this->processReturnFail(
+            new TransactionException($closed ? 'unresolved_transaction' : 'reconciliation_unavailable'),
+            $closed ? 'cho_order_cancelled' : 'cho_payment_processing_check_status',
+            static::LOG_SOURCE,
+            [],
+            true
+        );
     }
 
     /**

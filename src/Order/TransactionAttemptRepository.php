@@ -20,6 +20,12 @@ final class TransactionAttemptRepository
 {
     public const META_KEY = '_mp_fast_payments_order_attempts';
 
+    /** Final results without a charge. */
+    public const UNSUCCESSFUL_STATES = ['declined', 'canceled', 'expired'];
+
+    /** The buyer does not hold a charge: it never happened or was fully returned. */
+    public const UNCHARGED_STATES = ['declined', 'canceled', 'expired', 'refunded'];
+
     private const CONTEXT_FIELDS = [
         'schema_version', 'attempt_id', 'order_id', 'gateway_id', 'seller_reference',
         'environment', 'external_reference', 'amount', 'currency', 'fingerprint', 'idempotency_key',

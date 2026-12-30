@@ -68,6 +68,41 @@ class OrdersTransactionUpdateAdapterTest extends TestCase
             'currency', 'total', 'payment_total', 'method', 'status', 'missing_status', 'malformed_status', 'paid', 'installments', 'multiple']);
     }
 
+    /** @dataProvider settledTotalsProvider */
+    public function testAcceptsEachPaidTotalThatCoversThePurchase(string $amount, string $total, string $paid, ?int $installments, string $charged): void
+    {
+        $raw = TransactionFixtures::response();
+        $raw['total_amount'] = $raw['payments'][0]['amount'] = $amount;
+        $raw['total_paid_amount'] = $total;
+        $raw['payments'][0]['paid_amount'] = $paid;
+        $raw['payments'][0]['payment_method']['installments'] = $installments;
+        $context = array_replace($this->context(), ['amount' => $amount]);
+        $data = (new OrdersTransactionUpdateAdapter())->adapt(new HttpResponse(200, [], '', $raw), $context)->transaction()->toArray();
+        $this->assertSame('confirmed', $data['state']);
+        $this->assertSame($amount, $data['amount']);
+        $this->assertSame($charged, $data['charged_amount']);
+    }
+
+    public static function settledTotalsProvider(): array
+    {
+        // Amounts returned by Orders in production or sandbox on 2026-12-30.
+        return [
+            'installments rounded down' => ['79.62', '79.62', '79.6', 5, '79.62'],
+            'installments rounded up' => ['323.91', '323.91', '324', 18, '323.91'],
+            'installments with interest' => ['93.95', '115.6', '115.57', 13, '115.60'],
+            'taxes on Argentine balance' => ['1210.69', '1217.95', '1210.69', null, '1217.95'],
+        ];
+    }
+
+    public function testRejectsAShortPaymentBeyondTheInstallmentRounding(): void
+    {
+        $raw = TransactionFixtures::response();
+        $raw['total_paid_amount'] = '27.00';
+        $raw['payments'][0]['paid_amount'] = '26.98';
+        $this->expectException(TransactionException::class);
+        (new OrdersTransactionUpdateAdapter())->adapt(new HttpResponse(200, [], '', $raw), $this->context());
+    }
+
     public function testReadsOnlyNotifyingRefundsEvenWhenTheRootAggregateIsNull(): void
     {
         $notification = ['notification_id' => 'PPORDTESTA', 'transaction_type' => 'pp_order', 'external_reference' => 'STORE75',

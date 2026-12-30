@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [8.12.1] 2026-12-30
+### Fixed
+
+- Fast Payments purchases in Argentina, and in other countries with one-letter region codes, no longer fail because of the address.
+- Long city names, streets and postal codes no longer prevent a Fast Payments purchase.
+- Approved Fast Payments purchases are no longer shown as declined when the store's PHP settings add extra decimals to the amount or when installments are rounded. Their orders are also marked as paid.
+- When a Fast Payments charge is accepted but its details cannot be verified, buyers go to the order page while the payment is checked, instead of being asked to pay again. The order accepts another Mercado Pago payment only after that charge is declined.
+
 ## [8.12.0] 2026-12-28
 ### Added
 
