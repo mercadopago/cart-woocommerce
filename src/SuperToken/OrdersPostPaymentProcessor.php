@@ -11,8 +11,10 @@ use MercadoPago\Woocommerce\Api\Core\NotificationsClient;
 use MercadoPago\Woocommerce\Api\Core\OrdersClient;
 use MercadoPago\Woocommerce\Api\Http\HttpClientInterface;
 use MercadoPago\Woocommerce\Exceptions\PaymentEvidenceUnavailableException;
+use MercadoPago\Woocommerce\Gateways\CustomGateway;
 use MercadoPago\Woocommerce\Helpers\MetricContext;
 use MercadoPago\Woocommerce\Libraries\Metrics\Datadog;
+use MercadoPago\Woocommerce\Order\FreshOrderReader;
 use MercadoPago\Woocommerce\Order\OrderMetadata;
 use MercadoPago\Woocommerce\Order\OrderStatus;
 use MercadoPago\Woocommerce\Order\RefundReconciliationLock;
@@ -35,6 +37,11 @@ final class OrdersPostPaymentProcessor
     public const SYNC_COMPLETED = 'completed';
     public const SYNC_PENDING = 'pending';
     public const SYNC_FAILED = 'failed';
+
+    public const CHARGES_SETTLED = 'settled';
+    public const CHARGES_PAID = 'paid';
+    public const CHARGES_UNSETTLED = 'unsettled';
+    public const CHARGES_CLOSED_ORDER = 'closed_order';
 
     private WoocommerceMercadoPago $plugin;
     private HttpClientInterface $http;
@@ -113,7 +120,7 @@ final class OrdersPostPaymentProcessor
     {
         $references = array_merge(
             $this->plugin->orderMetadata->getTransactionOrderIds($order),
-            TransactionReferences::recoveryOrderIds($order)
+            TransactionReferences::pendingReads($order)
         );
         foreach ($this->attempts->all($order) as $record) {
             if ($record['order_reference'] !== null) {
@@ -137,6 +144,123 @@ final class OrdersPostPaymentProcessor
             }
         }
         return $status;
+    }
+
+    /**
+     * Reads the charges that checkout accepted without a verifiable result, before the order takes another payment.
+     * Only closed unsuccessful charges on an order that still needs payment allow it.
+     */
+    public function settleAcceptedCharges(WC_Order $order): string
+    {
+        if (TransactionReferences::acceptedCharges($order) === []) {
+            return self::CHARGES_SETTLED;
+        }
+        try {
+            $charges = $this->openCharges($order);
+            // Order Pay has already saved the method chosen now, but an unlinked charge is only read for its own.
+            $chosen = [$order->get_payment_method(), $order->get_payment_method_title()];
+            if ($charges !== []) {
+                $titles = array_filter($charges);
+                $this->savePaymentMethod($order, CustomGateway::ID, $titles === [] ? $this->customGatewayTitle() : end($titles));
+            }
+            foreach (array_keys($charges) as $reference) {
+                try {
+                    $this->synchronizeReference($order, $reference);
+                } catch (Throwable $failure) {
+                    $this->observe($order, 'synchronization_failed', $failure);
+                    $this->scheduleReconciliation($order->get_id(), $reference);
+                }
+            }
+            // The reads write through their own instances, and another checkout may have added a charge meanwhile.
+            (new FreshOrderReader())->refresh($order);
+            if ($order->is_paid()) {
+                return self::CHARGES_PAID;
+            }
+            $open = $this->openCharges($order);
+            foreach (array_keys(array_diff_key(TransactionReferences::unsettledCharges($order), $open)) as $reference) {
+                TransactionReferences::forgetUnsettledCharge($order, $reference);
+            }
+            $order->save_meta_data();
+            if ($open !== []) {
+                return self::CHARGES_UNSETTLED;
+            }
+            // A canceled or expired charge cancels the order: an approval could no longer complete it.
+            if (!$order->needs_payment()) {
+                return self::CHARGES_CLOSED_ORDER;
+            }
+            $this->savePaymentMethod($order, ...$chosen);
+            return self::CHARGES_SETTLED;
+        } catch (Throwable $failure) {
+            $this->observe($order, 'charge_settlement_failed', $failure);
+            return self::CHARGES_UNSETTLED;
+        }
+    }
+
+    /** @return array<string, string> Accepted charges that the buyer may still pay, by reference. */
+    private function openCharges(WC_Order $order): array
+    {
+        $uncharged = array_filter($this->attempts->all($order), static function (array $attempt): bool {
+            return in_array($attempt['state'], TransactionAttemptRepository::UNCHARGED_STATES, true);
+        });
+        return array_diff_key(TransactionReferences::acceptedCharges($order), array_flip(array_filter(array_column($uncharged, 'order_reference'))));
+    }
+
+    private function customGatewayTitle(): string
+    {
+        $gateway = $this->plugin->woocommerce->payment_gateways()->payment_gateways()[CustomGateway::ID] ?? null;
+        return $gateway instanceof CustomGateway ? (string) $gateway->get_title() : '';
+    }
+
+    /** Removes a consumed recovery reference. A charge without a final result keeps holding the order through its mark. */
+    private function consumeRecovery(WC_Order $order, string $reference, string $state): void
+    {
+        if (!in_array($state, TransactionAttemptRepository::UNCHARGED_STATES, true) && !isset(TransactionReferences::unsettledCharges($order)[$reference])) {
+            $title = $order->get_payment_method() === CustomGateway::ID ? (string) $order->get_payment_method_title() : '';
+            TransactionReferences::markUnsettledCharge($order, $reference, $title, false);
+            $order->save_meta_data();
+            $order->read_meta_data(true);
+            if (!isset(TransactionReferences::unsettledCharges($order)[$reference])) {
+                return;
+            }
+        }
+        TransactionReferences::forgetRecovery($order, $reference);
+        $order->save_meta_data();
+    }
+
+    /** Applies the stored state of a marked charge to the hold of its order. The caller owns the order lock. */
+    private function updateHold(int $orderId, string $reference, string $state, string $paymentReference): void
+    {
+        $order = wc_get_order($orderId);
+        if (!$order instanceof WC_Order || !isset(TransactionReferences::unsettledCharges($order)[$reference])) {
+            return;
+        }
+        $statuses = $this->plugin->orderStatus;
+        if (!$order->is_paid() && in_array($state, ['processing', 'under_review'], true)) {
+            // Checkout could not reopen the order, or another payment failed it while this charge is open.
+            if ($order->get_status() === 'failed') {
+                TransactionReferences::markUnsettledCharge($order, $reference, TransactionReferences::unsettledCharges($order)[$reference], true);
+                $statuses->setOrderStatus($order, 'failed', 'pending');
+            }
+        } elseif (in_array($state, TransactionAttemptRepository::UNCHARGED_STATES, true)
+            // An order paid by another charge can be reopened: this one must still be read then.
+            || ($order->is_paid() && $order->get_meta(TransactionStateApplicator::PAID_REFERENCE) === $paymentReference)) {
+            $reopened = TransactionReferences::reopenedOrder($order, $reference);
+            TransactionReferences::forgetUnsettledCharge($order, $reference);
+            $order->save_meta_data();
+            if ($reopened && $this->openCharges($order) === []) {
+                // Only this charge had taken the order out of failed.
+                $statuses->setOrderStatus($order, 'pending', 'failed');
+            }
+        }
+    }
+
+    private function savePaymentMethod(WC_Order $order, string $method, string $title): void
+    {
+        if ($order->get_payment_method() !== $method) {
+            $order->set_payment_method($method);
+            $order->set_payment_method_title($title);
+            $order->save();
+        }
     }
 
     /** @param (callable(bool): void)|null $beforeApproval Receives proof of a fully settled approval. */
@@ -307,8 +431,7 @@ final class OrdersPostPaymentProcessor
                 throw new TransactionException('persistence');
             }
             if (in_array($reference, TransactionReferences::recoveryOrderIds($fresh), true)) {
-                TransactionReferences::forgetRecovery($fresh, $reference);
-                $fresh->save_meta_data();
+                $this->consumeRecovery($fresh, $reference, $stored['state']);
             }
             // Do not replace receipt facts belonging to an already paid, different resource.
             $paidReference = $fresh->get_meta(TransactionStateApplicator::PAID_REFERENCE);
@@ -324,6 +447,7 @@ final class OrdersPostPaymentProcessor
                 }
             }
             $this->applicator->apply($fresh, $update, $context, $stored);
+            $this->updateHold($order->get_id(), $reference, $stored['state'], $update->transaction()->transactionReference());
             $stored = $this->attempts->all($fresh)[$stored['attempt_id']];
             $this->observe($fresh, $stored['state'], null, microtime(true) - $started, $snapshot['request_id']);
             $pendingRefunds = array_filter($stored['operations'], static function (array $operation): bool {

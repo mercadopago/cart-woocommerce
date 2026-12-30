@@ -38,6 +38,8 @@ abstract class FastPaymentsPostPaymentFixture extends TestCase
     protected string $nativeStatus = 'pending';
     protected string $nativeCurrency = 'BRL';
     protected string $nativeTotal = '27.00';
+    protected string $nativeMethod = CustomGateway::ID;
+    protected string $nativeMethodTitle = 'Synthetic card';
     protected bool $nativePaid = false;
     protected bool $nativeHadPaid = false;
     protected ?bool $failedStatusWriteResult = null;
@@ -113,7 +115,13 @@ abstract class FastPaymentsPostPaymentFixture extends TestCase
         require_once __DIR__ . '/NativeTransactionOrder.php';
         $order = $this->store->order($id, NativeTransactionOrder::class);
         $unsavedStatus = null;
-        $order->shouldReceive('get_payment_method')->andReturn(CustomGateway::ID);
+        $order->shouldReceive('get_payment_method')->andReturnUsing(function () { return $this->nativeMethod; });
+        $order->shouldReceive('get_payment_method_title')->andReturnUsing(function () { return $this->nativeMethodTitle; });
+        $order->shouldReceive('set_status')->andReturnUsing(function ($status): void { $this->nativeStatus = $status; });
+        $order->shouldReceive('needs_payment')->andReturnUsing(function () { return in_array($this->nativeStatus, ['pending', 'failed'], true); });
+        $order->shouldReceive('get_checkout_order_received_url')->andReturn('https://store.example.test/received');
+        $order->shouldReceive('set_payment_method')->andReturnUsing(function ($method): void { $this->nativeMethod = $method; });
+        $order->shouldReceive('set_payment_method_title')->andReturnUsing(function ($title): void { $this->nativeMethodTitle = $title; });
         $order->shouldReceive('get_currency')->andReturnUsing(function () { return $this->nativeCurrency; });
         $order->shouldReceive('get_total')->andReturnUsing(function () { return $this->nativeTotal; });
         $order->shouldReceive('get_status')->andReturnUsing(function () use (&$unsavedStatus) { return $unsavedStatus ?? $this->nativeStatus; });

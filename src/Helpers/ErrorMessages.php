@@ -193,6 +193,7 @@ class ErrorMessages
         return [
             'cho_form_error' => $this->storeTranslations->commonMessages['cho_form_error'],
             'cho_payment_processing_check_status' => $this->storeTranslations->commonMessages['cho_payment_processing_check_status'],
+            'cho_order_cancelled' => $this->storeTranslations->orderStatus['cancelled'],
             'missing_credentials_at_payment' => $this->storeTranslations->commonMessages['missing_credentials_at_payment'],
             'smart_pix_unavailable' => $this->storeTranslations->commonMessages['smart_pix_unavailable'],
             'smart_pix_processing_failed' => $this->storeTranslations->commonMessages['smart_pix_processing_failed'],

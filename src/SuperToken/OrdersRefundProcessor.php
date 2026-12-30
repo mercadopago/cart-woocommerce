@@ -145,7 +145,7 @@ final class OrdersRefundProcessor
             $headers = $this->context->request($order)->toHeaders();
             $headers['x-idempotency-key'] = hash('sha256', implode('|', [$record['seller_reference'], $reference, $identity, $value, $context['currency']]));
             $response = (new OrdersClient($this->http))->refund($reference,
-                ['payments' => [['id' => $resolved['payment_reference'], 'amount' => Numbers::makesValueSafe($value)]]],
+                ['payments' => [['id' => $resolved['payment_reference'], 'amount' => $value]]],
                 $headers, static function () use (&$dispatched): void { $dispatched = true; });
             $requestId = OrdersClient::requestId($response);
             $receipt = (new OrdersRefundResultAdapter())->adapt($response, $reference, $resolved['payment_reference'], $value, $context['currency'])->toArray();

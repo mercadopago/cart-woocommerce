@@ -9,6 +9,8 @@ use MercadoPago\Woocommerce\Order\CancellationObservationStore;
 use MercadoPago\Woocommerce\Order\FreshOrderReader;
 use MercadoPago\Woocommerce\Order\OrderCancellationTelemetry;
 use MercadoPago\Woocommerce\Order\PaymentReconciliation;
+use MercadoPago\Woocommerce\Gateways\CustomGateway;
+use MercadoPago\Woocommerce\Order\TransactionReferences;
 use MercadoPago\Woocommerce\SuperToken\TransactionStateApplicator;
 use MercadoPago\Woocommerce\Tests\Order\Support\FastPaymentsPostPaymentFixture;
 use Mockery;
@@ -323,6 +325,41 @@ class OrdersPostPaymentProcessorTest extends FastPaymentsPostPaymentFixture
         $this->assertSame('PPPAYTESTA', $record['payments'][0]['reference']);
         $this->assertSame(1, $this->completions);
         $this->assertSame('PPORDTESTA', $this->order()->get_meta('_Mercado_Pago_Order_IDs'));
+    }
+
+    /** @dataProvider settledAmountProvider */
+    public function testNotificationSettlesAnUnlinkedOrderWithTheAmountsTheProviderReports(
+        string $native,
+        string $total,
+        string $orderPaid,
+        string $paid,
+        ?int $installments
+    ): void {
+        $this->nativeTotal = $native;
+        $this->body['total_amount'] = $this->body['payments'][0]['amount'] = $total;
+        $this->body['total_paid_amount'] = $orderPaid;
+        $this->body['payments'][0]['paid_amount'] = $paid;
+        $this->body['payments'][0]['payment_method']['installments'] = $installments;
+        $this->allowReads();
+
+        $result = $this->processor->notification('PPORDTESTA', new CoreRequestContext('synthetic-credential-1234', MP_PLATFORM_ID));
+
+        $this->assertSame(200, $result['status'], json_encode($this->metrics));
+        $this->assertSame(1, $this->completions);
+        $this->assertSame('processing', $this->nativeStatus);
+        $this->assertSame($native, $this->attempts->all($this->order())['PPORDTESTA']['amount']);
+    }
+
+    public static function settledAmountProvider(): array
+    {
+        $expanded = '10.9000000000000003552713678800500929355621337890625';
+        return [
+            'amount expanded by the store' => ['10.90', $expanded, $expanded, '10.9', 1],
+            'installments rounded down' => ['79.62', '79.62', '79.62', '79.6', 5],
+            'installments rounded up' => ['323.91', '323.91', '323.91', '324', 18],
+            'installments with interest' => ['93.95', '93.95', '115.6', '115.57', 13],
+            'taxes on Argentine balance' => ['1210.69', '1210.69', '1217.95', '1210.69', null],
+        ];
     }
 
     /** @testWith ["platform"]
@@ -676,6 +713,275 @@ class OrdersPostPaymentProcessorTest extends FastPaymentsPostPaymentFixture
         $this->assertSame([], \MercadoPago\Woocommerce\Order\TransactionReferences::recoveryOrderIds($this->order()));
         $this->assertSame(1, $this->completions);
         $this->assertCount(2, $this->requests);
+    }
+
+    /** Order Pay saves the method chosen for the new payment before the gateway runs. */
+    private function acceptChargeThenChoosePix(): void
+    {
+        $this->store->seed(TransactionReferences::RECOVERY_CONTEXTS_META_KEY, [
+            'order_reference' => 'PPORDTESTA', 'amount' => '27.00', 'currency' => 'BRL', 'ratio' => 1.0, 'native_currency' => 'BRL',
+        ]);
+        $this->store->seed(TransactionReferences::UNSETTLED_CHARGES_META_KEY, [
+            'order_reference' => 'PPORDTESTA', 'payment_method_title' => 'Synthetic card',
+        ]);
+        $this->nativeMethod = 'woo-mercado-pago-pix';
+        $this->nativeMethodTitle = 'Synthetic Pix';
+    }
+
+    public function testAnOrderWithoutAnUnsettledChargeTakesANewPaymentWithoutReads(): void
+    {
+        $this->bind();
+        $this->http->shouldNotReceive('request');
+        $this->assertSame(OrdersPostPaymentProcessor::CHARGES_SETTLED, $this->processor->settleAcceptedCharges($this->order()));
+    }
+
+    public function testAnApprovedChargePaysTheOrderInsteadOfTheNewPayment(): void
+    {
+        $this->acceptChargeThenChoosePix();
+        $this->allowReads();
+
+        $this->assertSame(OrdersPostPaymentProcessor::CHARGES_PAID, $this->processor->settleAcceptedCharges($this->order()));
+        $this->assertSame(1, $this->completions);
+        $this->assertSame([], TransactionReferences::unsettledCharges($this->order()));
+        // The order belongs to the charge that paid it, not to the method chosen for the retry.
+        $this->assertSame([CustomGateway::ID, 'Synthetic card'], [$this->nativeMethod, $this->nativeMethodTitle]);
+    }
+
+    public function testADeclinedChargeReleasesTheOrderForTheChosenMethod(): void
+    {
+        $this->acceptChargeThenChoosePix();
+        $this->body = array_replace($this->body, TransactionFixtures::response('failed', 'rejected_by_issuer'));
+        $this->allowReads();
+
+        $this->assertSame(OrdersPostPaymentProcessor::CHARGES_SETTLED, $this->processor->settleAcceptedCharges($this->order()));
+        $this->assertSame([], TransactionReferences::unsettledCharges($this->order()));
+        $this->assertSame(['woo-mercado-pago-pix', 'Synthetic Pix'], [$this->nativeMethod, $this->nativeMethodTitle]);
+        $this->assertSame(0, $this->completions);
+
+        $reads = count($this->requests);
+        $this->assertSame(OrdersPostPaymentProcessor::CHARGES_SETTLED, $this->processor->settleAcceptedCharges($this->order()));
+        $this->assertCount($reads, $this->requests);
+    }
+
+    /** @testWith ["processing"]
+     *            ["edited_total"]
+     *            ["busy"]
+     */
+    public function testAChargeWithoutAFinalResultHoldsEveryNewPayment(string $case): void
+    {
+        $this->acceptChargeThenChoosePix();
+        if ($case === 'processing') {
+            $this->body = array_replace($this->body, TransactionFixtures::response('processing', 'processing'));
+        } elseif ($case === 'edited_total') {
+            // The charge is approved, but the merchant edited the order: it cannot be applied nor charged again.
+            $this->nativeTotal = '32.00';
+        }
+        $this->busy = $case === 'busy';
+        $this->allowReads();
+
+        // A read that links the charge must not release the order on the following retry.
+        foreach ([1, 2] as $retry) {
+            $this->nativeMethod = 'woo-mercado-pago-pix';
+            $this->assertSame(OrdersPostPaymentProcessor::CHARGES_UNSETTLED, $this->processor->settleAcceptedCharges($this->order()));
+        }
+        $this->assertSame(['PPORDTESTA' => 'Synthetic card'], TransactionReferences::unsettledCharges($this->order()));
+        $this->assertSame(CustomGateway::ID, $this->nativeMethod);
+        $this->assertSame(0, $this->completions);
+        $this->assertNotSame([], $this->scheduled);
+    }
+
+    /** The mark is written separately, so a failed write can leave only the recovery reference. */
+    private function dropTheMark(): void
+    {
+        $this->store->rows = array_filter($this->store->rows, static function (array $row): bool {
+            return $row['key'] !== TransactionReferences::UNSETTLED_CHARGES_META_KEY;
+        });
+        $gateway = Mockery::mock(CustomGateway::class);
+        $gateway->shouldReceive('get_title')->andReturn('Synthetic card');
+        $gateways = Mockery::mock();
+        $gateways->shouldReceive('payment_gateways')->andReturn([CustomGateway::ID => $gateway]);
+        $this->plugin->woocommerce->shouldReceive('payment_gateways')->andReturn($gateways);
+    }
+
+    /** @testWith [false, false]
+     *            [true, false]
+     *            [false, true]
+     */
+    public function testARecoveryReferenceHoldsTheOrderWithoutItsMark(bool $readByCronFirst, bool $markNeverSaved): void
+    {
+        $this->acceptChargeThenChoosePix();
+        $this->dropTheMark();
+        $this->store->discardKeys = $markNeverSaved ? [TransactionReferences::UNSETTLED_CHARGES_META_KEY] : [];
+        $this->body = array_replace($this->body, TransactionFixtures::response('processing', 'processing'));
+        $this->allowReads();
+        if ($readByCronFirst) {
+            // Cron links the charge and consumes its reference before the buyer tries again.
+            $this->nativeMethod = CustomGateway::ID;
+            $this->nativeMethodTitle = 'Synthetic card';
+            $this->processor->reconcile(75, 'PPORDTESTA', 1);
+        }
+
+        foreach ([1, 2] as $retry) {
+            $this->nativeMethod = 'woo-mercado-pago-pix';
+            $this->nativeMethodTitle = 'Synthetic Pix';
+            $this->assertSame(OrdersPostPaymentProcessor::CHARGES_UNSETTLED, $this->processor->settleAcceptedCharges($this->order()));
+            $this->assertSame([CustomGateway::ID, 'Synthetic card'], [$this->nativeMethod, $this->nativeMethodTitle]);
+        }
+
+        $this->nativeMethod = 'woo-mercado-pago-pix';
+        $this->body = array_replace($this->body, TransactionFixtures::response('failed', 'rejected_by_issuer'));
+        $this->assertSame(OrdersPostPaymentProcessor::CHARGES_SETTLED, $this->processor->settleAcceptedCharges($this->order()));
+        $this->assertSame('woo-mercado-pago-pix', $this->nativeMethod);
+        $this->assertSame([], TransactionReferences::unsettledCharges($this->order()));
+        $this->assertSame([], TransactionReferences::recoveryOrderIds($this->order()));
+    }
+
+    /** @testWith [true]
+     *            [false]
+     */
+    public function testAChargeAcceptedDuringTheReadHoldsTheOrderAfterTheFirstOneIsDeclined(bool $marked): void
+    {
+        $this->acceptChargeThenChoosePix();
+        $this->body = array_replace($this->body, TransactionFixtures::response('failed', 'rejected_by_issuer'));
+        $this->http->shouldReceive('request')->twice()->andReturnUsing(function ($method, $path) use ($marked): HttpResponse {
+            $this->assertSame('GET', $method);
+            if (strpos($path, '/notification/') !== false) {
+                return new HttpResponse(200, [], '', $this->notification);
+            }
+            // Another checkout of the same order records its accepted charge meanwhile.
+            $this->store->rows[900] = ['id' => 900, 'key' => TransactionReferences::RECOVERY_CONTEXTS_META_KEY, 'value' => [
+                'order_reference' => 'PPORDNEXT', 'amount' => '27.00', 'currency' => 'BRL', 'ratio' => 1.0, 'native_currency' => 'BRL',
+            ]];
+            if ($marked) {
+                $this->store->rows[901] = ['id' => 901, 'key' => TransactionReferences::UNSETTLED_CHARGES_META_KEY,
+                    'value' => ['order_reference' => 'PPORDNEXT', 'payment_method_title' => 'Synthetic card']];
+            }
+            return new HttpResponse(200, [], '', $this->body);
+        });
+
+        $this->assertSame(OrdersPostPaymentProcessor::CHARGES_UNSETTLED, $this->processor->settleAcceptedCharges($this->order()));
+        $this->assertSame($marked ? ['PPORDNEXT'] : [], array_keys(TransactionReferences::unsettledCharges($this->order())));
+        $this->assertSame(['PPORDNEXT'], TransactionReferences::recoveryOrderIds($this->order()));
+        // The refusal of the first charge cannot fail an order that waits for the second one.
+        $this->assertSame('pending', $this->nativeStatus);
+    }
+
+    /** @testWith ["canceled"]
+     *            ["expired"]
+     */
+    public function testAChargeThatCancelsTheOrderDoesNotReleaseANewPayment(string $status): void
+    {
+        $this->acceptChargeThenChoosePix();
+        $this->body = array_replace($this->body, TransactionFixtures::response($status, $status));
+        $this->allowReads();
+
+        $this->assertSame(OrdersPostPaymentProcessor::CHARGES_CLOSED_ORDER, $this->processor->settleAcceptedCharges($this->order()));
+        $this->assertSame('cancelled', $this->nativeStatus);
+        $this->assertSame([], TransactionReferences::unsettledCharges($this->order()));
+    }
+
+    /** @testWith ["failed", "rejected_by_issuer"]
+     *            ["expired", "expired"]
+     */
+    public function testALateRefusalDoesNotCloseAnOrderThatWaitsForAnotherAcceptedCharge(string $status, string $detail): void
+    {
+        $this->bind();
+        $this->store->seed(TransactionReferences::RECOVERY_CONTEXTS_META_KEY, [
+            'order_reference' => 'PPORDNEXT', 'amount' => '27.00', 'currency' => 'BRL', 'ratio' => 1.0, 'native_currency' => 'BRL',
+        ]);
+        $this->body = array_replace($this->body, TransactionFixtures::response($status, $detail));
+        $this->allowReads();
+        $request = new CoreRequestContext('synthetic-credential-1234', MP_PLATFORM_ID);
+
+        $this->assertSame(200, $this->processor->notification('PPORDTESTA', $request)['status']);
+        $this->assertSame(200, $this->processor->notification('PPORDTESTA', $request)['status']);
+        $this->assertSame('pending', $this->nativeStatus);
+    }
+
+    public function testAStoredRefusalReleasesTheOrderWithoutReadingItAgain(): void
+    {
+        $this->acceptChargeThenChoosePix();
+        $this->bind('declined');
+        $this->http->shouldNotReceive('request');
+
+        $this->assertSame(OrdersPostPaymentProcessor::CHARGES_SETTLED, $this->processor->settleAcceptedCharges($this->order()));
+        $this->assertSame('woo-mercado-pago-pix', $this->nativeMethod);
+        $this->assertSame([], TransactionReferences::unsettledCharges($this->order()));
+    }
+
+    public function testADeclinedChargeRemovesOnlyItsOwnRecord(): void
+    {
+        $this->acceptChargeThenChoosePix();
+        $this->store->seed(TransactionReferences::RECOVERY_CONTEXTS_META_KEY, [
+            'order_reference' => 'PPORDNEXT', 'amount' => '27.00', 'currency' => 'BRL', 'ratio' => 1.0, 'native_currency' => 'BRL',
+        ]);
+        $this->store->seed(TransactionReferences::UNSETTLED_CHARGES_META_KEY, [
+            'order_reference' => 'PPORDNEXT', 'payment_method_title' => 'Synthetic card',
+        ]);
+        $declined = array_replace($this->body, TransactionFixtures::response('failed', 'rejected_by_issuer'));
+        $open = array_replace($this->body, TransactionFixtures::response('processing', 'processing'), ['id' => 'PPORDNEXT']);
+        $open['payments'][0]['id'] = 'PPPAYNEXT';
+        $this->http->shouldReceive('request')->andReturnUsing(function ($method, $path) use ($declined, $open): HttpResponse {
+            $this->assertSame('GET', $method);
+            $next = strpos($path, 'PPORDNEXT') !== false;
+            if (strpos($path, '/notification/') !== false) {
+                return new HttpResponse(200, [], '', array_replace($this->notification, ['notification_id' => $next ? 'PPORDNEXT' : 'PPORDTESTA',
+                    'payments_details' => [['id' => $next ? 'PPPAYNEXT' : 'PPPAYTESTA', 'refunds' => []]]]));
+            }
+            return new HttpResponse(200, [], '', $next ? $open : $declined);
+        });
+
+        $this->assertSame(OrdersPostPaymentProcessor::CHARGES_UNSETTLED, $this->processor->settleAcceptedCharges($this->order()));
+        $this->assertSame(['PPORDNEXT'], array_keys(TransactionReferences::unsettledCharges($this->order())));
+        $this->assertSame(CustomGateway::ID, $this->nativeMethod);
+    }
+
+    /** @testWith ["approved", "success", 0]
+     *            ["processing", "fail", 0]
+     *            ["declined", "charged", 1]
+     *            ["canceled", "fail", 0]
+     *            ["expired", "fail", 0]
+     */
+    public function testEveryMercadoPagoMethodReadsTheAcceptedChargeBeforeANewOne(string $state, string $result, int $charges): void
+    {
+        $this->acceptChargeThenChoosePix();
+        if ($state !== 'approved') {
+            $this->body = array_replace($this->body, $state === 'declined'
+                ? TransactionFixtures::response('failed', 'rejected_by_issuer') : TransactionFixtures::response($state, $state));
+        }
+        $this->allowReads();
+        $this->plugin->fastPaymentsPostPayment = $this->processor;
+        $this->plugin->orderMetadata = Mockery::mock($this->plugin->orderMetadata)->makePartial();
+        // A retry that takes no payment leaves no trace of the chosen method on the order.
+        $this->plugin->orderMetadata->shouldReceive('setIsProductionModeData', 'setUsedGatewayData', 'endSmartPixAttempt')->times($charges);
+        $this->plugin->helpers->cart->shouldReceive('calculateSubtotalWithDiscount', 'calculateSubtotalWithCommission')->andReturn(0);
+        $this->plugin->storeConfig->shouldReceive('getProductionMode')->andReturn('yes');
+        $gateway = Mockery::mock(\MercadoPago\Woocommerce\Gateways\AbstractGateway::class)->makePartial()->shouldAllowMockingProtectedMethods();
+        $gateway->mercadopago = $this->plugin;
+        $gateway->settings = [];
+        $gateway->discount = $gateway->commission = 0;
+        $gateway->shouldReceive('isMissingCredentials')->andReturn(false);
+        $gateway->shouldReceive('setCheckoutSessionDataOnSessionHelperByOrderId');
+        $gateway->shouldReceive('proccessPaymentInternal')->times($charges)->andReturn(['result' => 'charged']);
+        $gateway->shouldReceive('processReturnFail')->times($result === 'fail' ? 1 : 0)
+            ->with(Mockery::type(\MercadoPago\Woocommerce\SuperToken\TransactionException::class),
+                $state === 'processing' ? 'cho_payment_processing_check_status' : 'cho_order_cancelled', Mockery::any(), [], true)
+            ->andReturn(['result' => 'fail']);
+
+        $response = $gateway->process_payment(75);
+
+        $this->assertSame($result, $response['result']);
+        $this->assertSame($state === 'approved' ? 'https://store.example.test/received' : null, $response['redirect'] ?? null);
+    }
+
+    public function testAnUnreadableOrderHoldsTheNewPayment(): void
+    {
+        $this->acceptChargeThenChoosePix();
+        $order = $this->order();
+        $order->shouldReceive('save')->andThrow(new \RuntimeException('Synthetic write failure'));
+        $this->http->shouldNotReceive('request');
+
+        $this->assertSame(OrdersPostPaymentProcessor::CHARGES_UNSETTLED, $this->processor->settleAcceptedCharges($order));
     }
 
     public function testReconciliationUsesBoundedRetriesAndNeverIssuesAFinancialPost(): void

@@ -2059,12 +2059,17 @@ class CustomGatewayTest extends TestCase
         $this->assertEquals($translatedMessage, $result['message']);
     }
 
-    public function testProcessReturnFailKeepsTheProcessingNoticeOfAnUnrecordedOrderOnOrderPayPage(): void
-    {
+    /** @testWith ["reconciliation_unavailable", "commonMessages", "cho_payment_processing_check_status", "cho_payment_processing_check_status", "Your payment is still being processed. Check your order status again later."]
+     *            ["unresolved_transaction", "orderStatus", "cancelled", "cho_order_cancelled", "Payment was canceled."]
+     */
+    public function testProcessReturnFailKeepsTheNoticeOfAnAcceptedChargeOnOrderPayPage(
+        string $category,
+        string $catalogName,
+        string $catalogKey,
+        string $messageKey,
+        string $processingMessage
+    ): void {
         $this->setNotAccessibleProperty($this->gateway, 'paymentMethodName', CustomGateway::ID);
-
-        $messageKey = 'cho_payment_processing_check_status';
-        $processingMessage = 'Your payment is still being processed. Check your order status again later.';
 
         $logsFileMock = Mockery::mock(\MercadoPago\Woocommerce\Libraries\Logs\Transports\File::class);
         $logsFileMock
@@ -2076,14 +2081,14 @@ class CustomGatewayTest extends TestCase
 
         // The real translator: an unmapped key falls back to the generic refusal.
         $translations = Mockery::mock(\MercadoPago\Woocommerce\Translations\StoreTranslations::class);
-        foreach (['buyerRefusedMessages', 'commonMessages', 'checkoutErrorMessages', 'checkoutErrorMessagesV2'] as $catalog) {
+        foreach (['buyerRefusedMessages', 'commonMessages', 'checkoutErrorMessages', 'checkoutErrorMessagesV2', 'orderStatus'] as $catalog) {
             $translations->{$catalog} = new \MercadoPago\Woocommerce\Tests\Mocks\ArrayMock(static function () {
                 return 'Your payment was declined';
             });
         }
         $translations->superTokenApiErrors = [];
         $translations->superTokenOriginalMessageErrors = [];
-        $translations->commonMessages[$messageKey] = $processingMessage;
+        $translations->{$catalogName}[$catalogKey] = $processingMessage;
         $this->gateway->mercadopago->helpers->errorMessages = new \MercadoPago\Woocommerce\Helpers\ErrorMessages($translations);
 
         $this->gateway->datadog
@@ -2117,10 +2122,10 @@ class CustomGatewayTest extends TestCase
         ]));
 
         $result = $this->gateway->processReturnFail(
-            new \MercadoPago\Woocommerce\SuperToken\TransactionException('reconciliation_unavailable'),
+            new \MercadoPago\Woocommerce\SuperToken\TransactionException($category),
             $messageKey,
             CustomGateway::LOG_SOURCE,
-            ['reason' => 'reconciliation_unavailable'],
+            ['reason' => $category],
             true
         );
 

@@ -305,7 +305,9 @@ class OrderStatus
                 }
                 return false; // This legacy observation cannot apply effects to an Orders-owned payment.
             }
-            $preserveActiveOrder = $processedStatus === 'cancelled' && TransactionReferences::recoveryOrderIds($fresh) !== [];
+            // Another payment that failed cannot close an order that waits for an accepted charge.
+            $preserveActiveOrder = ($processedStatus === 'cancelled' && TransactionReferences::pendingReads($fresh) !== [])
+                || ($processedStatus === 'rejected' && TransactionReferences::acceptedCharges($fresh) !== []);
             if ($processedStatus === 'cancelled') {
                 foreach ((new TransactionAttemptRepository())->all($fresh) as $attempt) {
                     if (

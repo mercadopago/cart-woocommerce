@@ -10,19 +10,25 @@ if (!defined('ABSPATH')) {
     exit;
 }
 
-/** Canonical monetary observations; no binary arithmetic when comparing provider facts. */
+/** Canonical monetary observations; binary values only identify their own canonical decimal. */
 final class TransactionAmount
 {
     public static function normalize($value, string $currency): string
     {
-        if (!is_string($value) || preg_match('/\A(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,18})?\z/D', $value) !== 1) {
+        if (!is_string($value) || preg_match('/\A(?:0|[1-9][0-9]{0,11})(?:\.[0-9]{1,64})?\z/D', $value) !== 1) {
             throw new TransactionException('invalid_amount');
         }
         $parts = explode('.', $value, 2);
         $precision = Numbers::getDecimalsForCurrency($currency);
         $fraction = rtrim($parts[1] ?? '', '0');
         if (strlen($fraction) > $precision) {
-            throw new TransactionException('invalid_amount');
+            // Orders echoes the amount it received. A store with a high serialize_precision sends 10.9 as
+            // 10.9000000000000003552…, so accept only the expansion of the same double as the canonical decimal.
+            $canonical = number_format((float) $value, $precision, '.', '');
+            if ((float) $canonical !== (float) $value) {
+                throw new TransactionException('invalid_amount');
+            }
+            return $canonical;
         }
         return $parts[0] . ($precision > 0 ? '.' . str_pad($fraction, $precision, '0') : '');
     }
@@ -30,6 +36,25 @@ final class TransactionAmount
     public static function isPositive(string $value): bool
     {
         return trim(str_replace('.', '', $value), '0') !== '';
+    }
+
+    /**
+     * The charge settles the purchase. Each installment is rounded to the currency's smallest unit, so the
+     * sum can fall short by up to half a unit per installment (5 x 15.92 = 79.60 for a purchase of 79.62).
+     */
+    public static function covers(string $paid, string $amount, ?int $installments, string $currency): bool
+    {
+        $paid = self::normalize($paid, $currency);
+        $amount = self::normalize($amount, $currency);
+        if (!self::isPositive($paid)) {
+            return false;
+        }
+        if (self::compare($paid, $amount) >= 0) {
+            return true;
+        }
+        // At most 14 digits: exact as a float, while an integer overflows on 32-bit PHP.
+        $missing = (float) str_replace('.', '', $amount) - (float) str_replace('.', '', $paid);
+        return $installments !== null && $installments > 1 && $missing * 2 <= $installments;
     }
 
     public static function compare(string $left, string $right): int

@@ -93,7 +93,30 @@ final class OrdersTransactionProcessor
                 }
             }
             $requestId = OrdersClient::requestId($response);
-            $result = $this->adapter->adapt($response, $context);
+            try {
+                $result = $this->adapter->adapt($response, $context);
+            } catch (TransactionException $unverified) {
+                $reference = $this->acceptedReference($response, $context);
+                if ($reference === null) {
+                    throw $unverified;
+                }
+                // The charge may exist: a refusal here would invite the buyer to pay twice.
+                $this->observe(
+                    $gateway,
+                    $order->get_id(),
+                    $unverified->category(),
+                    $requestId,
+                    $duration,
+                    $metricDetails,
+                    $unverified,
+                    get_class($unverified),
+                    $response->getStatus()
+                );
+                // The mark goes first: it must exist even when no read can be scheduled or saved.
+                $this->holdAcceptedCharge($gateway, $order, $reference);
+                [$fresh] = $this->recoverAcceptedOrder($gateway, $order, $reference, 'processing', $context, 'reconciliation_pending');
+                return $this->present($gateway, $this->results->continueCheckout($gateway, $fresh));
+            }
             [$fresh, $state, $responseIsCurrent] = $this->persistCheckoutResult($gateway, $order, $context, $result, $key);
             $return = $responseIsCurrent
                 ? $this->results->present($gateway, $fresh, $result)
@@ -191,7 +214,7 @@ final class OrdersTransactionProcessor
     ): array {
         $lease = $this->lock->acquire($order->get_id(), OrderStatus::TRANSACTION_LOCK_CONTEXT);
         if ($lease === null) {
-            return $this->recoverAcceptedResult($gateway, $order, $result, $context, 'busy');
+            return $this->recoverAcceptedOrder($gateway, $order, $result->orderReference(), $result->state(), $context, 'busy');
         }
 
         try {
@@ -214,17 +237,31 @@ final class OrdersTransactionProcessor
             }
             // The Order was accepted: never present a local write failure as a refusal.
             $this->observe($gateway, $order->get_id(), 'checkout_persistence_failed', null, null, [], null, get_class($failure));
-            return $this->recoverAcceptedResult($gateway, $order, $result, $context, 'reconciliation_pending');
+            return $this->recoverAcceptedOrder($gateway, $order, $result->orderReference(), $result->state(), $context, 'reconciliation_pending');
         } finally {
             $this->lock->release($lease);
         }
     }
 
-    /** Keeps an accepted Order recoverable when checkout cannot record it locally. */
-    private function recoverAcceptedResult(AbstractGateway $gateway, WC_Order $order, TransactionResult $result, array $context, string $scheduledOutcome): array
+    /** Identifies an Order accepted for this purchase whose financial facts could not be verified. */
+    private function acceptedReference(HttpResponse $response, array $context): ?string
+    {
+        $data = $response->getData();
+        if (
+            !in_array($response->getStatus(), [200, 201], true) || !is_array($data)
+            || !TransactionReferences::isOrderId($data['id'] ?? null) || ($data['site_id'] ?? null) !== $context['site_id']
+            || ($data['external_reference'] ?? null) !== $context['external_reference']
+            || !in_array($data['status'] ?? null, ['processed', 'created', 'processing', 'in_review'], true)
+        ) {
+            return null;
+        }
+        return $data['id'];
+    }
+
+    /** Keeps an accepted Order recoverable when checkout cannot verify it or record it locally. */
+    private function recoverAcceptedOrder(AbstractGateway $gateway, WC_Order $order, string $reference, string $state, array $context, string $scheduledOutcome): array
     {
         $postPayment = $gateway->mercadopago->fastPaymentsPostPayment ?? null;
-        $reference = $result->orderReference();
         $scheduled = false;
         try {
             $scheduled = $postPayment !== null && $postPayment->scheduleReconciliation($order->get_id(), $reference);
@@ -234,11 +271,11 @@ final class OrdersTransactionProcessor
         }
         if ($scheduled) {
             // The scheduled read must validate the Order against this attempt even if the order is edited first.
-            $this->saveRecoveryContext($gateway, $order, $reference, $context);
+            $this->saveRecoveryContext($gateway, $order, $reference, $context, $state);
             return [$order, $scheduledOutcome, true];
         }
-        if (!in_array($result->state(), ['confirmed', 'processing', 'under_review'], true)) {
-            return [$order, $result->state(), true];
+        if (!in_array($state, ['confirmed', 'processing', 'under_review'], true)) {
+            return [$order, $state, true];
         }
 
         // Append a GET-only recovery reference without touching the indexes or the lock owner's attempt.
@@ -258,20 +295,55 @@ final class OrdersTransactionProcessor
         }
         // Reconciliation may have linked this PPORD and consumed the hint before the re-read.
         $linked = $this->linkedAttempt($order, $reference);
-        if ($linked !== null && in_array($linked['state'], ['declined', 'canceled', 'expired'], true)) {
+        if ($linked !== null && in_array($linked['state'], TransactionAttemptRepository::UNSUCCESSFUL_STATES, true)) {
             // Only a closed unsuccessful attempt proves a refusal.
             throw new TransactionException('stale_observation');
         }
-        if ($linked !== null && ($linked['state'] === 'confirmed' || $linked['state'] === $result->state())) {
+        if ($linked !== null && ($linked['state'] === 'confirmed' || $linked['state'] === $state)) {
             try {
                 $current = $this->fresh($order);
             } catch (Throwable $readFailure) {
                 throw new TransactionException('reconciliation_unavailable');
             }
-            return [$current, $linked['state'], $linked['state'] === $result->state()];
+            return [$current, $linked['state'], $linked['state'] === $state];
         }
         // An open or unreadable link keeps the processing notice: the charge may already be confirmed.
         throw new TransactionException('reconciliation_unavailable');
+    }
+
+    /**
+     * Keeps this charge in front of any later payment of the order (AbstractGateway::process_payment()), and takes the
+     * order out of failed: WooCommerce asks for another payment on the receipt of a failed order.
+     */
+    private function holdAcceptedCharge(AbstractGateway $gateway, WC_Order $order, string $reference): void
+    {
+        $lease = null;
+        $refused = false;
+        try {
+            $lease = $this->lock->acquire($order->get_id(), OrderStatus::TRANSACTION_LOCK_CONTEXT);
+            // Read again under the lock: the notification of this charge may have applied its result already.
+            $fresh = $this->fresh($order);
+            $linked = $this->linkedAttempt($order, $reference);
+            $refused = $linked !== null && in_array($linked['state'], TransactionAttemptRepository::UNSUCCESSFUL_STATES, true);
+            if (!$refused && !$fresh->is_paid()) {
+                $reopen = $lease !== null && $fresh->get_status() === 'failed';
+                TransactionReferences::markUnsettledCharge($fresh, $reference, (string) $order->get_payment_method_title(), $reopen);
+                $fresh->save_meta_data();
+                if ($reopen) {
+                    $gateway->mercadopago->orderStatus->setOrderStatus($fresh, 'failed', 'pending');
+                }
+            }
+        } catch (Throwable $holdFailure) {
+            // The recovery reference saved next still holds the order.
+            $this->observe($gateway, $order->get_id(), 'accepted_charge_not_held', null, null, [], null, get_class($holdFailure));
+        } finally {
+            if ($lease !== null) {
+                $this->lock->release($lease);
+            }
+        }
+        if ($refused) {
+            throw new TransactionException('stale_observation');
+        }
     }
 
     private function recoveryContextRow(string $reference, array $context): array
@@ -283,11 +355,16 @@ final class OrdersTransactionProcessor
     }
 
     /** Appends only the context row; the attempt and indexes belong to the reconciliation that reads it. */
-    private function saveRecoveryContext(AbstractGateway $gateway, WC_Order $order, string $reference, array $context): void
+    private function saveRecoveryContext(AbstractGateway $gateway, WC_Order $order, string $reference, array $context, string $state): void
     {
         try {
             $fresh = $this->fresh($order);
-            $fresh->add_meta_data(TransactionReferences::RECOVERY_CONTEXTS_META_KEY, $this->recoveryContextRow($reference, $context));
+            $row = $this->recoveryContextRow($reference, $context);
+            if (in_array($state, TransactionAttemptRepository::UNSUCCESSFUL_STATES, true)) {
+                // The buyer already has this refusal: the pending read must not hold another payment.
+                $row['refused'] = true;
+            }
+            $fresh->add_meta_data(TransactionReferences::RECOVERY_CONTEXTS_META_KEY, $row);
             $fresh->save_meta_data();
         } catch (Throwable $contextFailure) {
             $this->observe($gateway, $order->get_id(), 'recovery_context_not_saved', null, null, [], null, get_class($contextFailure));
@@ -402,14 +479,12 @@ final class OrdersTransactionProcessor
         $context['notification_url'] = WebhookUrl::build($plugin->storeConfig->getCustomDomain(), $plugin->storeConfig->getCustomDomainOptions(),
             static function () use ($plugin, $gateway): string { return (string) $plugin->woocommerce->api_request_url($gateway::WEBHOOK_API_NAME); },
             get_site_url(), $gateway::WEBHOOK_API_NAME);
-        $billingAddress = array_filter([
-            'zip_code' => $order->get_billing_postcode(),
-            'street_name' => $order->get_billing_address_1(),
-            'city' => $order->get_billing_city(),
-            'state' => $order->get_billing_state(),
-        ], static function ($value): bool {
-            return $value !== '';
-        });
+        $billingAddress = $this->address(
+            (string) $order->get_billing_postcode(),
+            (string) $order->get_billing_address_1(),
+            (string) $order->get_billing_city(),
+            $this->addressState((string) $order->get_billing_state(), (string) $order->get_billing_country(), (string) $context['site_id'])
+        );
         if ($billingAddress !== []) {
             $context['payer']['address'] = $billingAddress;
             $context['billing'] = ['address' => $billingAddress];
@@ -417,9 +492,12 @@ final class OrdersTransactionProcessor
         if (!empty($checkout['doc_type']) && !empty($checkout['doc_number'])) {
             $context['payer']['identification'] = ['type' => $checkout['doc_type'], 'number' => $checkout['doc_number']];
         }
-        $shipping = ['zip_code' => $order->get_shipping_postcode(), 'street_name' => $order->get_shipping_address_1(),
-            'city' => $order->get_shipping_city(), 'state' => $order->get_shipping_state()];
-        $shipping = array_filter($shipping, static function ($value): bool { return $value !== ''; });
+        $shipping = $this->address(
+            (string) $order->get_shipping_postcode(),
+            (string) $order->get_shipping_address_1(),
+            (string) $order->get_shipping_city(),
+            $this->addressState((string) $order->get_shipping_state(), (string) $order->get_shipping_country(), (string) $context['site_id'])
+        );
         if ($shipping !== []) {
             $context['shipment'] = ['address' => $shipping];
         }
@@ -436,6 +514,32 @@ final class OrdersTransactionProcessor
             $context['ip_address'] = $ip;
         }
         return $context;
+    }
+
+    /** Orders refuses the whole payment when a field exceeds its limit. The WooCommerce order keeps the full text. */
+    private function address(string $zipCode, string $street, string $city, string $state): array
+    {
+        return array_filter([
+            'zip_code' => mb_substr($zipCode, 0, 20, 'UTF-8'),
+            'street_name' => mb_substr($street, 0, 200, 'UTF-8'),
+            'city' => mb_substr($city, 0, 40, 'UTF-8'),
+            'state' => $state,
+        ], static function (string $value): bool {
+            return $value !== '';
+        });
+    }
+
+    /**
+     * Orders limits the state to 2-50 characters, or exactly two for Brazilian sellers. WooCommerce identifies
+     * some regions, such as every Argentine province, by one letter: qualify it with the country, as other
+     * WooCommerce codes already are. The state is informative, so omit it rather than have the payment refused.
+     */
+    private function addressState(string $state, string $country, string $siteId): string
+    {
+        if (preg_match('/\A[A-Z]\z/D', $state) === 1 && preg_match('/\A[A-Z]{2}\z/D', $country) === 1) {
+            $state = $country . '-' . $state;
+        }
+        return preg_match($siteId === 'MLB' ? '/\A.{2}\z/us' : '/\A.{2,50}\z/us', $state) === 1 ? $state : '';
     }
 
     private function observeApiResult(AbstractGateway $gateway, array $details, ?HttpResponse $response, ?Throwable $failure): void

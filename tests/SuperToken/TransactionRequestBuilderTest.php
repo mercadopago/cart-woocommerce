@@ -15,8 +15,8 @@ class TransactionRequestBuilderTest extends TestCase
         $checkout = array_replace(TransactionFixtures::checkout(), ['payment_type_id' => $type, 'installments' => $installments]);
         $payload = (new TransactionRequestBuilder())->build($context, $checkout);
         $this->assertSame('online', $payload['type']);
-        $this->assertSame(27.0, $payload['transaction_amount']);
-        $this->assertSame(27.0, $payload['payments'][0]['amount']);
+        $this->assertSame('27.00', $payload['transaction_amount']);
+        $this->assertSame('27.00', $payload['payments'][0]['amount']);
         $this->assertSame('synthetic-authorized-token', $payload['payments'][0]['payment_method']['token']);
         $this->assertSame($type, $payload['payments'][0]['payment_method']['type']);
         if ($installments === null) {
@@ -37,17 +37,40 @@ class TransactionRequestBuilderTest extends TestCase
     }
 
     /**
-     * @testWith ["BRL", "27.10"]
-     *           ["CLP", "2700"]
+     * @testWith ["BRL", "10.90", "100"]
+     *           ["BRL", "79.62", "17"]
+     *           ["BRL", "41.86", "-1"]
+     *           ["CLP", "2700", "100"]
      */
-    public function testSerializedItemPriceUsesADecimalStringWhilePaymentAmountsRemainNumbers(string $currency, string $amount): void
+    public function testSerializedAmountsDoNotDependOnTheStorePrecisionSetting(string $currency, string $amount, string $precision): void
     {
         $context = array_replace(TransactionFixtures::context(), ['currency' => $currency, 'amount' => $amount]);
         $checkout = array_replace(TransactionFixtures::checkout(), ['amount' => $amount]);
-        $wire = json_decode(json_encode((new TransactionRequestBuilder())->build($context, $checkout), JSON_THROW_ON_ERROR), true);
+        $original = ini_set('serialize_precision', $precision);
+        try {
+            $wire = json_decode(json_encode((new TransactionRequestBuilder())->build($context, $checkout), JSON_THROW_ON_ERROR), true);
+        } finally {
+            ini_set('serialize_precision', $original);
+        }
         $this->assertSame($amount, $wire['items'][0]['unit_price']);
-        $this->assertTrue(is_int($wire['transaction_amount']) || is_float($wire['transaction_amount']));
-        $this->assertSame($wire['transaction_amount'], $wire['payments'][0]['amount']);
+        $this->assertSame($amount, $wire['transaction_amount']);
+        $this->assertSame($amount, $wire['payments'][0]['amount']);
+    }
+
+    /**
+     * @testWith [null]
+     *           ["brl"]
+     *           ["BRL\n"]
+     *           [["BRL"]]
+     */
+    public function testRejectsAnInvalidCurrencyBeforeDispatch($currency): void
+    {
+        try {
+            (new TransactionRequestBuilder())->build(array_replace(TransactionFixtures::context(), ['currency' => $currency]), TransactionFixtures::checkout());
+            $this->fail('An invalid currency must not be sent to Orders.');
+        } catch (TransactionException $error) {
+            $this->assertSame('validation', $error->category());
+        }
     }
 
     /** @dataProvider invalidSelectionProvider */

@@ -39,6 +39,7 @@ class ErrorMessagesTest extends TestCase
             return 'A problem was occurred when processing your payment. Please, try again.';
         });
         $this->storeTranslationsMock->commonMessages['cho_form_error'] = '<strong>Your payment was declined because something went wrong</strong><br>Please make sure all the information was entered correctly.';
+        $this->storeTranslationsMock->orderStatus['cancelled'] = 'Payment was canceled.';
         $this->storeTranslationsMock->commonMessages['cho_payment_processing_check_status'] = 'Your payment is still being processed. Check your order status again later.';
         $this->storeTranslationsMock->commonMessages['smart_pix_unavailable'] = 'Smart Pix is temporarily unavailable. Please choose another payment option.';
         $this->storeTranslationsMock->commonMessages['smart_pix_processing_failed'] = 'We could not process your payment. Try again or use another payment method.';
@@ -102,6 +103,8 @@ class ErrorMessagesTest extends TestCase
             'Your payment is still being processed. Check your order status again later.',
             $errorMessages->findErrorMessage('cho_payment_processing_check_status')
         );
+        // A canceled charge closes the order, so its notice cannot invite the buyer to try again.
+        $this->assertSame('Payment was canceled.', $errorMessages->findErrorMessage('cho_order_cancelled'));
     }
 
     public function testSmartPixUnavailableUsesDedicatedBuyerMessage(): void

@@ -2389,9 +2389,11 @@ window.mpSdkInstance = null;",
                 && isset($this->mercadopago->storeTranslations->buyerRefusedMessages[$message])
                 && $message !== $this->getRejectedPaymentErrorKey($e->getStatusDetail() ?? '');
             // An accepted Fast Payments Order that could not be recorded is still processing, not refused.
-            $isProcessingOrder = $e instanceof TransactionException && $e->category() === 'reconciliation_unavailable';
+            // An order closed by its earlier charge has its own notice too.
+            $isAcceptedCharge = $e instanceof TransactionException
+                && ($e->category() === 'reconciliation_unavailable' || $message === 'cho_order_cancelled');
 
-            $messages = $hasResolvableCode || $hasResolvedRefusal || $isProcessingOrder
+            $messages = $hasResolvableCode || $hasResolvedRefusal || $isAcceptedCharge
                 ? $result['message']
                 : ($this->mercadopago->storeTranslations->buyerRefusedMessages[
                     $this->getRejectedPaymentErrorKey(

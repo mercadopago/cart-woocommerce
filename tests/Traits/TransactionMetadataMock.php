@@ -14,6 +14,7 @@ trait TransactionMetadataMock
     {
         foreach ([TransactionAttemptRepository::META_KEY, TransactionReferences::ORDER_IDS_META_KEY,
             TransactionReferences::RECOVERY_ORDER_IDS_META_KEY, TransactionReferences::RECOVERY_CONTEXTS_META_KEY,
+            TransactionReferences::UNSETTLED_CHARGES_META_KEY,
             PaymentMetadata::PAYMENT_IDS_META_KEY] as $key) {
             $order->shouldReceive('get_meta')->with($key, false)->andReturn([])->byDefault();
         }

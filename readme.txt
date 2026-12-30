@@ -4,7 +4,7 @@ Tags: ecommerce, mercadopago, woocommerce
 Requires at least: 6.3
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 8.12.0
+Stable tag: 8.12.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -136,28 +136,12 @@ Check out our <a href="https://www.mercadopago.com.br/developers/pt/plugins_sdks
 
 == Changelog ==
 
-= v8.12.0 (28/12/2026) =
-* Added
-
-- Eligible Mercado Crédito offers in Chile now show the applicable annual rate, monthly interest rate and total financing cost.
-
+= v8.12.1 (30/12/2026) =
 * Fixed
 
-- Buyers can switch saved cards or retry a payment after an error and enter the security code again.
-- Saved payment methods stay visible when buyers reselect Checkout Pro. Eligible buyers can also use them when the store turns off its separate card payment option.
-- Fast Payments shows the order amount in Blocks and preserves the converted amount when buyers pay for an existing order.
-- For Mercado Crédito, buyers’ selected installments are kept if offer details are delayed or unavailable, and the due date stays tied to the current offer.
-- Pix QR codes show how long they are valid in the store’s language, on the order page and in emails.
-- Buyers see when an accepted Fast Payments transaction is still processing, with a notice available in Spanish. If confirmation arrives before checkout finishes, the checkout shows the confirmed result.
-- Repeated Fast Payments updates no longer reduce stock twice or register duplicate refunds.
-- Merchants can refund the verified remaining balance from the order screen and retry a Fast Payments refund after a confirmed rejection.
-- Refunds use the original payment currency and exchange rate. Fully refunded orders close even when rounding leaves a small difference, and partial refunds stay partial when a free item remains.
-- WooCommerce keeps paid orders and their receipts intact when updates arrive late or refer to another payment attempt, and preserves manual status changes when the original approval is reported again.
-- Merchants can see when a manual payment check is pending or has failed. WooCommerce protects accepted payments from premature cancellation and can recover the approved payment when a cancelled order is reopened or a dispute is resolved.
-- Improve payment method compatibility with the WooCommerce Blocks checkout and reduce delays after plugin activation.
-
-* Changed
-
-- The plugin’s rating link now opens the full WordPress.org reviews page.
+- Fast Payments purchases in Argentina, and in other countries with one-letter region codes, no longer fail because of the address.
+- Long city names, streets and postal codes no longer prevent a Fast Payments purchase.
+- Approved Fast Payments purchases are no longer shown as declined when the store's PHP settings add extra decimals to the amount or when installments are rounded. Their orders are also marked as paid.
+- When a Fast Payments charge is accepted but its details cannot be verified, buyers go to the order page while the payment is checked, instead of being asked to pay again. The order accepts another Mercado Pago payment only after that charge is declined.
 
 [See changelog for all versions](https://github.com/mercadopago/cart-woocommerce/blob/main/CHANGELOG.md).
